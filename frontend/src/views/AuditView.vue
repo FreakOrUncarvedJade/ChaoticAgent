@@ -43,7 +43,7 @@ async function load(): Promise<void> {
   }
 }
 
-function summarize(key: string, value: unknown): unknown {
+function summarizeValue(key: string, value: unknown): unknown {
   if (key === "solution" && value && typeof value === "object") {
     const solution = value as { status?: string; objective?: number; assignments?: unknown[] };
     return { status: solution.status, objective: solution.objective, assignments: solution.assignments?.length ?? 0 };
@@ -58,7 +58,13 @@ function summarize(key: string, value: unknown): unknown {
 const changesText = computed(() => {
   if (!diff.value) return "";
   const summary: Record<string, unknown> = {};
-  for (const key of diff.value.changed_keys) summary[key] = summarize(key, diff.value.changes[key]);
+  for (const key of diff.value.changed_keys) {
+    const change = diff.value.changes[key];
+    summary[key] = {
+      from: summarizeValue(key, change.from),
+      to: summarizeValue(key, change.to),
+    };
+  }
   return JSON.stringify(summary, null, 2);
 });
 </script>
@@ -97,8 +103,9 @@ const changesText = computed(() => {
       </div>
 
       <p v-if="error" class="error">{{ error }}</p>
+      <p v-if="versions.length < 2" class="hint">仅有一个已发布版本，暂无可对比基线。</p>
 
-      <template v-if="diff">
+      <template v-if="diff && versions.length > 1">
         <h3>变更字段（v{{ diff.from }} → v{{ diff.to }}）</h3>
         <p v-if="!diff.changed_keys.length" class="hint">两版完全一致。</p>
         <ul v-else class="changed-keys">

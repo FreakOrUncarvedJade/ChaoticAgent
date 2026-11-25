@@ -5,13 +5,6 @@ import { useSessionStore } from "../stores/session";
 const store = useSessionStore();
 const selected = ref<number | null>(null);
 
-watch(
-  () => store.problem,
-  () => {
-    selected.value = null;
-  },
-);
-
 const constraints = computed(() =>
   (store.problem?.constraints ?? []).map((constraint, index) => ({ ...constraint, index })),
 );
@@ -19,6 +12,14 @@ const hard = computed(() => constraints.value.filter((item) => item.level === "h
 const soft = computed(() => constraints.value.filter((item) => item.level === "soft"));
 const issues = computed(() => store.pendingGate?.validation?.issues ?? []);
 const unbound = computed(() => issues.value.filter((issue) => issue.constraint_index == null));
+
+const constraintKey = computed(() =>
+  constraints.value.map((item) => `${item.type}|${item.level}|${JSON.stringify(item.params)}`).join(";"),
+);
+
+watch(constraintKey, () => {
+  selected.value = null;
+});
 
 function issuesOf(index: number) {
   return issues.value.filter((issue) => issue.constraint_index === index);
