@@ -14,6 +14,8 @@ from ssa.common.logging import setup_logging
 from ssa.constraints.conflict import localize
 from ssa.constraints.dsl.models import ScheduleProblem
 from ssa.constraints.dsl.templates import TEMPLATE_NAMES, load_template
+from ssa.constraints.policy.citations import attach_citations, verify_citations
+from ssa.constraints.policy.retriever import search
 from ssa.constraints.validators.semantics import validate_problem
 
 setup_logging()
@@ -131,3 +133,37 @@ async def conflict(body: ProblemIn) -> dict:
             return localize(body.problem, solve_once)
 
     return await asyncio.to_thread(_localize)
+
+
+class SearchIn(BaseModel):
+    query: str
+    top_k: int = 3
+    tags: list[str] | None = None
+
+
+class CitationsIn(BaseModel):
+    problem: ScheduleProblem
+    enabled: bool | None = None
+
+
+class VerifyIn(BaseModel):
+    problem: ScheduleProblem
+    citations: dict[int, list[str]]
+
+
+@app.post("/v1/policy/search")
+async def policy_search(body: SearchIn) -> dict:
+    return {"hits": search(body.query, top_k=body.top_k, tags=body.tags)}
+
+
+@app.post("/v1/policy/citations")
+async def policy_citations(body: CitationsIn) -> dict:
+    enabled = body.enabled if body.enabled is not None else get_settings().rag_enabled
+    if not enabled:
+        return {"enabled": False, "citations": {}}
+    return {"enabled": True, "citations": attach_citations(body.problem)}
+
+
+@app.post("/v1/policy/verify")
+async def policy_verify(body: VerifyIn) -> dict:
+    return verify_citations(body.problem, body.citations)

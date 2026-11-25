@@ -1,5 +1,6 @@
 from collections.abc import Callable
 
+from ssa.constraints.policy.citations import attach_citations, verify_citations
 from ssa.evalsvc.metrics import compute_metrics
 from ssa.evalsvc.scenarios import ScenarioSpec, generate_scenario
 from ssa.solver.solve import solve
@@ -70,4 +71,50 @@ def run_ablations(specs: list[ScenarioSpec], *, time_limit_s: float = 5.0) -> li
                 lambda spec=spec: _detected_infeasible(spec, time_limit_s),
             )
         )
+    return rows
+
+
+def _rag_measure(spec: ScenarioSpec, time_limit_s: float) -> dict:
+    problem = generate_scenario(spec)
+    baseline = solve(problem, time_limit_s=time_limit_s)
+    citations = attach_citations(problem)
+    report = verify_citations(problem, citations)
+    return {
+        "hard_violations": len(baseline.violations),
+        "cost": baseline.metrics.get("cost", 0.0),
+        "citation_precision": report["precision"],
+        "explanation_citations": sum(len(ids) for ids in citations.values()),
+    }
+
+
+def run_rag_ablation(specs: list[ScenarioSpec], *, time_limit_s: float = 5.0) -> list[dict]:
+    """rag_on 只增加引用与溯源信息，求解输入完全相同，因此质量指标应当逐项相等。"""
+    rows: list[dict] = []
+    for spec in [s for s in specs if s.feasible][:3]:
+        try:
+            measured = _rag_measure(spec, time_limit_s)
+        except Exception as exc:  # noqa: BLE001 - 单场景失败不拖垮整份评测报告
+            error = {"error": f"{type(exc).__name__}: {exc}"[:300]}
+            rows.append(
+                {
+                    "variant": "rag_off",
+                    "scenario_id": spec.scenario_id,
+                    "citation_precision": None,
+                    "explanation_citations": 0,
+                    **error,
+                }
+            )
+            rows.append({"variant": "rag_on", "scenario_id": spec.scenario_id, **error})
+            continue
+        rows.append(
+            {
+                "variant": "rag_off",
+                "scenario_id": spec.scenario_id,
+                "hard_violations": measured["hard_violations"],
+                "cost": measured["cost"],
+                "citation_precision": None,
+                "explanation_citations": 0,
+            }
+        )
+        rows.append({"variant": "rag_on", "scenario_id": spec.scenario_id, **measured})
     return rows

@@ -1,0 +1,10 @@
+{"clause_id": "labor-36", "doc": "中华人民共和国劳动法", "article": "第三十六条", "text": "国家实行劳动者每日工作时间不超过八小时、平均每周工作时间不超过四十四小时的工时制度。", "tags": ["max_weekly_hours", "min_weekly_hours"]}
+{"clause_id": "labor-38", "doc": "中华人民共和国劳动法", "article": "第三十八条", "text": "用人单位应当保证劳动者每周至少休息一日。", "tags": ["required_day_off", "max_consecutive_days"]}
+{"clause_id": "labor-41", "doc": "中华人民共和国劳动法", "article": "第四十一条", "text": "用人单位由于生产经营需要，经与工会和劳动者协商后可以延长工作时间，一般每日不得超过一小时；因特殊原因需要延长工作时间的，在保障劳动者身体健康的条件下延长工作时间每日不得超过三小时，但是每月不得超过三十六小时。", "tags": ["max_weekly_hours"]}
+{"clause_id": "policy-3-1", "doc": "示例企业排班管理制度", "article": "3.1", "text": "同一员工两个班次之间应保证不少于十一小时的连续休息时间。", "tags": ["rest_between_shifts"]}
+{"clause_id": "policy-3-2", "doc": "示例企业排班管理制度", "article": "3.2", "text": "夜班与周末班次应在团队内均衡分配，月度差异不超过两个班次。", "tags": ["fairness"]}
+{"clause_id": "policy-3-3", "doc": "示例企业排班管理制度", "article": "3.3", "text": "每个班次在岗人数不得低于当期需求曲线要求的最低人数。", "tags": ["coverage"]}
+{"clause_id": "policy-3-4", "doc": "示例企业排班管理制度", "article": "3.4", "text": "承接夜班或高负荷班次的员工应具备对应岗位资质与培训记录。", "tags": ["skill_match"]}
+{"clause_id": "policy-3-5", "doc": "示例企业排班管理制度", "article": "3.5", "text": "员工提出的班次偏好应在不影响覆盖的前提下优先满足。", "tags": ["preference_satisfaction"]}
+{"clause_id": "policy-3-6", "doc": "示例企业排班管理制度", "article": "3.6", "text": "连续工作天数原则上不超过六天，医院等特殊岗位不超过四天。", "tags": ["max_consecutive_days"]}
+{"clause_id": "policy-3-7", "doc": "示例企业排班管理制度", "article": "3.7", "text": "员工同一自然日内不得被安排两个及以上班次。", "tags": ["max_one_shift_per_day"]}

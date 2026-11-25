@@ -22,7 +22,7 @@ from ssa.common.jobs import (
 )
 from ssa.common.llm import build_llm
 from ssa.constraints.dsl.models import ScheduleProblem
-from ssa.evalsvc.ablation import run_ablations
+from ssa.evalsvc.ablation import run_ablations, run_rag_ablation
 from ssa.evalsvc.baselines import greedy_schedule, llm_schedule
 from ssa.evalsvc.metrics import compute_metrics
 from ssa.evalsvc.report import write_report
@@ -152,7 +152,7 @@ def run_evaluation(
     if request.include_ablations:
         if deadline is not None and time.monotonic() >= deadline:
             raise TimeoutError("评测超出总时长上限")
-        ablations = run_ablations(specs, time_limit_s=time_limit_s)
+        ablations = run_ablations(specs, time_limit_s=time_limit_s) + run_rag_ablation(specs)
     return {"rows": rows, "summary": _summarize(rows, errors), "ablations": ablations, "errors": errors}
 
 
