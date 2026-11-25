@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 from pydantic import ValidationError as PydanticValidationError
 
-from ssa.constraints.dsl.models import ScheduleProblem, shift_hours
+from ssa.constraints.dsl.models import Constraint, Employee, ScheduleProblem, Shift, shift_hours
 from ssa.constraints.dsl.templates import load_template
 
 
@@ -56,3 +56,36 @@ def test_duplicate_shift_ids_rejected():
             employees=[{"id": "E1", "skills": ["L1"]}],
             constraints=[{"type": "coverage", "level": "hard"}],
         )
+
+
+def test_out_of_range_or_malformed_times_rejected():
+    for start in ("25:00", "-1:00", "08:75"):
+        with pytest.raises(PydanticValidationError):
+            Shift(id="x", start=start, end="08:00")
+    with pytest.raises(PydanticValidationError):
+        Shift(id="x", start="08:00", end="08:00")
+
+
+def test_unknown_fields_rejected():
+    with pytest.raises(PydanticValidationError):
+        Employee(id="E1", skills=[], unavail_dates=[])
+    with pytest.raises(PydanticValidationError):
+        ScheduleProblem(
+            template="call_center",
+            horizon={"start": "2026-12-01", "days": 7},
+            shifts=[{"id": "day", "start": "08:00", "end": "16:00"}],
+            employees=[{"id": "E1", "skills": ["L1"]}],
+            constraints=[{"type": "coverage", "level": "hard"}],
+            solver="ortools",
+        )
+
+
+def test_negative_weight_rejected():
+    with pytest.raises(PydanticValidationError):
+        Constraint(type="fairness", level="soft", weight=-1)
+
+
+def test_template_cache_not_polluted():
+    p = load_template("call_center")
+    p.shifts[0].demand = 99
+    assert load_template("call_center").shifts[0].demand != 99

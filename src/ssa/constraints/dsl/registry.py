@@ -1,38 +1,61 @@
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class CoverageParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     source: str = "shift_demand"
 
 
 class RestParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     min_hours: float = Field(default=11, ge=0, le=48)
 
 
 class HoursParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     hours: float = Field(default=40, ge=0, le=168)
 
 
 class ConsecutiveParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     max_days: int = Field(default=6, ge=1, le=31)
 
 
 class SkillParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     required: str | None = None
 
 
 class FairnessParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     metric: str = "night_shift_variance"
 
 
 class PreferenceParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     penalty_per_violation: float = 1.0
 
 
 class DayOffParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     days: list[int] = Field(default_factory=list)  # 0=周一 .. 6=周日
+
+    @field_validator("days")
+    @classmethod
+    def _check_days(cls, v: list[int]) -> list[int]:
+        if any(d < 0 or d > 6 for d in v):
+            raise ValueError("days 必须在 0..6")
+        return v
 
 
 PARAM_MODELS: dict[str, type[BaseModel]] = {

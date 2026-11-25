@@ -1,23 +1,32 @@
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ssa.constraints.dsl.registry import PARAM_MODELS, validate_params
 
 
 def parse_hhmm(value: str) -> int:
     """'08:30' -> 510（当天分钟数）。"""
-    hour, minute = value.split(":")
-    return int(hour) * 60 + int(minute)
+    parts = value.split(":")
+    if len(parts) != 2 or not all(p.isascii() and p.isdigit() for p in parts):
+        raise ValueError(f"时间格式必须为 HH:MM: {value!r}")
+    hour, minute = int(parts[0]), int(parts[1])
+    if hour > 23 or minute > 59:
+        raise ValueError(f"时间超出范围: {value!r}")
+    return hour * 60 + minute
 
 
 class Horizon(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     start: date
     days: int = Field(default=7, ge=1, le=31)
 
 
 class Shift(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     id: str
     start: str
     end: str
@@ -42,6 +51,12 @@ class Shift(BaseModel):
             raise ValueError("demand 不能为负")
         return v
 
+    @model_validator(mode="after")
+    def _distinct_times(self) -> "Shift":
+        if parse_hhmm(self.start) == parse_hhmm(self.end):
+            raise ValueError("班次开始时间不能等于结束时间")
+        return self
+
 
 def shift_hours(shift: Shift) -> float:
     start, end = parse_hhmm(shift.start), parse_hhmm(shift.end)
@@ -50,11 +65,15 @@ def shift_hours(shift: Shift) -> float:
 
 
 class Preferences(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     avoid_shifts: list[str] = Field(default_factory=list)
     preferred_days_off: list[int] = Field(default_factory=list)
 
 
 class Employee(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     id: str
     skills: list[str] = Field(default_factory=list)
     hourly_cost: float = Field(default=0.0, ge=0)
@@ -65,9 +84,11 @@ class Employee(BaseModel):
 
 
 class Constraint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     type: str
     level: Literal["hard", "soft"] = "hard"
-    weight: float = 1.0
+    weight: float = Field(default=1.0, ge=0)
     params: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("type")
@@ -91,6 +112,8 @@ class ConstraintViolation(BaseModel):
 
 
 class ScheduleProblem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     version: str = "1.0"
     template: str = "call_center"
     horizon: Horizon
