@@ -36,6 +36,9 @@ async def test_progress_and_finish(session):
     job, _ = await create_job(session, kind="solve", payload={})
     await claim_job(session, job.id)
     await set_progress(session, job.id, 40, "建模")
+    mid = await get_job(session, job.id)
+    assert mid.progress == 40
+    assert mid.message == "建模"
     await finish_job(session, job.id, {"objective": 12.5})
     got = await get_job(session, job.id)
     assert got.progress == 100

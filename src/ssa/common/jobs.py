@@ -28,6 +28,8 @@ TERMINAL = {JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED, JobStatu
 
 
 async def get_job(session: AsyncSession, job_id: str) -> Job:
+    # State writers use Core UPDATE, which bypasses the ORM identity map, so a job
+    # object loaded earlier in the same session must be refreshed from the database.
     job = await session.get(Job, job_id, populate_existing=True)
     if job is None:
         raise NotFoundError("任务不存在", details={"job_id": job_id})
