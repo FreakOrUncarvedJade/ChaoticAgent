@@ -100,6 +100,11 @@ async def conflict(body: ProblemIn) -> dict:
                         timeout=min(SOLVER_CALL_TIMEOUT_S, remaining),
                     )
                     resp.raise_for_status()
+                except httpx.TimeoutException as exc:
+                    raise JobTimeoutError(
+                        "求解服务响应超时，未能完成冲突定位",
+                        details={"stage": "conflict_localize"},
+                    ) from exc
                 except httpx.HTTPError as exc:
                     raise SsaError(
                         "求解服务不可用", details={"error": type(exc).__name__}

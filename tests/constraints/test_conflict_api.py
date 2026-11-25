@@ -118,6 +118,33 @@ async def test_conflict_endpoint_maps_connection_error_to_unified_body(client, m
     assert resp.json()["details"] == {"error": "ConnectError"}
 
 
+async def test_conflict_endpoint_maps_read_timeout_to_504(client, monkeypatch):
+    def handler(*_args, **_kwargs):
+        raise httpx.ReadTimeout("solver too slow")
+
+    _patch_solver(monkeypatch, handler)
+    problem = load_template("call_center").model_dump(mode="json")
+    resp = await client.post("/v1/conflict", json={"problem": problem})
+    assert resp.status_code == 504
+    assert resp.json()["code"] == "timeout"
+
+
+class _BadJsonResponse:
+    def raise_for_status(self) -> None:
+        return None
+
+    def json(self):
+        raise ValueError("not json")
+
+
+async def test_conflict_endpoint_rejects_invalid_json(client, monkeypatch):
+    _patch_solver(monkeypatch, lambda *_args, **_kwargs: _BadJsonResponse())
+    problem = load_template("call_center").model_dump(mode="json")
+    resp = await client.post("/v1/conflict", json={"problem": problem})
+    assert resp.status_code == 500
+    assert resp.json()["details"] == {"reason": "invalid_json"}
+
+
 async def test_conflict_endpoint_rejects_unknown_solver_status(client, monkeypatch):
     _patch_solver(monkeypatch, lambda *_args, **_kwargs: _FakeResponse({"status": "weird"}))
     problem = load_template("call_center").model_dump(mode="json")
