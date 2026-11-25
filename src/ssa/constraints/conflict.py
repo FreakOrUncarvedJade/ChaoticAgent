@@ -20,6 +20,9 @@ class ConflictResult:
     note: str = ""
 
 
+CONFLICT_BASE_FEASIBLE_NOTE = "该问题实际可行"
+
+
 def precheck(problem: ScheduleProblem) -> FeasibilityVerdict:
     report = validate_problem(problem)
     errors = [i for i in report.issues if i.severity == "error"]
@@ -47,7 +50,9 @@ def minimize_conflict(
 
     base_ok = solve_fn(problem)
     if base_ok:
-        return ConflictResult(indices=[], messages=[], solver_calls=1, note="该问题实际可行")
+        return ConflictResult(
+            indices=[], messages=[], solver_calls=1, note=CONFLICT_BASE_FEASIBLE_NOTE
+        )
 
     keep = list(range(len(problem.constraints)))
     calls = 1
@@ -75,6 +80,49 @@ def minimize_conflict(
         solver_calls=calls,
         note=note,
     )
+
+
+def localize(
+    problem: ScheduleProblem,
+    solve_fn: Callable[[ScheduleProblem], bool],
+    max_checks: int = 24,
+) -> dict:
+    """定位导致不可行的约束，返回统一的冲突结构。
+
+    ``solve_fn`` 契约与 :func:`minimize_conflict` 一致：只有证明问题不可行时才返回 False；
+    超时、取消、调用失败等未得到结论的情形必须抛异常，不得返回 False，否则会误删约束。
+    预检不可行时不进入求解；预检可行时只做一次基准求解（由 ``minimize_conflict`` 内部完成）。
+    """
+    verdict = precheck(problem)
+    if not verdict.feasible:
+        return {
+            "feasible": False,
+            "indices": [],
+            "messages": verdict.reasons,
+            "precheck_codes": verdict.precheck_codes,
+            "note": "预检即判定不可行，未进入求解",
+        }
+
+    result = minimize_conflict(problem, solve_fn, max_checks=max_checks)
+    if (
+        result.solver_calls == 1
+        and result.indices == []
+        and result.note == CONFLICT_BASE_FEASIBLE_NOTE
+    ):
+        return {
+            "feasible": True,
+            "indices": [],
+            "messages": [],
+            "precheck_codes": [],
+            "note": result.note,
+        }
+    return {
+        "feasible": False,
+        "indices": result.indices,
+        "messages": result.messages,
+        "precheck_codes": [],
+        "note": result.note,
+    }
 
 
 _LABELS = {
