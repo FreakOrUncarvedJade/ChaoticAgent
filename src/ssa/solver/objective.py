@@ -121,7 +121,7 @@ def add_objective(ctx: SolveContext, weights: ObjectiveWeights) -> dict[str, flo
     scales["preference"] = pref_weight
 
     # 最低工时：目标工时取 max(员工字段, soft min_weekly_hours 约束)，以 0.01 小时为单位
-    min_weight = weights.min_hours * MIN_HOURS_SCALE
+    min_weight = weights.min_hours * _soft_weight(ctx, "min_weekly_hours", 1.0) * MIN_HOURS_SCALE
     if min_weight > 0:
         soft_target = _soft_min_hours(ctx)
         deficits = []

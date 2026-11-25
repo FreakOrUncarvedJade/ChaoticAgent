@@ -144,8 +144,14 @@ def solve(
 
     if status == cp_model.MODEL_INVALID:
         raise ValueError("CP-SAT 模型非法，无法求解")
-    # 搜索结束后再查一次：取消信号可能只在最后一次回调之后才出现
-    if not callback.cancelled and cancel_check is not None and cancel_check():
+    # 搜索结束后再查一次：取消信号可能只在最后一次回调之后才出现；
+    # 已经得出确定终态（最优/可行/不可行）时不覆盖结果，避免把不可行误报成已取消。
+    if (
+        not callback.cancelled
+        and status not in (cp_model.OPTIMAL, cp_model.FEASIBLE, cp_model.INFEASIBLE)
+        and cancel_check is not None
+        and cancel_check()
+    ):
         callback.cancelled = True
     if callback.cancelled:
         assignments = collect_assignments(ctx, solver) if callback.found_solution else []
