@@ -1,0 +1,116 @@
+import asyncio
+from contextlib import asynccontextmanager
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ssa.common.db import get_session
+from ssa.common.errors import SsaError
+from ssa.common.ids import idempotency_key as make_key
+from ssa.common.jobs import cancel_requested, create_job, get_job, request_cancel
+from ssa.common.logging import setup_logging
+from ssa.constraints.dsl.models import ScheduleProblem
+from ssa.solver.model import Assignment
+from ssa.solver.objective import ObjectiveWeights
+from ssa.solver.solve import solve
+from ssa.solver.worker import worker_loop
+
+setup_logging()
+
+
+class SolveRequest(BaseModel):
+    problem: ScheduleProblem
+    time_limit_s: float | None = None
+    locked: list[Assignment] = Field(default_factory=list)
+    weights: ObjectiveWeights | None = None
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    task = asyncio.create_task(worker_loop("solve"))
+    try:
+        yield
+    finally:
+        task.cancel()
+
+
+app = FastAPI(title="SSA Solver Service", version="0.1.0", lifespan=lifespan)
+
+SessionDep = Annotated[AsyncSession, Depends(get_session)]
+
+
+@app.exception_handler(SsaError)
+async def _ssa_error_handler(_request: Request, exc: SsaError) -> JSONResponse:
+    return JSONResponse(status_code=exc.http_status, content=jsonable_encoder(exc.to_payload()))
+
+
+@app.exception_handler(RequestValidationError)
+async def _request_validation_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content=jsonable_encoder(
+            {
+                "code": "validation_error",
+                "message": "请求参数校验失败",
+                "details": {"errors": exc.errors()},
+            }
+        ),
+    )
+
+
+def _job_view(job) -> dict:
+    return {
+        "job_id": job.id,
+        "status": job.status,
+        "progress": job.progress,
+        "message": job.message,
+        "result": job.result,
+        "error": job.error,
+    }
+
+
+@app.get("/healthz")
+async def healthz() -> dict:
+    return {"status": "ok", "service": "solver"}
+
+
+@app.post("/v1/solve-jobs", status_code=202)
+async def submit(body: SolveRequest, session: SessionDep) -> dict:
+    payload = body.model_dump(mode="json")
+    job, _created = await create_job(
+        session,
+        kind="solve",
+        payload=payload,
+        idempotency_key=make_key("solve", payload),
+    )
+    return _job_view(job)
+
+
+@app.get("/v1/solve-jobs/{job_id}")
+async def job_status(job_id: str, session: SessionDep) -> dict:
+    job = await get_job(session, job_id)
+    return {**_job_view(job), "cancel_requested": await cancel_requested(session, job_id)}
+
+
+@app.post("/v1/solve-jobs/{job_id}/cancel", status_code=202)
+async def cancel(job_id: str, session: SessionDep) -> dict:
+    job = await request_cancel(session, job_id)
+    return {"job_id": job.id, "status": job.status}
+
+
+@app.post("/v1/solve-now")
+async def solve_now(body: SolveRequest) -> dict:
+    # 内部同步接口：不可行也返回 200 + status="infeasible"，由调用方读取 status 区分终态。
+    result = await asyncio.to_thread(
+        solve,
+        body.problem,
+        time_limit_s=body.time_limit_s or 10.0,
+        locked=body.locked,
+        weights=body.weights,
+    )
+    return result.as_dict()
