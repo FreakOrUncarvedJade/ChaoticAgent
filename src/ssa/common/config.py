@@ -1,0 +1,39 @@
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import AliasChoices, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_prefix="SSA_", extra="ignore")
+
+    env: str = "dev"
+    database_url: str = "postgresql+asyncpg://ssa:ssa@localhost:55432/ssa"
+
+    orchestrator_url: str = "http://localhost:8000"
+    constraint_url: str = "http://localhost:8001"
+    solver_url: str = "http://localhost:8002"
+    data_url: str = "http://localhost:8003"
+    eval_url: str = "http://localhost:8004"
+
+    llm_provider: Literal["mock", "dashscope", "openai"] = "mock"
+    llm_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    llm_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("SSA_LLM_API_KEY", "DASHSCOPE_API_KEY"),
+    )
+    llm_model: str = "qwen3.7-flash"
+    llm_timeout_s: float = 30.0
+
+    solver_max_time_s: float = 30.0
+    solver_workers: int = 2
+    hitl_enabled: bool = True
+    rag_enabled: bool = False
+    max_review_rounds: int = 3
+    artifacts_dir: str = "artifacts"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

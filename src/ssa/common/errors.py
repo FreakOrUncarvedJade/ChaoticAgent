@@ -1,0 +1,50 @@
+from typing import Any
+
+
+class SsaError(Exception):
+    code = "ssa_error"
+    http_status = 500
+
+    def __init__(self, message: str, *, details: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        self.details = details or {}
+
+    def to_payload(self) -> dict[str, Any]:
+        return {"code": self.code, "message": self.message, "details": self.details}
+
+
+class ValidationError(SsaError):
+    code, http_status = "validation_error", 422
+
+
+class NotFoundError(SsaError):
+    code, http_status = "not_found", 404
+
+
+class ConflictError(SsaError):
+    code, http_status = "conflict", 409
+
+
+class InfeasibleError(SsaError):
+    code, http_status = "infeasible", 409
+
+
+class CancelledError(SsaError):
+    code, http_status = "cancelled", 409
+
+
+class JobTimeoutError(SsaError):
+    code, http_status = "timeout", 504
+
+
+class LlmError(SsaError):
+    code, http_status = "llm_error", 502
+
+
+class LlmParseError(LlmError):
+    code = "llm_parse_error"
+
+
+class ReviewRoundsExceeded(SsaError):
+    code, http_status = "review_rounds_exceeded", 409
