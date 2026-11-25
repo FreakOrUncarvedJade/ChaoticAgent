@@ -1,5 +1,6 @@
 from ssa.constraints.dsl.templates import load_template
-from ssa.solver.explain import explain
+from ssa.solver.explain import _binding, explain
+from ssa.solver.model import Assignment
 from ssa.solver.solve import solve
 
 
@@ -24,3 +25,16 @@ def test_infeasible_result_explains_failure_without_crashing():
     assert "不可行" in exp.summary
     assert exp.per_employee == {}
     assert exp.violations == []
+
+
+def test_binding_uses_each_employees_own_weekly_cap():
+    problem = load_template("call_center")
+    unavailable = {d for e in problem.employees if e.id == "E03" for d in e.unavailable}
+    dates = [d for d in problem.dates() if d not in unavailable]
+    assignments = [Assignment("E09", d, "morning") for d in dates[:3]]
+    assignments += [Assignment("E04", d, "morning") for d in dates[:4]]
+
+    lines = _binding(problem, assignments)
+    cap_line = next(line for line in lines if line.startswith("以下员工已达到周工时上限"))
+    assert "E09" in cap_line
+    assert "E04" not in cap_line

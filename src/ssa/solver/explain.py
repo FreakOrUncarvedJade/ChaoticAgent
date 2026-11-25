@@ -50,9 +50,19 @@ def _binding(problem: ScheduleProblem, assignments: list[Assignment]) -> list[st
     hours: dict[str, float] = {}
     for a in assignments:
         hours[a.employee_id] = hours.get(a.employee_id, 0.0) + shift_hours(shifts[a.shift_id])
-    capped = [f"{eid}（{h:.1f}h）" for eid, h in hours.items() if h >= 39.99]
+    hard_max_hours = [
+        float(c.params["hours"])
+        for c in problem.constraints
+        if c.type == "max_weekly_hours" and c.level == "hard"
+    ]
+    employees = {e.id: e for e in problem.employees}
+    capped: list[str] = []
+    for eid, h in hours.items():
+        limit = min([employees[eid].max_weekly_hours, *hard_max_hours])
+        if h >= limit - 0.01:
+            capped.append(f"{eid}（{h:.1f}h/上限 {limit:g}h）")
     if capped:
-        binding.append("以下员工已接近周工时上限：" + "、".join(sorted(capped)))
+        binding.append("以下员工已达到周工时上限：" + "、".join(sorted(capped)))
     return binding
 
 
