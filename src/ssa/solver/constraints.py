@@ -29,6 +29,7 @@ def _add_coverage(ctx: SolveContext, _c: Constraint) -> None:
                     if d == day and sid == shift.id:
                         ctx.model.Add(var == 0)
                 continue
+            # 当天该班次若无任何可用且有资质的变量，sum([]) >= demand 会退化为 Add(False)，即不可行
             ctx.model.Add(
                 sum(v for (eid, d, sid), v in ctx.x.items() if d == day and sid == shift.id) >= demand
             )
@@ -76,6 +77,12 @@ def _add_max_consecutive(ctx: SolveContext, c: Constraint) -> None:
 
 
 def _add_hours_bounds(ctx: SolveContext, c: Constraint) -> None:
+    """工时上下限按整个 horizon 累计，与 Task 4 的容量校验口径一致（模板/评测 horizon 为 7 天）。
+
+    不做自然周分桶：跨周 horizon 的累计工时不会在周一清零。
+    员工在该 horizon 内没有任何可排班次时，硬性最低工时必然无法满足，显式置为不可行（fail-loud）；
+    上限方向或 limit == 0 时维持跳过。
+    """
     limit = round(float(c.params["hours"]) * 100)
     for emp in ctx.problem.employees:
         terms = [
@@ -84,6 +91,8 @@ def _add_hours_bounds(ctx: SolveContext, c: Constraint) -> None:
             if eid == emp.id
         ]
         if not terms:
+            if c.type == "min_weekly_hours" and limit > 0:
+                ctx.model.Add(False)
             continue
         if c.type == "max_weekly_hours":
             ctx.model.Add(sum(terms) <= limit)

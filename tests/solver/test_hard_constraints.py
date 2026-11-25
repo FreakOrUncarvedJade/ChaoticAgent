@@ -40,20 +40,29 @@ def test_skill_gap_is_filtered_when_employee_lacks_skill():
     assert solve(p, time_limit_s=5).status == "infeasible"
 
 
-def test_eleven_hour_rest_blocks_evening_then_morning():
-    p = tiny_problem(
+def _staggered_rest_problem(min_hours: float) -> ScheduleProblem:
+    """单人错峰需求：周一晚班、周二早班，其余班次当天需求为 0，休息间隔成为唯一变量。"""
+    return tiny_problem(
+        horizon={"start": "2026-12-07", "days": 2},
         shifts=[
-            {"id": "evening", "start": "16:00", "end": "00:00", "demand": 1},
-            {"id": "morning", "start": "08:00", "end": "16:00", "demand": 1},
+            {"id": "evening", "start": "16:00", "end": "00:00", "demand": 1, "demand_by_weekday": {"1": 0}},
+            {"id": "morning", "start": "08:00", "end": "16:00", "demand": 1, "demand_by_weekday": {"0": 0}},
         ],
         employees=[{"id": "E1", "skills": ["L1"], "max_weekly_hours": 40}],
         constraints=[
             {"type": "coverage", "level": "hard"},
-            {"type": "rest_between_shifts", "level": "hard", "params": {"min_hours": 11}},
+            {"type": "rest_between_shifts", "level": "hard", "params": {"min_hours": min_hours}},
             {"type": "max_one_shift_per_day", "level": "hard"},
         ],
     )
-    assert solve(p, time_limit_s=5).status == "infeasible"
+
+
+def test_eleven_hour_rest_blocks_evening_then_morning():
+    assert solve(_staggered_rest_problem(11), time_limit_s=5).status == "infeasible"
+
+
+def test_eight_hour_rest_allows_evening_then_morning():
+    assert solve(_staggered_rest_problem(8), time_limit_s=5).status in {"optimal", "feasible"}
 
 
 def test_max_consecutive_days_limits_window():
@@ -89,6 +98,36 @@ def test_rest_constraint_spans_non_adjacent_days():
         ],
     )
     assert solve(p, time_limit_s=5).status == "infeasible"
+
+
+def test_min_weekly_hours_without_any_variable_is_infeasible():
+    p = tiny_problem(
+        employees=[{"id": "unavailable", "skills": ["L1"], "unavailable": ["2026-12-07", "2026-12-08"]}],
+        constraints=[{"type": "min_weekly_hours", "level": "hard", "params": {"hours": 40}}],
+    )
+    assert solve(p, time_limit_s=5).status == "infeasible"
+
+
+def test_weekly_hours_cap_is_enforced():
+    p = tiny_problem(employees=[{"id": "E1", "skills": ["L1"], "max_weekly_hours": 8}])
+    assert solve(p, time_limit_s=5).status == "infeasible"
+
+
+def test_required_day_off_blocks_coverage():
+    p = tiny_problem(
+        constraints=[
+            {"type": "coverage", "level": "hard"},
+            {"type": "required_day_off", "level": "hard", "params": {"days": [0]}},
+        ]
+    )
+    assert solve(p, time_limit_s=5).status == "infeasible"
+
+
+def test_zero_demand_shift_assigns_nobody():
+    p = tiny_problem(shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 0}])
+    result = solve(p, time_limit_s=5)
+    assert result.status in {"optimal", "feasible"}
+    assert result.assignments == []
 
 
 def test_variable_index_covers_allowed_pairs_only():
