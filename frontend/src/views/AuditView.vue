@@ -11,13 +11,19 @@ const error = ref<string | null>(null);
 const loading = ref(false);
 
 const versions = computed(() => store.detail?.audit_versions ?? []);
+const versionKey = computed(() => versions.value.map((item) => item.version).join(","));
 
 watch(
-  versions,
-  (list) => {
+  versionKey,
+  () => {
+    const list = versions.value;
     if (!list.length) return;
-    to.value = list[list.length - 1].version;
-    from.value = list.length > 1 ? list[list.length - 2].version : list[0].version;
+    if (to.value == null || !list.some((item) => item.version === to.value)) {
+      to.value = list[list.length - 1].version;
+    }
+    if (from.value == null || !list.some((item) => item.version === from.value)) {
+      from.value = list.length > 1 ? list[list.length - 2].version : list[0].version;
+    }
     void load();
   },
   { immediate: true },
@@ -37,7 +43,24 @@ async function load(): Promise<void> {
   }
 }
 
-const changesText = computed(() => (diff.value ? JSON.stringify(diff.value.changes, null, 2) : ""));
+function summarize(key: string, value: unknown): unknown {
+  if (key === "solution" && value && typeof value === "object") {
+    const solution = value as { status?: string; objective?: number; assignments?: unknown[] };
+    return { status: solution.status, objective: solution.objective, assignments: solution.assignments?.length ?? 0 };
+  }
+  if (key === "explanation" && value && typeof value === "object") {
+    return { summary: (value as { summary?: string }).summary };
+  }
+  const text = JSON.stringify(value);
+  return text && text.length > 1200 ? `${text.slice(0, 1200)}…（已截断）` : value;
+}
+
+const changesText = computed(() => {
+  if (!diff.value) return "";
+  const summary: Record<string, unknown> = {};
+  for (const key of diff.value.changed_keys) summary[key] = summarize(key, diff.value.changes[key]);
+  return JSON.stringify(summary, null, 2);
+});
 </script>
 
 <template>

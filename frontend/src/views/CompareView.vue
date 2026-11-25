@@ -12,13 +12,19 @@ const error = ref<string | null>(null);
 const loading = ref(false);
 
 const versions = computed(() => store.detail?.audit_versions ?? []);
+const versionKey = computed(() => versions.value.map((item) => item.version).join(","));
 
 watch(
-  versions,
-  (list) => {
+  versionKey,
+  () => {
+    const list = versions.value;
     if (!list.length) return;
-    to.value = list[list.length - 1].version;
-    from.value = list.length > 1 ? list[list.length - 2].version : list[0].version;
+    if (to.value == null || !list.some((item) => item.version === to.value)) {
+      to.value = list[list.length - 1].version;
+    }
+    if (from.value == null || !list.some((item) => item.version === from.value)) {
+      from.value = list.length > 1 ? list[list.length - 2].version : list[0].version;
+    }
     void load();
   },
   { immediate: true },
@@ -97,9 +103,10 @@ const shiftRows = computed(() => {
       </div>
 
       <p v-if="error" class="error">{{ error }}</p>
-      <p v-if="scheduleUnchanged" class="hint">两版排班结果相同，指标无差异。</p>
+      <p v-if="versions.length < 2" class="hint">仅有一个已发布版本，暂无对比基线。</p>
+      <p v-else-if="scheduleUnchanged" class="hint">两版排班结果相同，指标无差异。</p>
 
-      <table v-if="diff && !scheduleUnchanged" class="compare-table">
+      <table v-if="diff && versions.length > 1 && !scheduleUnchanged" class="compare-table">
         <thead>
           <tr><th>指标</th><th>v{{ diff.from }}</th><th>v{{ diff.to }}</th></tr>
         </thead>
@@ -112,7 +119,7 @@ const shiftRows = computed(() => {
         </tbody>
       </table>
 
-      <table v-if="diff && !scheduleUnchanged && shiftRows.length" class="compare-table">
+      <table v-if="diff && versions.length > 1 && !scheduleUnchanged && shiftRows.length" class="compare-table">
         <thead>
           <tr><th>班次</th><th>v{{ diff.from }}</th><th>v{{ diff.to }}</th><th>变化</th></tr>
         </thead>

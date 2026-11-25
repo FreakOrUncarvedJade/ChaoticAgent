@@ -99,7 +99,7 @@ export const useSessionStore = defineStore("session", () => {
     );
   }
 
-  async function start(requirementText: string, template: string): Promise<void> {
+  async function start(requirementText: string, template = "call_center"): Promise<void> {
     stop();
     sid.value = null;
     detail.value = null;

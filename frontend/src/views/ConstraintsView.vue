@@ -1,9 +1,16 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useSessionStore } from "../stores/session";
 
 const store = useSessionStore();
 const selected = ref<number | null>(null);
+
+watch(
+  () => store.problem,
+  () => {
+    selected.value = null;
+  },
+);
 
 const constraints = computed(() =>
   (store.problem?.constraints ?? []).map((constraint, index) => ({ ...constraint, index })),
