@@ -35,26 +35,40 @@ def minimize_conflict(
     solve_fn: Callable[[ScheduleProblem], bool],
     max_checks: int = 24,
 ) -> ConflictResult:
+    """单遍删除式筛选，定位不可约冲突集（IIS）。
+
+    契约：
+    - ``solve_fn`` 必须确定，且只有在其“证明不可行”时才返回 False；超时、取消或
+      其他未得到结论的情形不得当作不可行，否则会误删约束。
+    - 单遍筛选依赖单调性：删除约束不会把可行变为不可行，因此一遍即可得到 IIS。
+    """
+    if max_checks < 1:
+        raise ValueError("max_checks 必须为正整数")
+
     base_ok = solve_fn(problem)
     if base_ok:
         return ConflictResult(indices=[], messages=[], solver_calls=1, note="该问题实际可行")
 
     keep = list(range(len(problem.constraints)))
     calls = 1
-    changed = True
-    while changed and calls < max_checks:
-        changed = False
-        for idx in list(keep):
-            trial_constraints = [c for i, c in enumerate(problem.constraints) if i in keep and i != idx]
-            trial = problem.model_copy(update={"constraints": trial_constraints})
-            calls += 1
-            if not solve_fn(trial):
-                keep.remove(idx)
-                changed = True
-            if calls >= max_checks:
-                break
+    converged = False
+    for idx in list(keep):
+        if calls >= max_checks:
+            break
+        trial_constraints = [c for i, c in enumerate(problem.constraints) if i in keep and i != idx]
+        trial = problem.model_copy(update={"constraints": trial_constraints})
+        calls += 1
+        if not solve_fn(trial):
+            keep.remove(idx)
+    else:
+        converged = True
 
-    note = "" if calls < max_checks else f"已达求解预算 {max_checks} 次，冲突集未收敛"
+    if not keep:
+        note = "移除全部约束后仍不可行：问题在数据层面不可行（与约束参数无关）"
+    elif not converged:
+        note = f"已达求解预算 {max_checks} 次，冲突集未收敛"
+    else:
+        note = ""
     return ConflictResult(
         indices=keep,
         messages=describe_conflict(problem, keep),
@@ -80,8 +94,8 @@ _LABELS = {
 def describe_conflict(problem: ScheduleProblem, indices: list[int]) -> list[str]:
     lines: list[str] = []
     for idx in indices:
-        if idx >= len(problem.constraints):
-            continue
+        if not 0 <= idx < len(problem.constraints):
+            raise ValueError(f"约束索引越界: {idx}")
         c = problem.constraints[idx]
         label = _LABELS.get(c.type, c.type)
         params = "，".join(f"{k}={v}" for k, v in c.params.items()) or "无参数"
