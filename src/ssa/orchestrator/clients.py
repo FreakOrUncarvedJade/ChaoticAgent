@@ -4,7 +4,7 @@ from typing import Protocol
 
 import httpx
 
-from ssa.common.errors import InfeasibleError, SsaError
+from ssa.common.errors import InfeasibleError, JobTimeoutError, SsaError
 from ssa.constraints.dsl.models import ScheduleProblem
 from ssa.solver.model import Assignment
 from ssa.solver.solve import solve
@@ -92,11 +92,15 @@ class HttpConstraintClient:
 
 
 class HttpSolverClient:
-    def __init__(self, base_url: str, poll_interval: float = 0.3) -> None:
+    def __init__(
+        self, base_url: str, poll_interval: float = 0.3, deadline_grace_s: float = 60.0
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.poll_interval = poll_interval
+        self.deadline_grace_s = deadline_grace_s
 
     async def solve(self, problem: ScheduleProblem, *, locked: list, time_limit_s: float) -> dict:
+        # 已知限制：orchestrator 侧的取消不会传播到 solver 任务，这里不提供取消联动。
         payload = {
             "problem": problem.model_dump(mode="json"),
             "locked": locked,
@@ -106,8 +110,11 @@ class HttpSolverClient:
             resp = await client.post(f"{self.base_url}/v1/solve-jobs", json=payload)
             resp.raise_for_status()
             job_id = resp.json()["job_id"]
+            deadline = asyncio.get_running_loop().time() + float(time_limit_s) + self.deadline_grace_s
             while True:
-                body = (await client.get(f"{self.base_url}/v1/solve-jobs/{job_id}")).json()
+                status_resp = await client.get(f"{self.base_url}/v1/solve-jobs/{job_id}")
+                status_resp.raise_for_status()
+                body = status_resp.json()
                 status = body["status"]
                 if status == "succeeded":
                     return body["result"]
@@ -125,4 +132,9 @@ class HttpSolverClient:
                     )
                 if status in {"cancelled", "timeout"}:
                     return {"status": status, "assignments": [], "metrics": {}}
+                if asyncio.get_running_loop().time() >= deadline:
+                    raise JobTimeoutError(
+                        "等待求解任务结果超时",
+                        details={"job_id": job_id, "status": status},
+                    )
                 await asyncio.sleep(self.poll_interval)

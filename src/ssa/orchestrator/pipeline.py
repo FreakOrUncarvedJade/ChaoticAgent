@@ -12,7 +12,8 @@ with warnings.catch_warnings():
     from langgraph.graph.state import CompiledStateGraph
     from langgraph.types import interrupt
 
-from ssa.common.errors import InfeasibleError, ReviewRoundsExceeded, ValidationError
+from ssa.common.errors import CancelledError as JobCancelledError
+from ssa.common.errors import InfeasibleError, JobTimeoutError, ReviewRoundsExceeded, ValidationError
 from ssa.constraints.dsl.models import ScheduleProblem
 from ssa.orchestrator.parse import parse_requirement
 from ssa.orchestrator.state import ScheduleState
@@ -107,11 +108,15 @@ async def rounds_exceeded_node(state: ScheduleState, *, deps: Deps) -> dict:
 async def solve_node(state: ScheduleState, *, deps: Deps) -> dict:
     problem = _problem(state)
     time_limit_s = float(state.get("time_limit_s") or getattr(deps.settings, "solver_max_time_s", 30.0))
-    payload = await deps.solver.solve(
-        problem,
-        locked=state.get("locks", []),
-        time_limit_s=time_limit_s,
-    )
+    try:
+        payload = await deps.solver.solve(
+            problem,
+            locked=state.get("locks", []),
+            time_limit_s=time_limit_s,
+        )
+    except InfeasibleError:
+        # HTTP 客户端直接上抛不可行；仍需本地化冲突约束后再返回给调用方。
+        payload = {"status": "infeasible"}
     if payload["status"] == "infeasible":
         localized = await deps.constraints.localize(problem)
         raise InfeasibleError(
@@ -122,6 +127,10 @@ async def solve_node(state: ScheduleState, *, deps: Deps) -> dict:
                 "precheck_codes": localized.get("precheck_codes", []),
             },
         )
+    if payload["status"] == "timeout":
+        raise JobTimeoutError("求解超时，请缩短排班周期或放宽约束后重试", details={"status": "timeout"})
+    if payload["status"] == "cancelled":
+        raise JobCancelledError("求解已取消", details={"status": "cancelled"})
     return {"solution": payload, "stage": "solved"}
 
 

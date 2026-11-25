@@ -41,7 +41,7 @@ class StartIn(BaseModel):
     requirement_text: str = Field(min_length=1, max_length=4000)
     scenario_id: str | None = None
     template: str = "call_center"
-    time_limit_s: float | None = None
+    time_limit_s: float | None = Field(default=None, gt=0)
 
 
 class ReviewIn(BaseModel):
@@ -160,13 +160,26 @@ async def session_detail(session_id: str, session: SessionDep) -> dict:
     # 等待审核的 gate 由 worker 写入会话列；job.result 此时为空，不能从 result 取。
     gate = record.pending_gate
     result_gate = bool(gate) and gate.get("gate") == "result"
+    solution = gate.get("solution") if result_gate else None
+    explanation = gate.get("explanation") if result_gate else None
+    if gate is None and job is not None:
+        # 发布完成后 gate 已清空，排班与解释从审计版本回填，供前端直接展示。
+        version = (job.result or {}).get("version")
+        if isinstance(version, int):
+            try:
+                payload = await AuditRepo(session).get_version(session_id, version)
+            except NotFoundError:
+                payload = None
+            if payload:
+                solution = payload.get("solution")
+                explanation = payload.get("explanation")
     return {
         "session_id": session_id,
         "stage": record.stage,
         "status": job.status if job else None,
         "pending_gate": gate,
-        "solution": gate.get("solution") if result_gate else None,
-        "explanation": gate.get("explanation") if result_gate else None,
+        "solution": solution,
+        "explanation": explanation,
         "error": job.error if job else None,
         "audit_versions": await AuditRepo(session).list_versions(session_id),
     }
@@ -193,6 +206,8 @@ async def submit_session_review(session_id: str, body: ReviewIn, session: Sessio
         # 幂等命中：不写库，保持 latest_job_id 指向原始任务，避免同一审核重复推进指针。
         return {"job_id": job_id, "duplicate": True}
     record.latest_job_id = job_id
+    # gate 已被受理，清空等待态，避免详情继续回放旧审核内容。
+    record.pending_gate = None
     await session.commit()
     return {"job_id": job_id, "duplicate": False}
 
@@ -209,24 +224,32 @@ async def cancel_session(session_id: str, session: SessionDep) -> dict:
     return {"cancelled": True}
 
 
-async def _event_stream(session: AsyncSession, session_id: str, request: Request) -> AsyncIterator[str]:
+async def _event_stream(session_id: str, request: Request) -> AsyncIterator[str]:
     last_payload: str | None = None
     idle_s = 0.0
     while True:
         if await request.is_disconnected():
             return
-        record = await session.get(ScheduleSession, session_id, populate_existing=True)
-        if record is None:
+        found = False
+        stage = ""
+        status: str | None = None
+        progress = 0
+        message: str | None = None
+        # SSE 可能长时间存活：每轮新开 session，读完立即归还连接，不复用请求级 session。
+        async for poll_session in get_session():
+            record = await poll_session.get(ScheduleSession, session_id, populate_existing=True)
+            if record is not None:
+                found = True
+                stage = record.stage
+                if record.latest_job_id:
+                    job = await get_job(poll_session, record.latest_job_id)
+                    status, progress, message = job.status, job.progress, job.message
+            await poll_session.rollback()
+        if not found:
             yield 'event: error\ndata: {"code": "not_found"}\n\n'
             return
-        job = await get_job(session, record.latest_job_id) if record.latest_job_id else None
         payload = json.dumps(
-            {
-                "stage": record.stage,
-                "status": job.status if job else None,
-                "progress": job.progress if job else 0,
-                "message": job.message if job else None,
-            },
+            {"stage": stage, "status": status, "progress": progress, "message": message},
             ensure_ascii=False,
         )
         if payload != last_payload:
@@ -239,7 +262,7 @@ async def _event_stream(session: AsyncSession, session_id: str, request: Request
                 idle_s = 0.0
                 yield ": keep-alive\n\n"
         # waiting_human 不是终态：保持连接等待人工审核结果。
-        if job is not None and job.status in FINAL_STATUSES:
+        if status in FINAL_STATUSES:
             return
         await asyncio.sleep(SSE_POLL_INTERVAL_S)
 
@@ -250,7 +273,7 @@ async def session_events(session_id: str, request: Request, session: SessionDep)
     if record is None:
         raise NotFoundError("会话不存在", details={"session_id": session_id})
     return StreamingResponse(
-        _event_stream(session, session_id, request),
+        _event_stream(session_id, request),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

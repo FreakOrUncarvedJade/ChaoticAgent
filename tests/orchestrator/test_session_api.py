@@ -1,7 +1,12 @@
+import json
+
 import httpx
 import pytest
 from httpx import ASGITransport
 
+from ssa.common.jobs import create_job, finish_job
+from ssa.common.models import ScheduleSession
+from ssa.orchestrator import service
 from ssa.orchestrator.service import app
 
 
@@ -42,3 +47,56 @@ async def test_review_rejects_bad_decision(client):
         json={"review_id": "rv_x", "gate": "constraints", "decision": "maybe"},
     )
     assert resp.status_code == 409
+
+
+async def test_review_clears_pending_gate(client, session):
+    created = await client.post(
+        "/v1/sessions", json={"requirement_text": "x", "template": "call_center"}
+    )
+    session_id = created.json()["session_id"]
+    first_job_id = created.json()["job_id"]
+    record = await session.get(ScheduleSession, session_id)
+    record.pending_gate = {"gate": "constraints"}
+    await session.commit()
+
+    resp = await client.post(
+        f"/v1/sessions/{session_id}/reviews",
+        json={"review_id": "rv_clear", "gate": "constraints", "decision": "approve"},
+    )
+    assert resp.status_code == 202
+    new_job_id = resp.json()["job_id"]
+
+    detail = (await client.get(f"/v1/sessions/{session_id}")).json()
+    assert detail["pending_gate"] is None
+    refreshed = await session.get(ScheduleSession, session_id, populate_existing=True)
+    assert refreshed.latest_job_id == new_job_id
+    assert refreshed.latest_job_id != first_job_id
+
+
+async def test_sse_stream_ends_on_terminal_job(session, monkeypatch):
+    async def fake_get_session():
+        yield session
+
+    monkeypatch.setattr(service, "get_session", fake_get_session)
+
+    session.add(ScheduleSession(id="ses_sse", requirement_text="x", base_problem={}))
+    job, _created = await create_job(
+        session, kind="orchestrate", payload={"session_id": "ses_sse"}, session_id="ses_sse"
+    )
+    await finish_job(session, job.id, {"status": "published"})
+    record = await session.get(ScheduleSession, "ses_sse", populate_existing=True)
+    record.latest_job_id = job.id
+    await session.commit()
+
+    class _Request:
+        async def is_disconnected(self) -> bool:
+            return False
+
+    stream = service._event_stream("ses_sse", _Request())
+    first = await stream.__anext__()
+    assert first.startswith("data: ")
+    payload = json.loads(first.removeprefix("data: ").strip())
+    assert payload["status"] == "succeeded"
+    assert payload["progress"] == 100
+    with pytest.raises(StopAsyncIteration):
+        await stream.__anext__()
