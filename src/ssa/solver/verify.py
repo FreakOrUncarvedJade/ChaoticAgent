@@ -1,0 +1,187 @@
+from collections import Counter
+from datetime import date
+from itertools import pairwise
+
+from ssa.constraints.dsl.models import ConstraintViolation, ScheduleProblem, parse_hhmm
+from ssa.solver.model import Assignment
+
+
+def _ci(problem: ScheduleProblem, kind: str) -> int:
+    """索引为 0 时也必须返回 0，不能用 `or -1` 兜底。"""
+    for idx, c in enumerate(problem.constraints):
+        if c.type == kind:
+            return idx
+    return -1
+
+
+def verify_solution(problem: ScheduleProblem, assignments: list[Assignment]) -> list[ConstraintViolation]:
+    """独立复核排班：按求解器的硬约束口径逐项重算，不复用求解器内部状态。"""
+    violations: list[ConstraintViolation] = []
+    employees = {e.id: e for e in problem.employees}
+    shifts = {s.id: s for s in problem.shifts}
+
+    hard_day_off_days = [
+        set(c.params.get("days", []))
+        for c in problem.constraints
+        if c.type == "required_day_off" and c.level == "hard"
+    ]
+    hard_day_off_days = [days for days in hard_day_off_days if days]
+
+    for a in assignments:
+        if a.employee_id not in employees or a.shift_id not in shifts:
+            violations.append(
+                ConstraintViolation(
+                    constraint_index=-1,
+                    constraint_type="reference",
+                    message=f"排班引用了不存在的员工或班次: {a.employee_id}/{a.shift_id}",
+                )
+            )
+            continue
+        emp, shift = employees[a.employee_id], shifts[a.shift_id]
+        if a.date in set(emp.unavailable):
+            violations.append(
+                ConstraintViolation(
+                    constraint_index=_ci(problem, "coverage"),
+                    constraint_type="unavailable",
+                    message=f"{emp.id} 在 {a.date} 不可用却被排班",
+                    details={"employee_id": emp.id, "date": a.date.isoformat()},
+                )
+            )
+        if shift.required_skills and not set(shift.required_skills).issubset(set(emp.skills)):
+            violations.append(
+                ConstraintViolation(
+                    constraint_index=_ci(problem, "skill_match"),
+                    constraint_type="skill_match",
+                    message=f"{emp.id} 缺少班次 {shift.id} 要求的资质 {shift.required_skills}",
+                    details={"employee_id": emp.id, "shift_id": shift.id},
+                )
+            )
+        for days in hard_day_off_days:
+            if a.date.weekday() in days:
+                violations.append(
+                    ConstraintViolation(
+                        constraint_index=_ci(problem, "required_day_off"),
+                        constraint_type="required_day_off",
+                        message=f"{emp.id} 在 {a.date}（星期 {a.date.weekday()}）应休息却被排班",
+                        details={"employee_id": emp.id, "date": a.date.isoformat(), "weekday": a.date.weekday()},
+                    )
+                )
+                break
+
+    per_emp_day = Counter((a.employee_id, a.date) for a in assignments)
+    for (eid, day), count in per_emp_day.items():
+        if count > 1:
+            violations.append(
+                ConstraintViolation(
+                    constraint_index=_ci(problem, "max_one_shift_per_day"),
+                    constraint_type="max_one_shift_per_day",
+                    message=f"{eid} 在 {day} 被排了 {count} 个班次",
+                    details={"employee_id": eid, "date": day.isoformat(), "count": count},
+                )
+            )
+
+    if any(c.type == "coverage" for c in problem.constraints):
+        for day in problem.dates():
+            for shift in problem.shifts:
+                demand = problem.demand_for(shift, day)
+                if demand <= 0:
+                    continue
+                assigned = sum(1 for a in assignments if a.date == day and a.shift_id == shift.id)
+                if assigned < demand:
+                    violations.append(
+                        ConstraintViolation(
+                            constraint_index=_ci(problem, "coverage"),
+                            constraint_type="coverage",
+                            message=f"{day} {shift.id} 覆盖不足：缺 {demand - assigned} 人",
+                            details={
+                                "date": day.isoformat(),
+                                "shift_id": shift.id,
+                                "demand": demand,
+                                "assigned": assigned,
+                            },
+                        )
+                    )
+
+    minutes_by_emp: dict[str, list[tuple[date, int, int]]] = {}
+    for a in assignments:
+        if a.employee_id not in employees or a.shift_id not in shifts:
+            continue
+        shift = shifts[a.shift_id]
+        start = parse_hhmm(shift.start)
+        end = parse_hhmm(shift.end)
+        if end <= start:
+            end += 24 * 60
+        minutes_by_emp.setdefault(a.employee_id, []).append((a.date, start, end))
+
+    hard_max_hours = [
+        float(c.params["hours"]) for c in problem.constraints if c.type == "max_weekly_hours" and c.level == "hard"
+    ]
+    hard_min_hours = [
+        float(c.params["hours"]) for c in problem.constraints if c.type == "min_weekly_hours" and c.level == "hard"
+    ]
+    required_min_hours = max(hard_min_hours) if hard_min_hours else None
+
+    for emp in problem.employees:
+        work = minutes_by_emp.get(emp.id, [])
+        total = sum((end - start) / 60 for _day, start, end in work)
+        limit = min([emp.max_weekly_hours, *hard_max_hours])
+        if total > limit + 1e-6:
+            violations.append(
+                ConstraintViolation(
+                    constraint_index=_ci(problem, "max_weekly_hours"),
+                    constraint_type="max_weekly_hours",
+                    message=f"{emp.id} 周工时 {total:.1f}h 超过上限 {limit}h",
+                    details={"employee_id": emp.id, "hours": total, "limit": limit},
+                )
+            )
+        if required_min_hours is not None and total < required_min_hours - 1e-6:
+            violations.append(
+                ConstraintViolation(
+                    constraint_index=_ci(problem, "min_weekly_hours"),
+                    constraint_type="min_weekly_hours",
+                    message=f"{emp.id} 周工时 {total:.1f}h 低于下限 {required_min_hours}h",
+                    details={"employee_id": emp.id, "hours": total, "limit": required_min_hours},
+                )
+            )
+
+    rest_constraints = [
+        c for c in problem.constraints if c.type == "rest_between_shifts" and c.level == "hard"
+    ]
+    for eid, work in minutes_by_emp.items():
+        work_sorted = sorted(work)
+        for c in rest_constraints:
+            need = float(c.params["min_hours"]) * 60
+            for (d1, _s1, end1), (d2, s2, _e2) in pairwise(work_sorted):
+                gap = (d2 - d1).days * 24 * 60 + s2 - end1
+                if gap < need - 1e-9:
+                    violations.append(
+                        ConstraintViolation(
+                            constraint_index=_ci(problem, "rest_between_shifts"),
+                            constraint_type="rest_between_shifts",
+                            message=f"{eid} 在 {d2} 前只休息了 {gap / 60:.1f}h，低于 {need / 60:.0f}h",
+                            details={"employee_id": eid, "date": d2.isoformat(), "gap_hours": gap / 60},
+                        )
+                    )
+
+    consecutive_constraints = [
+        c for c in problem.constraints if c.type == "max_consecutive_days" and c.level == "hard"
+    ]
+    if consecutive_constraints:
+        days_per_emp = {eid: {d for d, _s, _e in work} for eid, work in minutes_by_emp.items()}
+        for c in consecutive_constraints:
+            max_days = int(c.params["max_days"])
+            for eid, worked_days in days_per_emp.items():
+                longest = run = 0
+                for day in problem.dates():
+                    run = run + 1 if day in worked_days else 0
+                    longest = max(longest, run)
+                if longest > max_days:
+                    violations.append(
+                        ConstraintViolation(
+                            constraint_index=_ci(problem, "max_consecutive_days"),
+                            constraint_type="max_consecutive_days",
+                            message=f"{eid} 连续工作 {longest} 天，超过上限 {max_days} 天",
+                            details={"employee_id": eid, "consecutive_days": longest, "limit": max_days},
+                        )
+                    )
+    return violations
