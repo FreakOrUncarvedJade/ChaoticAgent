@@ -1,8 +1,6 @@
 from datetime import date, timedelta
 
-from ssa.constraints.dsl.models import (
-    Constraint, Employee, Horizon, ScheduleProblem, Shift,
-)
+from ssa.constraints.dsl.models import Constraint, Employee, Shift
 from ssa.constraints.dsl.templates import load_template
 from ssa.constraints.validators.semantics import validate_problem
 
@@ -54,3 +52,50 @@ def test_coverage_declared_soft_is_warning_not_error():
     report = validate_problem(p)
     assert report.ok
     assert any(i.code == "SOFT_ONLY_COVERAGE" and i.severity == "warning" for i in report.issues)
+
+
+def test_unavailability_outside_horizon_not_counted():
+    emp = Employee(
+        id="E1", skills=["L1"], max_weekly_hours=40,
+        unavailable=[date(2026, 1, 1) + timedelta(days=i) for i in range(7)],
+    )
+    p = _problem(employees=[emp])
+    report = validate_problem(p)
+    assert not any(i.code == "UNAVAILABLE_ALL_DAYS" for i in report.issues)
+
+
+def test_skill_gap_uses_weekday_peak_demand():
+    shifts = [
+        Shift(
+            id="peak", start="10:00", end="18:00", demand=0,
+            required_skills=["ICU"], demand_by_weekday={0: 5},
+        )
+    ]
+    employees = [Employee(id=f"E{i}", skills=["ICU"], max_weekly_hours=40) for i in range(2)]
+    p = _problem(shifts=shifts, employees=employees)
+    report = validate_problem(p)
+    assert any(i.code == "SKILL_UNCOVERED" for i in report.issues)
+
+
+def test_healthy_stats_match_expected():
+    report = validate_problem(load_template("call_center"))
+    assert report.stats["total_demand_hours"] == 368.0
+    assert report.stats["total_capacity_hours"] == 376.0
+
+
+def test_rest_exactly_24_hours_not_flagged():
+    exactly_24 = _problem(
+        constraints=[Constraint(type="rest_between_shifts", params={"min_hours": 24})]
+    )
+    assert not any(i.code == "REST_LONGER_THAN_GAP" for i in validate_problem(exactly_24).issues)
+
+    stricter = _problem(
+        constraints=[
+            Constraint(type="rest_between_shifts", params={"min_hours": 24}),
+            Constraint(type="rest_between_shifts", params={"min_hours": 30}),
+        ]
+    )
+    assert any(
+        i.code == "REST_LONGER_THAN_GAP" and i.severity == "warning"
+        for i in validate_problem(stricter).issues
+    )

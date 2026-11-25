@@ -11,7 +11,7 @@ def _skill_gaps(problem: ScheduleProblem) -> list[Issue]:
         if not shift.required_skills:
             continue
         capable = sum(1 for e in problem.employees if set(shift.required_skills).issubset(set(e.skills)))
-        needed = shift.demand
+        needed = max(problem.demand_for(shift, day) for day in problem.dates())
         if capable < needed:
             issues.append(
                 Issue(
@@ -52,7 +52,7 @@ def _rest_gaps(problem: ScheduleProblem) -> list[Issue]:
         if c.type != "rest_between_shifts":
             continue
         min_hours = float(c.params["min_hours"])
-        if min_hours >= 24:
+        if min_hours > 24:
             issues.append(
                 Issue(
                     code="REST_LONGER_THAN_GAP",
@@ -66,8 +66,10 @@ def _rest_gaps(problem: ScheduleProblem) -> list[Issue]:
 
 def _unavailability(problem: ScheduleProblem) -> list[Issue]:
     issues: list[Issue] = []
+    horizon_dates = set(problem.dates())
     for emp in problem.employees:
-        if len(set(emp.unavailable)) >= problem.horizon.days and problem.horizon.days > 0:
+        unavailable_days = set(emp.unavailable) & horizon_dates
+        if len(unavailable_days) >= problem.horizon.days:
             issues.append(
                 Issue(
                     code="UNAVAILABLE_ALL_DAYS",
@@ -98,7 +100,13 @@ def validate_problem(problem: ScheduleProblem) -> ValidationReport:
     syntax = validate_syntax(problem)
     if not syntax.ok:
         return syntax
-    issues = _capacity(problem) + _skill_gaps(problem) + _unavailability(problem) + _rest_gaps(problem) + _coverage_level(problem)
+    issues = (
+        _capacity(problem)
+        + _skill_gaps(problem)
+        + _unavailability(problem)
+        + _rest_gaps(problem)
+        + _coverage_level(problem)
+    )
     total_demand_hours = sum(
         problem.demand_for(shift, day) * shift_hours(shift)
         for shift in problem.shifts
