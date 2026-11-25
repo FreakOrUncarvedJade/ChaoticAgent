@@ -1,5 +1,6 @@
 from collections.abc import Callable
 
+from ssa.evalsvc.metrics import compute_metrics
 from ssa.evalsvc.scenarios import ScenarioSpec, generate_scenario
 from ssa.solver.solve import solve
 
@@ -15,9 +16,11 @@ def _row(base: dict, compute: Callable[[], dict]) -> dict:
 def _solve_metrics(spec: ScenarioSpec, time_limit_s: float) -> dict:
     problem = generate_scenario(spec)
     result = solve(problem, time_limit_s=time_limit_s)
+    # 与主表同源复核：timeout 等无解结果不回读 result.violations（会得到 0 违规的假象）。
+    metrics = compute_metrics(problem, result.assignments)
     return {
-        "hard_violations": len(result.violations),
-        "cost": result.metrics.get("cost", 0.0),
+        "hard_violations": metrics["hard_violations"],
+        "cost": metrics["cost"],
         "solve_time_s": result.solve_time_s,
     }
 
@@ -38,22 +41,23 @@ def run_ablations(specs: list[ScenarioSpec], *, time_limit_s: float = 5.0) -> li
     infeasible_specs = [s for s in specs if not s.feasible]
 
     for spec in feasible_specs:
+        measured = _row({}, lambda spec=spec: _solve_metrics(spec, time_limit_s))
+        # 本实现没有增量求解路径，两个 variant 共用同一次全量求解的实测值。
         rows.append(
-            _row(
-                {"variant": "no_llm_extraction", "scenario_id": spec.scenario_id},
-                lambda spec=spec: _solve_metrics(spec, time_limit_s),
-            )
+            {
+                "variant": "no_llm_extraction",
+                "scenario_id": spec.scenario_id,
+                **measured,
+                "note": "直接用标准 DSL 求解，跳过 LLM 需求抽取",
+            }
         )
-    for spec in feasible_specs:
         rows.append(
-            _row(
-                {
-                    "variant": "no_incremental_resolve",
-                    "scenario_id": spec.scenario_id,
-                    "note": "每次全量重算，耗时对照见增量重排行",
-                },
-                lambda spec=spec: _solve_metrics(spec, time_limit_s),
-            )
+            {
+                "variant": "no_incremental_resolve",
+                "scenario_id": spec.scenario_id,
+                **measured,
+                "note": "每次全量重算，无增量重排路径",
+            }
         )
     for spec in infeasible_specs:
         rows.append(

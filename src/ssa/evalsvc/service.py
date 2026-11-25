@@ -4,7 +4,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,6 +39,20 @@ app = FastAPI(title="SSA Eval", version="0.1.0", lifespan=lifespan)
 @app.exception_handler(SsaError)
 async def _ssa_error_handler(_request, exc: SsaError):
     return JSONResponse(status_code=exc.http_status, content=exc.to_payload())
+
+
+@app.exception_handler(RequestValidationError)
+async def _request_validation_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content=jsonable_encoder(
+            {
+                "code": "validation_error",
+                "message": "请求参数校验失败",
+                "details": {"errors": exc.errors()},
+            }
+        ),
+    )
 
 
 @app.get("/healthz")
