@@ -90,6 +90,19 @@ def test_minimize_conflict_reports_data_infeasible():
     assert "数据层面" in result.note
 
 
+def test_minimize_conflict_reports_data_infeasible_after_deleting_all():
+    p = load_template("call_center").model_copy(deep=True)
+    p.constraints = [c for c in p.constraints if c.type in {"coverage", "rest_between_shifts"}]
+    assert len(p.constraints) == 2
+
+    def always_infeasible(_candidate) -> bool:
+        return False
+
+    result = minimize_conflict(p, always_infeasible)
+    assert result.indices == []
+    assert "数据层面" in result.note
+
+
 def test_minimize_conflict_rejects_non_positive_budget():
     p = load_template("call_center").model_copy(deep=True)
 
