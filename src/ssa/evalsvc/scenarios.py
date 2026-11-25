@@ -10,9 +10,10 @@ from ssa.constraints.dsl.templates import load_template
 
 CONFLICTS = ("over_demand", "skill_gap", "rest_conflict")
 
-# 休息冲突场景用 4 天窗口：7 天时 12h 班次的工时上限（36h）恰好允许 3 班，
-# 与 48h 休息上限重合，无法让“休息规则”成为唯一不可行原因；4 天窗口下
-# 48h 休息只允许 days {0,3} 两班，工时上限（≥24h）则不构成瓶颈。
+# 休息冲突场景用 4 天窗口 + 48h 休息：7 天时 12h 班次的工时上限（36h）恰好允许
+# 3 班，与休息上限重合，无法让“休息规则”成为唯一不可行原因。4 天窗口下 48h
+# 休息禁止相邻与隔天组合，仅剩 days {0,3} 可排（每日限 1 班），每人最多 2 班；
+# 需求班次数高于 2×size 而总工时仍低于容量，容量预检因此通过。
 REST_CONFLICT_HORIZON_DAYS = 4
 REST_CONFLICT_MIN_HOURS = 48.0
 
