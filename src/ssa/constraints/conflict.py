@@ -74,9 +74,10 @@ def minimize_conflict(
         note = f"已达求解预算 {max_checks} 次，冲突集未收敛"
     else:
         note = ""
+    # 预算耗尽时 keep 只是“尚未验证的候选集”，不能逐条声称为冲突，否则会误导调用方。
     return ConflictResult(
         indices=keep,
-        messages=describe_conflict(problem, keep),
+        messages=describe_conflict(problem, keep) if converged else [],
         solver_calls=calls,
         note=note,
     )

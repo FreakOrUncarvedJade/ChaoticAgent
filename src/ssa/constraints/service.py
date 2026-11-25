@@ -1,4 +1,5 @@
 import asyncio
+import time
 
 import httpx
 from fastapi import FastAPI, Request
@@ -17,6 +18,11 @@ from ssa.constraints.validators.semantics import validate_problem
 
 setup_logging()
 app = FastAPI(title="SSA Constraint Service", version="0.1.0")
+
+
+CONFLICT_TOTAL_BUDGET_S = 90.0
+SOLVER_CALL_TIMEOUT_S = 30.0
+SOLVER_TIME_LIMIT_S = 3.0
 
 
 class ProblemIn(BaseModel):
@@ -71,27 +77,52 @@ async def validate(body: ProblemIn) -> dict:
 async def conflict(body: ProblemIn) -> dict:
     url = f"{get_settings().solver_url}/v1/solve-now"
 
-    def solve_once(candidate: ScheduleProblem) -> bool:
-        try:
-            resp = httpx.post(
-                url,
-                json={"problem": candidate.model_dump(mode="json"), "time_limit_s": 3},
-                timeout=30.0,
-            )
-            resp.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise SsaError(
-                "求解服务不可用", details={"url": url, "error": type(exc).__name__}
-            ) from exc
-        status = resp.json().get("status")
-        if status in {"optimal", "feasible"}:
-            return True
-        if status == "infeasible":
-            return False
-        if status == "timeout":
-            raise JobTimeoutError(
-                "求解超时，未能完成冲突定位", details={"stage": "conflict_localize"}
-            )
-        raise SsaError("求解服务返回未知状态", details={"status": status})
+    def _localize() -> dict:
+        # 整个定位过程有总预算，避免 max_checks 次调用叠加后无限拖长；
+        # 用同一个 Client 复用连接，逐次请求只有剩余预算可用。
+        deadline = time.monotonic() + CONFLICT_TOTAL_BUDGET_S
+        with httpx.Client(timeout=SOLVER_CALL_TIMEOUT_S) as client:
 
-    return await asyncio.to_thread(localize, body.problem, solve_once)
+            def solve_once(candidate: ScheduleProblem) -> bool:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise JobTimeoutError(
+                        "冲突定位超时，请缩小问题范围后重试",
+                        details={"stage": "conflict_localize", "budget_s": CONFLICT_TOTAL_BUDGET_S},
+                    )
+                try:
+                    resp = client.post(
+                        url,
+                        json={
+                            "problem": candidate.model_dump(mode="json"),
+                            "time_limit_s": SOLVER_TIME_LIMIT_S,
+                        },
+                        timeout=min(SOLVER_CALL_TIMEOUT_S, remaining),
+                    )
+                    resp.raise_for_status()
+                except httpx.HTTPError as exc:
+                    raise SsaError(
+                        "求解服务不可用", details={"error": type(exc).__name__}
+                    ) from exc
+                try:
+                    payload = resp.json()
+                except ValueError as exc:
+                    raise SsaError(
+                        "求解服务返回非法响应", details={"reason": "invalid_json"}
+                    ) from exc
+                if not isinstance(payload, dict):
+                    raise SsaError("求解服务返回非法响应", details={"reason": "not_an_object"})
+                status = payload.get("status")
+                if status in {"optimal", "feasible"}:
+                    return True
+                if status == "infeasible":
+                    return False
+                if status == "timeout":
+                    raise JobTimeoutError(
+                        "求解超时，未能完成冲突定位", details={"stage": "conflict_localize"}
+                    )
+                raise SsaError("求解服务返回未知状态", details={"status": status})
+
+            return localize(body.problem, solve_once)
+
+    return await asyncio.to_thread(_localize)

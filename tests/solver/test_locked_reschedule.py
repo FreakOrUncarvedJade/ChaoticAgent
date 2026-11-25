@@ -1,5 +1,6 @@
 from datetime import date
 
+from ssa.constraints.dsl.models import shift_hours
 from ssa.constraints.dsl.templates import load_template
 from ssa.solver.model import Assignment
 from ssa.solver.solve import solve
@@ -27,3 +28,10 @@ def test_lock_does_not_change_unlocked_employee_capacity():
     result = solve(problem, time_limit_s=10, locked=locked)
     e01 = [a for a in result.assignments if a.employee_id == "E01"]
     assert any(a.date == date(2026, 12, 7) and a.shift_id == "morning" for a in e01)
+
+    # 锁定不解除工时约束：E01 仍受个人周工时上限，整体仍受总工时上限。
+    shifts = {s.id: s for s in problem.shifts}
+    e01_hours = sum(shift_hours(shifts[a.shift_id]) for a in e01)
+    total_hours = sum(shift_hours(shifts[a.shift_id]) for a in result.assignments)
+    assert e01_hours <= 40
+    assert total_hours <= sum(e.max_weekly_hours for e in problem.employees)
