@@ -1,4 +1,4 @@
-import type { SessionDetail } from "../types";
+import type { Assignment, SessionDetail } from "../types";
 
 const BASE = import.meta.env.VITE_API_BASE ?? "/api";
 
@@ -31,7 +31,7 @@ export function getSession(id: string) {
 
 export function submitReview(
   id: string,
-  body: { review_id: string; gate: string; decision: "approve" | "reject"; comment?: string; locks?: unknown[] },
+  body: { review_id: string; gate: string; decision: "approve" | "reject"; comment?: string; locks?: Assignment[] },
 ) {
   return request<{ job_id: string; duplicate: boolean }>(`/v1/sessions/${id}/reviews`, {
     method: "POST",
@@ -46,8 +46,10 @@ export function cancelSession(id: string) {
 export function subscribeEvents(
   id: string,
   onEvent: (payload: { stage: string; status: string | null; progress: number; message: string | null }) => void,
+  onError?: () => void,
 ): () => void {
   const source = new EventSource(`${BASE}/v1/sessions/${id}/events`);
   source.onmessage = (event) => onEvent(JSON.parse(event.data));
+  if (onError) source.onerror = () => onError();
   return () => source.close();
 }

@@ -30,7 +30,14 @@ export interface ValidationIssue {
 export interface ValidationReport {
   ok: boolean;
   issues: ValidationIssue[];
-  stats: Record<string, number | string>;
+  stats: Record<string, unknown>;
+}
+
+export interface ConstraintViolation {
+  constraint_index: number;
+  constraint_type: string;
+  message: string;
+  details: Record<string, unknown>;
 }
 
 export interface Explanation {
@@ -50,7 +57,7 @@ export interface SolveResult {
   optimal: boolean;
   solve_time_s: number;
   metrics: Record<string, number | Record<string, number>>;
-  violations: ValidationIssue[];
+  violations: ConstraintViolation[];
   message: string;
 }
 
@@ -75,6 +82,6 @@ export interface SessionDetail {
   pending_gate: PendingGate | null;
   solution: SolveResult | null;
   explanation: Explanation | null;
-  error: { code: string; message: string } | null;
+  error: { code: string; message: string; details?: Record<string, unknown> } | null;
   audit_versions: Array<{ version: number; kind: string; actor: string; created_at: string }>;
 }

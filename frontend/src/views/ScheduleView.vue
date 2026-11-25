@@ -77,6 +77,10 @@ onBeforeUnmount(() => store.stop());
     </form>
 
     <p v-if="store.error" class="error">{{ store.error }}</p>
+    <p v-if="store.streamError" class="warn">{{ store.streamError }}</p>
+    <p v-if="store.jobError" class="error">
+      任务失败（{{ store.jobError.code }}）：{{ store.jobError.message }}
+    </p>
 
     <div v-if="store.sessionId" class="status">
       <span>会话：{{ store.sessionId }}</span>
@@ -109,4 +113,5 @@ button { padding: 6px 16px; border: 1px solid #d1d5db; border-radius: 6px; backg
 button:disabled { cursor: not-allowed; opacity: 0.5; }
 .status { display: flex; flex-wrap: wrap; gap: 12px; font-size: 13px; color: #475569; }
 .error { color: #b91c1c; }
+.warn { color: #b45309; }
 </style>

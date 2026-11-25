@@ -13,6 +13,7 @@ export const useSessionStore = defineStore("session", () => {
   const message = ref<string | null>(null);
   const locks = ref<Assignment[]>([]);
   const error = ref<string | null>(null);
+  const streamError = ref<string | null>(null);
   const starting = ref(false);
   const submitting = ref(false);
   let unsubscribe: (() => void) | null = null;
@@ -20,6 +21,7 @@ export const useSessionStore = defineStore("session", () => {
   const sessionId = computed(() => sid.value);
   const stage = computed(() => detail.value?.stage ?? "");
   const status = computed(() => detail.value?.status ?? null);
+  const jobError = computed(() => detail.value?.error ?? null);
   const pendingGate = computed<PendingGate | null>(() => detail.value?.pending_gate ?? null);
   const assignments = computed<Assignment[]>(() => detail.value?.solution?.assignments ?? []);
 
@@ -32,6 +34,7 @@ export const useSessionStore = defineStore("session", () => {
     try {
       detail.value = await api.getSession(sid.value);
       if (detail.value.pending_gate?.problem) problem.value = detail.value.pending_gate.problem;
+      if (!detail.value.pending_gate) submitting.value = false;
     } catch (e) {
       error.value = toMessage(e);
     }
@@ -42,18 +45,31 @@ export const useSessionStore = defineStore("session", () => {
     const target = sid.value;
     let lastStage = "";
     let lastStatus: string | null = null;
-    unsubscribe = api.subscribeEvents(target, (event) => {
-      if (sid.value !== target) return;
-      progress.value = event.progress;
-      message.value = event.message;
-      const statusChanged = event.status !== lastStatus;
-      const stageChanged = event.stage !== lastStage;
-      lastStage = event.stage;
-      lastStatus = event.status;
-      if (statusChanged) submitting.value = false;
-      if (statusChanged || stageChanged || event.status === "waiting_human") void refresh();
-      if (event.status && FINAL_STATUSES.has(event.status)) void refresh();
-    });
+    unsubscribe = api.subscribeEvents(
+      target,
+      (event) => {
+        if (sid.value !== target) return;
+        streamError.value = null;
+        progress.value = event.progress;
+        message.value = event.message;
+        const statusChanged = event.status !== lastStatus;
+        const stageChanged = event.stage !== lastStage;
+        lastStage = event.stage;
+        lastStatus = event.status;
+        if (statusChanged) submitting.value = false;
+        if (statusChanged || stageChanged || event.status === "waiting_human") void refresh();
+        if (event.status && FINAL_STATUSES.has(event.status)) {
+          // 后端在终态结束 SSE 流，EventSource 会自动重连；必须主动关闭，避免无休止轮询。
+          stop();
+          void refresh();
+        }
+      },
+      () => {
+        // 连接中断（后端重启、代理断开）时 EventSource 会自行重连，先置灰复位并提示。
+        streamError.value = "状态推送已断开，正在尝试重连…";
+        submitting.value = false;
+      },
+    );
   }
 
   async function start(requirementText: string, template: string): Promise<void> {
@@ -65,6 +81,7 @@ export const useSessionStore = defineStore("session", () => {
     progress.value = 0;
     message.value = null;
     error.value = null;
+    streamError.value = null;
     starting.value = true;
     try {
       const resp = await api.startSession({ requirement_text: requirementText, template });
@@ -121,6 +138,7 @@ export const useSessionStore = defineStore("session", () => {
   function stop(): void {
     unsubscribe?.();
     unsubscribe = null;
+    streamError.value = null;
   }
 
   return {
@@ -133,8 +151,10 @@ export const useSessionStore = defineStore("session", () => {
     message,
     locks,
     error,
+    streamError,
     starting,
     submitting,
+    jobError,
     pendingGate,
     assignments,
     start,
