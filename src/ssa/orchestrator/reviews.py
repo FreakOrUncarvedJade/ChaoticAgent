@@ -22,6 +22,7 @@ async def submit_review(
     if decision not in {"approve", "reject"}:
         raise ConflictError("审核决定只能是 approve 或 reject", details={"decision": decision})
     key = idempotency_key("review", {"session_id": session_id, "review_id": review_id})
+    # 预查命中直接返回，避免重复创建；create_job 的唯一键作为并发兜底。
     existing = await session.scalar(select(Job).where(Job.idempotency_key == key))
     if existing is not None:
         return existing.id, False

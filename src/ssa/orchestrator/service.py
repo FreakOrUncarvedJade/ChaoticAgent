@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ssa.common.config import Settings, get_settings
 from ssa.common.db import get_session
-from ssa.common.errors import NotFoundError, SsaError, ValidationError
+from ssa.common.errors import ConflictError, NotFoundError, SsaError, ValidationError
 from ssa.common.ids import new_id
 from ssa.common.jobs import TERMINAL, create_job, get_job, request_cancel
 from ssa.common.llm import build_llm
@@ -150,6 +150,9 @@ class OrchestratorService:
         missing = [field for field in REVIEW_FIELDS if not body.get(field)]
         if missing:
             raise ValidationError("审核请求缺少必填字段", details={"missing": missing})
+        decision = body["decision"]
+        if decision not in {"approve", "reject"}:
+            raise ConflictError("审核决定只能是 approve 或 reject", details={"decision": decision})
         async with self.session_factory() as session:
             record = await session.get(ScheduleSession, session_id)
             if record is None:
@@ -159,14 +162,16 @@ class OrchestratorService:
                 session_id=session_id,
                 review_id=body["review_id"],
                 gate=body["gate"],
-                decision=body["decision"],
+                decision=decision,
                 comment=body.get("comment"),
                 edited_problem=body.get("edited_problem"),
                 locks=body.get("locks"),
             )
+            if not created:
+                return {"job_id": job_id, "duplicate": True}
             record.latest_job_id = job_id
             await session.commit()
-            return {"job_id": job_id, "duplicate": not created}
+            return {"job_id": job_id, "duplicate": False}
 
     async def get_session_detail(self, session_id: str) -> dict:
         async with self.session_factory() as session:
