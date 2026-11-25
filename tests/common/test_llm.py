@@ -4,7 +4,7 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from ssa.common.errors import LlmParseError
+from ssa.common.errors import LlmError, LlmParseError
 from ssa.common.llm import MockLlm, OpenAiLlm
 
 
@@ -47,10 +47,14 @@ async def test_openai_llm_parses_json_body():
     assert (await llm.complete_json(system="s", user="u", schema=Draft)).note == "来自模型"
 
 
-async def test_openai_llm_bad_json_raises_parse_error():
+async def test_openai_llm_bad_json_raises_parse_error(monkeypatch):
     def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"choices": [{"message": {"content": "not json"}}]})
 
+    async def fake_sleep(_delay: float) -> None:
+        return None
+
+    monkeypatch.setattr("ssa.common.llm.asyncio.sleep", fake_sleep)
     llm = OpenAiLlm(
         base_url="https://example.test/v1",
         api_key="k",
@@ -60,6 +64,48 @@ async def test_openai_llm_bad_json_raises_parse_error():
     )
     with pytest.raises(LlmParseError):
         await llm.complete_json(system="s", user="u", schema=Draft)
+
+
+async def test_openai_llm_null_content_raises_parse_error(monkeypatch):
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"choices": [{"message": {"content": None}}]})
+
+    async def fake_sleep(_delay: float) -> None:
+        return None
+
+    monkeypatch.setattr("ssa.common.llm.asyncio.sleep", fake_sleep)
+    llm = OpenAiLlm(
+        base_url="https://example.test/v1",
+        api_key="k",
+        model="m",
+        timeout_s=5,
+        client=_client(handler),
+    )
+    with pytest.raises(LlmParseError):
+        await llm.complete_json(system="s", user="u", schema=Draft)
+
+
+async def test_openai_llm_client_error_not_retried(monkeypatch):
+    calls = {"count": 0}
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        calls["count"] += 1
+        return httpx.Response(400, json={"error": "bad request"})
+
+    async def fake_sleep(_delay: float) -> None:
+        raise AssertionError("4xx 不应重试")
+
+    monkeypatch.setattr("ssa.common.llm.asyncio.sleep", fake_sleep)
+    llm = OpenAiLlm(
+        base_url="https://example.test/v1",
+        api_key="k",
+        model="m",
+        timeout_s=5,
+        client=_client(handler),
+    )
+    with pytest.raises(LlmError):
+        await llm.complete_json(system="s", user="u", schema=Draft)
+    assert calls["count"] == 1
 
 
 async def test_dashscope_provider_disables_thinking():

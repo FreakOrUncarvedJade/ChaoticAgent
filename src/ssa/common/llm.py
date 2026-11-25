@@ -83,18 +83,26 @@ class OpenAiLlm:
                         )
                 if resp.status_code >= 500:
                     last_error = LlmError(
-                        f"LLM 上游错误 {resp.status_code}", details={"body": resp.text[:500]}
+                        f"LLM 上游错误 {resp.status_code}",
+                        details={"status_code": resp.status_code},
                     )
                 elif resp.status_code >= 400:
                     raise LlmError(
-                        f"LLM 请求失败 {resp.status_code}", details={"body": resp.text[:500]}
+                        f"LLM 请求失败 {resp.status_code}",
+                        details={"status_code": resp.status_code},
                     )
                 else:
                     content = resp.json()["choices"][0]["message"]["content"]
                     return schema.model_validate(json.loads(content))
             except LlmError:
                 raise
-            except (PydanticValidationError, json.JSONDecodeError, KeyError, TypeError) as exc:
+            except (
+                PydanticValidationError,
+                json.JSONDecodeError,
+                KeyError,
+                TypeError,
+                IndexError,
+            ) as exc:
                 last_error = LlmParseError(
                     "LLM 返回内容无法解析为期望结构", details={"error": str(exc)}
                 )
@@ -102,7 +110,8 @@ class OpenAiLlm:
                 last_error = LlmError("LLM 请求超时或网络错误", details={"error": str(exc)})
             if attempt < 2:
                 await asyncio.sleep(0.2 if attempt == 0 else 0.6)
-        assert last_error is not None
+        if last_error is None:
+            last_error = LlmError("LLM 请求未返回可用结果")
         raise last_error
 
 
