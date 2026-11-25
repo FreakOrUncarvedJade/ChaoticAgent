@@ -152,7 +152,9 @@ def run_evaluation(
     if request.include_ablations:
         if deadline is not None and time.monotonic() >= deadline:
             raise TimeoutError("评测超出总时长上限")
-        ablations = run_ablations(specs, time_limit_s=time_limit_s) + run_rag_ablation(specs)
+        ablations = run_ablations(specs, time_limit_s=time_limit_s) + run_rag_ablation(
+            specs, time_limit_s=time_limit_s
+        )
     return {"rows": rows, "summary": _summarize(rows, errors), "ablations": ablations, "errors": errors}
 
 

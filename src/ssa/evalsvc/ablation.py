@@ -77,11 +77,14 @@ def run_ablations(specs: list[ScenarioSpec], *, time_limit_s: float = 5.0) -> li
 def _rag_measure(spec: ScenarioSpec, time_limit_s: float) -> dict:
     problem = generate_scenario(spec)
     baseline = solve(problem, time_limit_s=time_limit_s)
+    # 与主表同源复核：timeout 无解时 result.violations/metrics 会是空值，不能当真值用。
+    metrics = compute_metrics(problem, baseline.assignments)
     citations = attach_citations(problem)
     report = verify_citations(problem, citations)
     return {
-        "hard_violations": len(baseline.violations),
-        "cost": baseline.metrics.get("cost", 0.0),
+        "status": baseline.status,
+        "hard_violations": metrics["hard_violations"],
+        "cost": metrics["cost"],
         "citation_precision": report["precision"],
         "explanation_citations": sum(len(ids) for ids in citations.values()),
     }
@@ -110,6 +113,7 @@ def run_rag_ablation(specs: list[ScenarioSpec], *, time_limit_s: float = 5.0) ->
             {
                 "variant": "rag_off",
                 "scenario_id": spec.scenario_id,
+                "status": measured["status"],
                 "hard_violations": measured["hard_violations"],
                 "cost": measured["cost"],
                 "citation_precision": None,

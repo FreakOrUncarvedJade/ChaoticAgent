@@ -39,6 +39,13 @@ def test_verify_citations_detects_wrong_tag():
     good = verify_citations(problem, citations)
     assert good["precision"] == 1.0
 
+    # coverage 约束配上休息条款：必须被判定为类型不匹配
+    coverage_idx = next(i for i, c in enumerate(problem.constraints) if c.type == "coverage")
+    mismatch = verify_citations(problem, {coverage_idx: ["policy-3-1"]})
+    assert mismatch["precision"] == 0.0
+    assert mismatch["invalid"][0]["reason"] == "条款与约束类型不匹配"
+    assert verify_citations(problem, {})["precision"] == 0.0
+
 
 def test_rag_ablation_reports_citation_precision():
     specs = [

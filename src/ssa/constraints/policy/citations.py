@@ -33,11 +33,11 @@ def verify_citations(problem: ScheduleProblem, citations: dict[int, list[str]]) 
     invalid: list[dict] = []
     for idx_str, ids in citations.items():
         idx = int(idx_str)
-        if idx >= len(problem.constraints):
+        if not 0 <= idx < len(problem.constraints):
             invalid.append({"constraint_index": idx, "clause_id": None, "reason": "约束下标越界"})
             continue
         kind = problem.constraints[idx].type
-        for clause_id in ids:
+        for clause_id in dict.fromkeys(ids):
             clause = clauses.get(clause_id)
             if clause is None:
                 invalid.append({"constraint_index": idx, "clause_id": clause_id, "reason": "条款不存在"})

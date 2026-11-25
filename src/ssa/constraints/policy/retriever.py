@@ -24,6 +24,8 @@ def search(query: str, *, top_k: int = 3, tags: list[str] | None = None) -> list
     ranked = sorted(zip(clauses, scores), key=lambda pair: pair[1], reverse=True)
     hits: list[dict] = []
     for clause, score in ranked:
+        if len(hits) >= top_k:
+            break
         if tags and not set(tags) & set(clause.tags):
             continue
         if score <= 0:
@@ -33,9 +35,7 @@ def search(query: str, *, top_k: int = 3, tags: list[str] | None = None) -> list
                 "clause_id": clause.clause_id,
                 "text": clause.text,
                 "score": round(float(score), 4),
-                "tags": clause.tags,
+                "tags": list(clause.tags),
             }
         )
-        if len(hits) >= top_k:
-            break
     return hits

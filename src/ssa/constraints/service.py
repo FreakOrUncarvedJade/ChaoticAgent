@@ -6,7 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ssa.common.config import get_settings
 from ssa.common.errors import JobTimeoutError, NotFoundError, SsaError
@@ -137,7 +137,7 @@ async def conflict(body: ProblemIn) -> dict:
 
 class SearchIn(BaseModel):
     query: str
-    top_k: int = 3
+    top_k: int = Field(default=3, ge=1)
     tags: list[str] | None = None
 
 
