@@ -4,25 +4,27 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from typing import Annotated
 
+import httpx
 from fastapi import Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from ssa.common.config import Settings, get_settings
+from ssa.common.config import get_settings
 from ssa.common.db import get_session
-from ssa.common.errors import ConflictError, NotFoundError, SsaError, ValidationError
+from ssa.common.errors import ConflictError, NotFoundError, SsaError
 from ssa.common.ids import new_id
 from ssa.common.jobs import TERMINAL, create_job, get_job, request_cancel
 from ssa.common.llm import build_llm
 from ssa.common.logging import setup_logging
 from ssa.common.models import ScheduleSession
 from ssa.constraints.dsl.models import ScheduleProblem
-from ssa.data.repository import get_scenario
+from ssa.constraints.dsl.templates import load_template
 from ssa.orchestrator import reviews
-from ssa.orchestrator.clients import FakeConstraintClient, FakeSolverClient
+from ssa.orchestrator.audit import AuditAdapter, AuditRepo
+from ssa.orchestrator.clients import HttpConstraintClient, HttpSolverClient
 from ssa.orchestrator.pipeline import Deps
 from ssa.orchestrator.state import initial_state
 from ssa.orchestrator.worker import worker_loop
@@ -30,171 +32,43 @@ from ssa.orchestrator.worker import worker_loop
 setup_logging()
 
 JOB_KIND = "orchestrate"
-REVIEW_FIELDS = ("review_id", "gate", "decision")
-SSE_POLL_INTERVAL_S = 0.4
-SSE_MAX_DURATION_S = 120.0
-FINAL_STATUSES = {status.value for status in TERMINAL} | {"waiting_human"}
-
-_settings: Settings | None = None
-_deps: Deps | None = None
+SSE_POLL_INTERVAL_S = 0.5
+SSE_KEEPALIVE_S = 20.0
+FINAL_STATUSES = {status.value for status in TERMINAL}
 
 
-def _get_settings() -> Settings:
-    global _settings
-    if _settings is None:
-        _settings = get_settings()
-    return _settings
-
-
-def _get_deps() -> Deps:
-    global _deps
-    if _deps is None:
-        settings = _get_settings()
-        _deps = Deps(
-            llm=build_llm(settings),
-            constraints=FakeConstraintClient(),
-            solver=FakeSolverClient(),
-            audit=None,
-            settings=settings,
-        )
-    return _deps
-
-
-class SessionIn(BaseModel):
+class StartIn(BaseModel):
     requirement_text: str = Field(min_length=1, max_length=4000)
     scenario_id: str | None = None
-    base_problem: ScheduleProblem | None = None
+    template: str = "call_center"
+    time_limit_s: float | None = None
 
 
-def _job_view(job) -> dict:
-    return {
-        "job_id": job.id,
-        "status": job.status,
-        "progress": job.progress,
-        "message": job.message,
-        "result": job.result,
-        "error": job.error,
-    }
+class ReviewIn(BaseModel):
+    review_id: str
+    gate: str
+    decision: str
+    comment: str | None = None
+    edited_problem: dict | None = None
+    locks: list[dict] | None = None
 
 
-def _event_frame(record: ScheduleSession, job) -> dict:
-    if job is None:
-        view = {"job_id": None, "status": "pending", "progress": 0, "message": None, "result": None, "error": None}
-    else:
-        view = _job_view(job)
-    return {"session_id": record.id, "stage": record.stage, "pending_gate": record.pending_gate, **view}
-
-
-class OrchestratorService:
-    def __init__(
-        self,
-        session_factory: async_sessionmaker[AsyncSession],
-        deps: Deps,
-        settings: Settings,
-    ) -> None:
-        self.session_factory = session_factory
-        self.deps = deps
-        self.settings = settings
-
-    async def _resolve_problem(
-        self,
-        session: AsyncSession,
-        scenario_id: str | None,
-        base_problem: ScheduleProblem | None,
-    ) -> ScheduleProblem:
-        if scenario_id is not None:
-            scenario = await get_scenario(session, scenario_id)
-            return ScheduleProblem.model_validate(scenario.payload)
-        if base_problem is None:
-            raise ValidationError("必须提供 scenario_id 或 base_problem")
-        return base_problem
-
-    async def start_session(
-        self,
-        requirement_text: str,
-        *,
-        scenario_id: str | None = None,
-        base_problem: ScheduleProblem | None = None,
-    ) -> tuple[str, str]:
-        async with self.session_factory() as session:
-            problem = await self._resolve_problem(session, scenario_id, base_problem)
-            session_id = new_id("ses")
-            record = ScheduleSession(
-                id=session_id,
-                requirement_text=requirement_text,
-                scenario_id=scenario_id,
-                base_problem=problem.model_dump(mode="json"),
-                stage="created",
-            )
-            session.add(record)
-            job, _created = await create_job(
-                session,
-                kind=JOB_KIND,
-                payload={
-                    "session_id": session_id,
-                    "state": initial_state(
-                        session_id=session_id,
-                        requirement_text=requirement_text,
-                        base_problem=problem,
-                    ),
-                },
-                session_id=session_id,
-            )
-            record.latest_job_id = job.id
-            await session.commit()
-            return session_id, job.id
-
-    async def submit_review(self, session_id: str, body: dict) -> dict:
-        if not isinstance(body, dict):
-            raise ValidationError("审核请求体必须是对象")
-        missing = [field for field in REVIEW_FIELDS if not body.get(field)]
-        if missing:
-            raise ValidationError("审核请求缺少必填字段", details={"missing": missing})
-        decision = body["decision"]
-        if decision not in {"approve", "reject"}:
-            raise ConflictError("审核决定只能是 approve 或 reject", details={"decision": decision})
-        async with self.session_factory() as session:
-            record = await session.get(ScheduleSession, session_id)
-            if record is None:
-                raise NotFoundError("会话不存在", details={"session_id": session_id})
-            job_id, created = await reviews.submit_review(
-                session,
-                session_id=session_id,
-                review_id=body["review_id"],
-                gate=body["gate"],
-                decision=decision,
-                comment=body.get("comment"),
-                edited_problem=body.get("edited_problem"),
-                locks=body.get("locks"),
-            )
-            if not created:
-                return {"job_id": job_id, "duplicate": True}
-            record.latest_job_id = job_id
-            await session.commit()
-            return {"job_id": job_id, "duplicate": False}
-
-    async def get_session_detail(self, session_id: str) -> dict:
-        async with self.session_factory() as session:
-            record = await session.get(ScheduleSession, session_id)
-            if record is None:
-                raise NotFoundError("会话不存在", details={"session_id": session_id})
-            job = await get_job(session, record.latest_job_id) if record.latest_job_id else None
-            return {
-                "session_id": record.id,
-                "requirement_text": record.requirement_text,
-                "scenario_id": record.scenario_id,
-                "base_problem": record.base_problem,
-                "stage": record.stage,
-                "pending_gate": record.pending_gate,
-                "latest_job_id": record.latest_job_id,
-                "created_at": record.created_at,
-                "job": _job_view(job) if job is not None else None,
-            }
+def build_deps() -> Deps:
+    settings = get_settings()
+    return Deps(
+        llm=build_llm(settings),
+        constraints=HttpConstraintClient(settings.constraint_url),
+        solver=HttpSolverClient(settings.solver_url),
+        audit=AuditAdapter(),
+        settings=settings,
+    )
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    task = asyncio.create_task(worker_loop(_get_deps()))
+    deps = build_deps()
+    _app.state.deps = deps
+    task = asyncio.create_task(worker_loop(deps))
     try:
         yield
     finally:
@@ -203,17 +77,9 @@ async def lifespan(_app: FastAPI):
             await task
 
 
-app = FastAPI(title="SSA Orchestrator Service", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="SSA Orchestrator", version="0.1.0", lifespan=lifespan)
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
-
-
-def get_orchestrator_service(session: SessionDep) -> OrchestratorService:
-    maker = async_sessionmaker(session.bind, expire_on_commit=False)
-    return OrchestratorService(maker, _get_deps(), _get_settings())
-
-
-ServiceDep = Annotated[OrchestratorService, Depends(get_orchestrator_service)]
 
 
 @app.exception_handler(SsaError)
@@ -240,24 +106,95 @@ async def healthz() -> dict:
     return {"status": "ok", "service": "orchestrator"}
 
 
+async def _load_problem(scenario_id: str | None, template: str) -> ScheduleProblem:
+    """指定 scenario_id 时从 data 服务取场景 DSL；否则用内置模板。"""
+    if not scenario_id:
+        return load_template(template)
+    settings = get_settings()
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.get(f"{settings.data_url}/v1/scenarios/{scenario_id}")
+    if resp.status_code == 404:
+        raise NotFoundError("场景不存在", details={"scenario_id": scenario_id})
+    resp.raise_for_status()
+    return ScheduleProblem.model_validate(resp.json()["payload"])
+
+
 @app.post("/v1/sessions", status_code=202)
-async def create_session(body: SessionIn, service: ServiceDep) -> dict:
-    session_id, job_id = await service.start_session(
-        body.requirement_text,
+async def start_session(body: StartIn, session: SessionDep) -> dict:
+    base = await _load_problem(body.scenario_id, body.template)
+    session_id = new_id("ses")
+    record = ScheduleSession(
+        id=session_id,
+        requirement_text=body.requirement_text,
         scenario_id=body.scenario_id,
-        base_problem=body.base_problem,
+        base_problem=base.model_dump(mode="json"),
+        stage="created",
     )
-    return {"session_id": session_id, "job_id": job_id}
+    session.add(record)
+    await session.commit()
+    job, _created = await create_job(
+        session,
+        kind=JOB_KIND,
+        payload={
+            "session_id": session_id,
+            "state": initial_state(
+                session_id=session_id,
+                requirement_text=body.requirement_text,
+                base_problem=base,
+                time_limit_s=body.time_limit_s,
+            ),
+        },
+        session_id=session_id,
+    )
+    record.latest_job_id = job.id
+    await session.commit()
+    return {"session_id": session_id, "job_id": job.id, "status": job.status}
 
 
 @app.get("/v1/sessions/{session_id}")
-async def session_detail(session_id: str, service: ServiceDep) -> dict:
-    return await service.get_session_detail(session_id)
+async def session_detail(session_id: str, session: SessionDep) -> dict:
+    record = await session.get(ScheduleSession, session_id)
+    if record is None:
+        raise NotFoundError("会话不存在", details={"session_id": session_id})
+    job = await get_job(session, record.latest_job_id) if record.latest_job_id else None
+    # 等待审核的 gate 由 worker 写入会话列；job.result 此时为空，不能从 result 取。
+    gate = record.pending_gate
+    result_gate = bool(gate) and gate.get("gate") == "result"
+    return {
+        "session_id": session_id,
+        "stage": record.stage,
+        "status": job.status if job else None,
+        "pending_gate": gate,
+        "solution": gate.get("solution") if result_gate else None,
+        "explanation": gate.get("explanation") if result_gate else None,
+        "error": job.error if job else None,
+        "audit_versions": await AuditRepo(session).list_versions(session_id),
+    }
 
 
 @app.post("/v1/sessions/{session_id}/reviews", status_code=202)
-async def session_review(session_id: str, body: dict, service: ServiceDep) -> dict:
-    return await service.submit_review(session_id, body)
+async def submit_session_review(session_id: str, body: ReviewIn, session: SessionDep) -> dict:
+    if body.decision not in {"approve", "reject"}:
+        raise ConflictError("审核决定只能是 approve 或 reject", details={"decision": body.decision})
+    record = await session.get(ScheduleSession, session_id)
+    if record is None:
+        raise NotFoundError("会话不存在", details={"session_id": session_id})
+    job_id, created = await reviews.submit_review(
+        session,
+        session_id=session_id,
+        review_id=body.review_id,
+        gate=body.gate,
+        decision=body.decision,
+        comment=body.comment,
+        edited_problem=body.edited_problem,
+        locks=body.locks,
+    )
+    if not created:
+        # 幂等命中：不写库，保持 latest_job_id 指向原始任务，避免同一审核重复推进指针。
+        return {"job_id": job_id, "duplicate": True}
+    record.latest_job_id = job_id
+    await session.commit()
+    return {"job_id": job_id, "duplicate": False}
 
 
 @app.post("/v1/sessions/{session_id}/cancel", status_code=202)
@@ -266,37 +203,64 @@ async def cancel_session(session_id: str, session: SessionDep) -> dict:
     if record is None:
         raise NotFoundError("会话不存在", details={"session_id": session_id})
     if record.latest_job_id is None:
-        raise NotFoundError("会话没有可取消的任务", details={"session_id": session_id})
-    job = await request_cancel(session, record.latest_job_id)
-    return {"job_id": job.id, "status": job.status}
+        return {"cancelled": False}
+    # 终态任务由 request_cancel 抛 409，保留该语义给调用方区分。
+    await request_cancel(session, record.latest_job_id)
+    return {"cancelled": True}
 
 
-async def _event_stream(service: OrchestratorService, session_id: str, request: Request) -> AsyncIterator[str]:
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + SSE_MAX_DURATION_S
+async def _event_stream(session: AsyncSession, session_id: str, request: Request) -> AsyncIterator[str]:
+    last_payload: str | None = None
+    idle_s = 0.0
     while True:
         if await request.is_disconnected():
             return
-        async with service.session_factory() as session:
-            record = await session.get(ScheduleSession, session_id)
-            if record is None:
-                yield 'data: {"error": "session_not_found"}\n\n'
-                return
-            job = await get_job(session, record.latest_job_id) if record.latest_job_id else None
-            frame = _event_frame(record, job)
-        yield f"data: {json.dumps(frame, ensure_ascii=False, default=str)}\n\n"
-        if frame["status"] in FINAL_STATUSES:
+        record = await session.get(ScheduleSession, session_id, populate_existing=True)
+        if record is None:
+            yield 'event: error\ndata: {"code": "not_found"}\n\n'
             return
-        if loop.time() >= deadline:
+        job = await get_job(session, record.latest_job_id) if record.latest_job_id else None
+        payload = json.dumps(
+            {
+                "stage": record.stage,
+                "status": job.status if job else None,
+                "progress": job.progress if job else 0,
+                "message": job.message if job else None,
+            },
+            ensure_ascii=False,
+        )
+        if payload != last_payload:
+            last_payload = payload
+            idle_s = 0.0
+            yield f"data: {payload}\n\n"
+        else:
+            idle_s += SSE_POLL_INTERVAL_S
+            if idle_s >= SSE_KEEPALIVE_S:
+                idle_s = 0.0
+                yield ": keep-alive\n\n"
+        # waiting_human 不是终态：保持连接等待人工审核结果。
+        if job is not None and job.status in FINAL_STATUSES:
             return
         await asyncio.sleep(SSE_POLL_INTERVAL_S)
 
 
 @app.get("/v1/sessions/{session_id}/events")
-async def session_events(session_id: str, request: Request, service: ServiceDep) -> StreamingResponse:
-    await service.get_session_detail(session_id)
+async def session_events(session_id: str, request: Request, session: SessionDep) -> StreamingResponse:
+    record = await session.get(ScheduleSession, session_id)
+    if record is None:
+        raise NotFoundError("会话不存在", details={"session_id": session_id})
     return StreamingResponse(
-        _event_stream(service, session_id, request),
+        _event_stream(session, session_id, request),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@app.get("/v1/sessions/{session_id}/audit")
+async def session_audit(session_id: str, session: SessionDep) -> list[dict]:
+    return await AuditRepo(session).list_versions(session_id)
+
+
+@app.get("/v1/sessions/{session_id}/audit/{a}/diff/{b}")
+async def audit_diff(session_id: str, a: int, b: int, session: SessionDep) -> dict:
+    return await AuditRepo(session).diff_versions(session_id, a, b)

@@ -20,10 +20,17 @@ class ScheduleState(TypedDict, total=False):
     solve_job_id: str | None
     published_version: int | None
     stage: str
+    time_limit_s: float | None
     error: dict | None
 
 
-def initial_state(*, session_id: str, requirement_text: str, base_problem: ScheduleProblem) -> ScheduleState:
+def initial_state(
+    *,
+    session_id: str,
+    requirement_text: str,
+    base_problem: ScheduleProblem,
+    time_limit_s: float | None = None,
+) -> ScheduleState:
     return {
         "session_id": session_id,
         "requirement_text": requirement_text,
@@ -40,4 +47,5 @@ def initial_state(*, session_id: str, requirement_text: str, base_problem: Sched
         "solve_job_id": None,
         "published_version": None,
         "stage": "created",
+        "time_limit_s": time_limit_s,
     }

@@ -84,3 +84,20 @@ class AuditRepo:
             if pa.get(key) != pb.get(key)
         }
         return {"from": a, "to": b, "changed_keys": sorted(changed), "changes": changed}
+
+
+class AuditAdapter:
+    """每次调用新开一个 session，避免长生命周期 session 在 worker 中失效。"""
+
+    async def publish(self, **kwargs):
+        from ssa.common.db import get_session
+
+        async for session in get_session():
+            return await AuditRepo(session).publish(**kwargs)
+
+    async def record_review(self, **kwargs) -> bool:
+        from ssa.common.db import get_session
+
+        async for session in get_session():
+            return await AuditRepo(session).record_review(**kwargs)
+        return False

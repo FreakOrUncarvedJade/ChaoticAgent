@@ -3,8 +3,7 @@ import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ssa.common.config import get_settings
-from ssa.common.db import init_db, make_engine, make_sessionmaker
+from ssa.common.db import get_session
 from ssa.common.errors import InfeasibleError, NotFoundError, SsaError
 from ssa.common.jobs import (
     TERMINAL,
@@ -123,22 +122,18 @@ async def run_once(session: AsyncSession, deps: Deps) -> bool:
     return True
 
 
-async def worker_loop(deps: Deps) -> None:
-    settings = get_settings()
-    engine = make_engine(settings.database_url)
-    maker = make_sessionmaker(engine)
-    try:
-        await init_db(engine)
-        while True:
-            processed = False
-            try:
-                async with maker() as session:
-                    processed = await run_once(session, deps)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.exception("orchestration worker poll failed")
-            if not processed:
-                await asyncio.sleep(IDLE_POLL_INTERVAL_S)
-    finally:
-        await engine.dispose()
+async def worker_loop(deps: Deps, poll_interval: float = IDLE_POLL_INTERVAL_S) -> None:
+    while True:
+        processed = False
+        try:
+            async for session in get_session():
+                ids = await pending_job_ids(session, JOB_KIND, limit=1)
+                if ids:
+                    await run_orchestration_job(session, ids[0], deps)
+                    processed = True
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("orchestration worker poll failed")
+        if not processed:
+            await asyncio.sleep(poll_interval)

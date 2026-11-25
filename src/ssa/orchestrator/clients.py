@@ -2,6 +2,9 @@ import asyncio
 from datetime import date
 from typing import Protocol
 
+import httpx
+
+from ssa.common.errors import InfeasibleError, SsaError
 from ssa.constraints.dsl.models import ScheduleProblem
 from ssa.solver.model import Assignment
 from ssa.solver.solve import solve
@@ -63,3 +66,63 @@ class FakeSolverClient:
             locked=_parse_locked(locked),
         )
         return result.as_dict()
+
+
+class HttpConstraintClient:
+    def __init__(self, base_url: str) -> None:
+        self.base_url = base_url.rstrip("/")
+
+    async def validate(self, problem: ScheduleProblem) -> dict:
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(
+                f"{self.base_url}/v1/validate",
+                json={"problem": problem.model_dump(mode="json")},
+            )
+            resp.raise_for_status()
+            return resp.json()
+
+    async def localize(self, problem: ScheduleProblem) -> dict:
+        async with httpx.AsyncClient(timeout=120) as client:
+            resp = await client.post(
+                f"{self.base_url}/v1/conflict",
+                json={"problem": problem.model_dump(mode="json")},
+            )
+            resp.raise_for_status()
+            return resp.json()
+
+
+class HttpSolverClient:
+    def __init__(self, base_url: str, poll_interval: float = 0.3) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.poll_interval = poll_interval
+
+    async def solve(self, problem: ScheduleProblem, *, locked: list, time_limit_s: float) -> dict:
+        payload = {
+            "problem": problem.model_dump(mode="json"),
+            "locked": locked,
+            "time_limit_s": time_limit_s,
+        }
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(f"{self.base_url}/v1/solve-jobs", json=payload)
+            resp.raise_for_status()
+            job_id = resp.json()["job_id"]
+            while True:
+                body = (await client.get(f"{self.base_url}/v1/solve-jobs/{job_id}")).json()
+                status = body["status"]
+                if status == "succeeded":
+                    return body["result"]
+                if status == "failed":
+                    error = body.get("error") or {}
+                    # 不可行是业务结论而非服务故障，需带 details 上抛供编排层定位冲突。
+                    if error.get("code") == "infeasible":
+                        raise InfeasibleError(
+                            error.get("message") or "约束不可行，无法生成排班",
+                            details=error.get("details"),
+                        )
+                    raise SsaError(
+                        error.get("message") or "求解服务返回失败",
+                        details=error.get("details"),
+                    )
+                if status in {"cancelled", "timeout"}:
+                    return {"status": status, "assignments": [], "metrics": {}}
+                await asyncio.sleep(self.poll_interval)

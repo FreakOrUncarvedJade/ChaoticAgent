@@ -106,10 +106,11 @@ async def rounds_exceeded_node(state: ScheduleState, *, deps: Deps) -> dict:
 
 async def solve_node(state: ScheduleState, *, deps: Deps) -> dict:
     problem = _problem(state)
+    time_limit_s = float(state.get("time_limit_s") or getattr(deps.settings, "solver_max_time_s", 30.0))
     payload = await deps.solver.solve(
         problem,
         locked=state.get("locks", []),
-        time_limit_s=float(getattr(deps.settings, "solver_max_time_s", 30.0) or 30.0),
+        time_limit_s=time_limit_s,
     )
     if payload["status"] == "infeasible":
         localized = await deps.constraints.localize(problem)
