@@ -24,6 +24,23 @@ export const useSessionStore = defineStore("session", () => {
   const jobError = computed(() => detail.value?.error ?? null);
   const pendingGate = computed<PendingGate | null>(() => detail.value?.pending_gate ?? null);
   const assignments = computed<Assignment[]>(() => detail.value?.solution?.assignments ?? []);
+  const employeeIds = computed<string[]>(() => {
+    if (problem.value) return problem.value.employees.map((employee) => employee.id);
+    return [...new Set(assignments.value.map((a) => a.employee_id))];
+  });
+  const dates = computed<string[]>(() => {
+    if (problem.value) {
+      const start = new Date(`${problem.value.horizon.start}T00:00:00`);
+      return Array.from({ length: problem.value.horizon.days }, (_, i) => {
+        const date = new Date(start);
+        date.setDate(date.getDate() + i);
+        const month = String(date.getMonth() + 1).padStart(2, "0");
+        const day = String(date.getDate()).padStart(2, "0");
+        return `${date.getFullYear()}-${month}-${day}`;
+      });
+    }
+    return [...new Set(assignments.value.map((a) => a.date))].sort();
+  });
 
   function toMessage(e: unknown): string {
     return e instanceof Error ? e.message : String(e);
@@ -157,6 +174,8 @@ export const useSessionStore = defineStore("session", () => {
     jobError,
     pendingGate,
     assignments,
+    employeeIds,
+    dates,
     start,
     refresh,
     submitReview,

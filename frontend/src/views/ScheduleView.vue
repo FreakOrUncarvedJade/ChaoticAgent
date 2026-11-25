@@ -9,28 +9,8 @@ const store = useSessionStore();
 const requirement = ref("");
 const template = ref("call_center");
 
-function formatDate(date: Date): string {
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${date.getFullYear()}-${month}-${day}`;
-}
-
-const employees = computed(() => {
-  if (store.problem) return store.problem.employees.map((e) => e.id);
-  return [...new Set(store.assignments.map((a) => a.employee_id))];
-});
-
-const dates = computed(() => {
-  if (store.problem) {
-    const start = new Date(`${store.problem.horizon.start}T00:00:00`);
-    return Array.from({ length: store.problem.horizon.days }, (_, i) => {
-      const date = new Date(start);
-      date.setDate(date.getDate() + i);
-      return formatDate(date);
-    });
-  }
-  return [...new Set(store.assignments.map((a) => a.date))].sort();
-});
+const employees = computed(() => store.employeeIds);
+const dates = computed(() => store.dates);
 
 const gate = computed(() => store.pendingGate);
 
