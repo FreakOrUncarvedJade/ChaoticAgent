@@ -8,10 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ssa.common.config import get_settings
 from ssa.common.jobs import (
+    TERMINAL,
     cancel_requested,
     claim_job,
     fail_job,
     finish_job,
+    get_job,
     mark_cancelled,
     mark_timeout,
     pending_job_ids,
@@ -69,7 +71,8 @@ async def _execute(session: AsyncSession, job_id: str, payload: dict) -> None:
         await mark_cancelled(session, job_id)
         return
 
-    time_limit = float(payload.get("time_limit_s") or get_settings().solver_max_time_s)
+    max_time = get_settings().solver_max_time_s
+    time_limit = min(float(payload.get("time_limit_s") or max_time), max_time)
     await set_progress(session, job_id, 10, "构建模型")
     problem = ScheduleProblem.model_validate(payload["problem"])
     locked = _parse_locked(payload.get("locked") or [])
@@ -100,12 +103,15 @@ async def _execute(session: AsyncSession, job_id: str, payload: dict) -> None:
 
     if result.status == "cancelled" or await cancel_requested(session, job_id):
         await mark_cancelled(session, job_id)
+        logger.info("solve job cancelled job_id=%s", job_id)
         return
     if result.status == "infeasible":
         await fail_job(session, job_id, "infeasible", result.message, {"status": "infeasible"})
+        logger.info("solve job infeasible job_id=%s", job_id)
         return
     if result.status == "timeout":
         await mark_timeout(session, job_id)
+        logger.info("solve job timeout job_id=%s", job_id)
         return
 
     await set_progress(session, job_id, 90, "复核解")
@@ -121,8 +127,12 @@ async def run_solve_job(session: AsyncSession, job_id: str) -> bool:
     try:
         await _execute(session, job_id, job.payload)
     except asyncio.CancelledError:
-        # 服务关停：把任务退回队列而不是永久停在 running；用户已请求取消则落 cancelled。
-        if await cancel_requested(session, job_id):
+        # 服务关停：把任务退回队列而不是永久停在 running；用户已请求取消或任务已落终态
+        # （取消/完成与关停竞态）时不再 requeue，避免把终态回退成 pending 或吞掉取消。
+        current = await get_job(session, job_id)
+        if current.status in {s.value for s in TERMINAL}:
+            pass
+        elif current.cancel_requested:
             await mark_cancelled(session, job_id)
         else:
             await requeue_job(session, job_id)
