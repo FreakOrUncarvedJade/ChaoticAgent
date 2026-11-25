@@ -57,6 +57,13 @@ async def test_invalid_payload_is_rejected(client):
     assert resp.json()["code"] == "validation_error"
 
 
+async def test_payload_template_mismatch_is_rejected(client):
+    payload = copy.deepcopy(PAYLOAD)
+    resp = await client.post("/v1/scenarios", json={"name": "z", "template": "hospital", "payload": payload})
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "validation_error"
+
+
 async def test_missing_name_returns_unified_error_body(client):
     resp = await client.post("/v1/scenarios", json={"template": "call_center", "payload": PAYLOAD})
     assert resp.status_code == 422

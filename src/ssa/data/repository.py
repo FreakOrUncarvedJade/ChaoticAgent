@@ -21,7 +21,9 @@ async def save_scenario(session: AsyncSession, *, name: str, template: str, payl
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
-        raise ConflictError("场景名称已存在", details={"name": name}) from exc
+        if await session.scalar(select(Scenario.id).where(Scenario.name == name)):
+            raise ConflictError("场景名称已存在", details={"name": name}) from exc
+        raise
     return scenario
 
 
@@ -59,6 +61,10 @@ async def seed_scenarios(session: AsyncSession) -> list[Scenario]:
         )
     try:
         await session.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         await session.rollback()
+        present = set(await session.scalars(select(Scenario.name)))
+        missing = [name for name, _template, _payload in seed_specs() if name not in present]
+        if missing:
+            raise ConflictError("种子场景写入失败", details={"missing": missing}) from exc
     return await list_scenarios(session)
