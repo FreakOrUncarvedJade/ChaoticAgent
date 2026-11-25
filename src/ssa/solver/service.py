@@ -1,5 +1,5 @@
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Request
@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ssa.common.config import get_settings
 from ssa.common.db import get_session
 from ssa.common.errors import SsaError
 from ssa.common.ids import idempotency_key as make_key
@@ -25,7 +26,7 @@ setup_logging()
 
 class SolveRequest(BaseModel):
     problem: ScheduleProblem
-    time_limit_s: float | None = None
+    time_limit_s: float | None = Field(default=None, gt=0)
     locked: list[Assignment] = Field(default_factory=list)
     weights: ObjectiveWeights | None = None
 
@@ -37,6 +38,8 @@ async def lifespan(_app: FastAPI):
         yield
     finally:
         task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
 
 
 app = FastAPI(title="SSA Solver Service", version="0.1.0", lifespan=lifespan)
@@ -106,10 +109,11 @@ async def cancel(job_id: str, session: SessionDep) -> dict:
 @app.post("/v1/solve-now")
 async def solve_now(body: SolveRequest) -> dict:
     # 内部同步接口：不可行也返回 200 + status="infeasible"，由调用方读取 status 区分终态。
+    time_limit = min(body.time_limit_s or 10.0, get_settings().solver_max_time_s)
     result = await asyncio.to_thread(
         solve,
         body.problem,
-        time_limit_s=body.time_limit_s or 10.0,
+        time_limit_s=time_limit,
         locked=body.locked,
         weights=body.weights,
     )

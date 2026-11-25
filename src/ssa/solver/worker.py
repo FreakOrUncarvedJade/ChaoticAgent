@@ -6,6 +6,7 @@ from datetime import date
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ssa.common.config import get_settings
 from ssa.common.jobs import (
     cancel_requested,
     claim_job,
@@ -14,6 +15,7 @@ from ssa.common.jobs import (
     mark_cancelled,
     mark_timeout,
     pending_job_ids,
+    requeue_job,
     set_progress,
 )
 from ssa.constraints.dsl.models import ScheduleProblem
@@ -25,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 SUPPORTED_KINDS = frozenset({"solve"})
 CANCEL_POLL_INTERVAL_S = 0.5
+SOLVER_ERROR_MESSAGE = "求解执行异常"
 
 
 def _parse_locked(items: list[dict]) -> list[Assignment]:
@@ -42,8 +45,19 @@ def _parse_locked(items: list[dict]) -> list[Assignment]:
 async def _watch_cancel(
     session: AsyncSession, job_id: str, stop: threading.Event, done: asyncio.Event
 ) -> None:
+    """轮询取消标记；发现后置位线程安全的 stop，供 CP-SAT 回调中断搜索。
+
+    取消只置位不 cancel watcher：watcher 与主协程共用同一个 session，取消进行中的查询
+    会让连接进入 invalid transaction，污染随后的 fail/finish 写入。solve 结束后主协程
+    置位 done 并 await 本协程，保证 DB 访问严格串行。
+    """
     while not stop.is_set():
-        if await cancel_requested(session, job_id):
+        try:
+            requested = await cancel_requested(session, job_id)
+        except Exception:
+            logger.exception("cancel watcher poll failed job_id=%s", job_id)
+            requested = False
+        if requested:
             stop.set()
             return
         with contextlib.suppress(TimeoutError):
@@ -55,7 +69,7 @@ async def _execute(session: AsyncSession, job_id: str, payload: dict) -> None:
         await mark_cancelled(session, job_id)
         return
 
-    time_limit = float(payload.get("time_limit_s") or 30.0)
+    time_limit = float(payload.get("time_limit_s") or get_settings().solver_max_time_s)
     await set_progress(session, job_id, 10, "构建模型")
     problem = ScheduleProblem.model_validate(payload["problem"])
     locked = _parse_locked(payload.get("locked") or [])
@@ -67,8 +81,6 @@ async def _execute(session: AsyncSession, job_id: str, payload: dict) -> None:
     await set_progress(session, job_id, 30, "求解中")
 
     # CP-SAT 在子线程里跑，不能直接 await 数据库；用线程安全 Event 传递取消信号。
-    # watcher 与主协程共用同一个 session，收尾时只置位不 cancel：取消正在执行的查询会让
-    # 连接进入 invalid transaction，污染后续 fail_job/finish_job 的写入。
     stop = threading.Event()
     done = asyncio.Event()
     watcher = asyncio.create_task(_watch_cancel(session, job_id, stop, done))
@@ -100,15 +112,27 @@ async def _execute(session: AsyncSession, job_id: str, payload: dict) -> None:
     await finish_job(session, job_id, result.as_dict())
 
 
-async def run_solve_job(session: AsyncSession, job_id: str) -> None:
+async def run_solve_job(session: AsyncSession, job_id: str) -> bool:
+    """认领并执行一个求解任务；返回是否真正认领成功。"""
     job = await claim_job(session, job_id)
     if job is None:
-        return
+        return False
+    logger.info("solve job started job_id=%s", job_id)
     try:
         await _execute(session, job_id, job.payload)
+    except asyncio.CancelledError:
+        # 服务关停：把任务退回队列而不是永久停在 running；用户已请求取消则落 cancelled。
+        if await cancel_requested(session, job_id):
+            await mark_cancelled(session, job_id)
+        else:
+            await requeue_job(session, job_id)
+        raise
     except Exception as exc:
-        logger.exception("求解任务执行失败: job_id=%s", job_id)
-        await fail_job(session, job_id, "solver_error", str(exc))
+        # 不把异常文本回显给调用方，避免泄露 DSN、路径等内部细节；traceback 仅入日志。
+        logger.exception("solve job failed job_id=%s error_type=%s", job_id, type(exc).__name__)
+        await fail_job(session, job_id, "solver_error", SOLVER_ERROR_MESSAGE, {"type": type(exc).__name__})
+    logger.info("solve job finished job_id=%s", job_id)
+    return True
 
 
 async def run_once(session: AsyncSession, kind: str = "solve") -> bool:
@@ -117,8 +141,7 @@ async def run_once(session: AsyncSession, kind: str = "solve") -> bool:
     ids = await pending_job_ids(session, kind, limit=1)
     if not ids:
         return False
-    await run_solve_job(session, ids[0])
-    return True
+    return await run_solve_job(session, ids[0])
 
 
 async def worker_loop(kind: str = "solve", poll_interval: float = 0.5) -> None:
@@ -135,6 +158,6 @@ async def worker_loop(kind: str = "solve", poll_interval: float = 0.5) -> None:
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("求解 worker 轮询失败: kind=%s", kind)
+            logger.exception("solve worker poll failed kind=%s", kind)
         if not processed:
             await asyncio.sleep(poll_interval)
