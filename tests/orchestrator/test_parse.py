@@ -1,0 +1,83 @@
+from ssa.common.llm import MockLlm
+from ssa.constraints.dsl.templates import load_template
+from ssa.orchestrator.parse import parse_requirement
+
+
+async def test_soft_wording_maps_to_soft_constraint():
+    base = load_template("call_center")
+    llm = MockLlm(
+        {
+            "constraints": [
+                {"type": "fairness", "level": "soft", "weight": 8, "params": {"metric": "night_shift_variance"}},
+            ],
+            "notes": "用户希望夜班尽量平均",
+        }
+    )
+    outcome = await parse_requirement("夜班尽量平均一点，别总让同一个人上", base, llm)
+    fairness = [c for c in outcome.problem.constraints if c.type == "fairness"]
+    assert fairness and fairness[0].level == "soft"
+
+
+async def test_hard_wording_maps_to_hard_constraint():
+    base = load_template("call_center")
+    llm = MockLlm(
+        {
+            "constraints": [
+                {"type": "rest_between_shifts", "level": "hard", "params": {"min_hours": 12}},
+                {"type": "coverage", "level": "hard"},
+            ]
+        }
+    )
+    outcome = await parse_requirement("每班至少 3 人，夜班后必须休息满 12 小时", base, llm)
+    rest = next(c for c in outcome.problem.constraints if c.type == "rest_between_shifts")
+    assert rest.level == "hard" and rest.params["min_hours"] == 12
+
+
+async def test_unknown_shift_reference_produces_clarification():
+    base = load_template("call_center")
+    llm = MockLlm(
+        {
+            "shifts": [{"id": "no_such_shift", "start": "08:00", "end": "16:00", "demand": 1}],
+            "constraints": [{"type": "coverage", "level": "hard"}],
+        }
+    )
+    outcome = await parse_requirement("加一个不存在的班次", base, llm)
+    assert any("no_such_shift" in c for c in outcome.clarifications)
+
+
+async def test_employee_count_hint_does_not_create_employees_but_warns():
+    base = load_template("call_center")
+    llm = MockLlm({"constraints": [{"type": "coverage", "level": "hard"}], "notes": "用户说 20 人"})
+    outcome = await parse_requirement("下周 20 人", base, llm)
+    assert len(outcome.problem.employees) == len(base.employees)
+    assert any("人员" in c for c in outcome.clarifications)
+
+
+async def test_mock_default_falls_back_to_rules():
+    base = load_template("call_center")
+    outcome = await parse_requirement("夜班必须至少两个人，休息至少 11 小时", base, MockLlm({"note": "mock"}))
+    types = {c.type for c in outcome.problem.constraints}
+    assert "rest_between_shifts" in types
+    assert outcome.problem.constraints[0].level in {"hard", "soft"}
+
+
+async def test_patch_employee_overrides_only_named_employee():
+    base = load_template("call_center")
+    llm = MockLlm(
+        {
+            "employees": [{"id": "E01", "hourly_cost": 30}],
+            "constraints": [{"type": "coverage", "level": "hard"}],
+        }
+    )
+    outcome = await parse_requirement("把 E01 的时薪调到 30", base, llm)
+    employees = {e.id: e for e in outcome.problem.employees}
+    assert len(outcome.problem.employees) == len(base.employees)
+    assert employees["E01"].hourly_cost == 30
+    assert "E02" in employees
+
+
+async def test_empty_shift_list_keeps_base():
+    base = load_template("call_center")
+    llm = MockLlm({"shifts": [], "constraints": [{"type": "coverage", "level": "hard"}]})
+    outcome = await parse_requirement("保持现有班次", base, llm)
+    assert {s.id for s in outcome.problem.shifts} == {s.id for s in base.shifts}
