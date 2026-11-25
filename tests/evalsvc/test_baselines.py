@@ -1,0 +1,67 @@
+from ssa.common.llm import MockLlm
+from ssa.constraints.dsl.models import ScheduleProblem
+from ssa.evalsvc.baselines import cp_sat_schedule, greedy_schedule, llm_schedule, run_baselines
+from ssa.evalsvc.metrics import compute_metrics
+
+
+def problem(**overrides):
+    data = {
+        "template": "call_center",
+        "horizon": {"start": "2026-12-07", "days": 2},
+        "shifts": [{"id": "day", "start": "08:00", "end": "16:00", "demand": 1}],
+        "employees": [
+            {"id": "A", "skills": ["L1"], "hourly_cost": 10},
+            {"id": "B", "skills": ["L1"], "hourly_cost": 30},
+        ],
+        "constraints": [{"type": "coverage", "level": "hard"}],
+    }
+    data.update(overrides)
+    return ScheduleProblem.model_validate(data)
+
+
+def test_greedy_covers_and_prefers_cheap():
+    p = problem()
+    assignments = greedy_schedule(p)
+    assert len(assignments) == 2
+    assert {a.employee_id for a in assignments} == {"A"}
+    assert compute_metrics(p, assignments)["hard_violations"] == 0
+
+
+def test_greedy_can_violate_rest_because_it_ignores_it():
+    p = problem(
+        shifts=[
+            {"id": "evening", "start": "16:00", "end": "00:00", "demand": 1},
+            {"id": "morning", "start": "08:00", "end": "16:00", "demand": 1},
+        ],
+        employees=[{"id": "A", "skills": ["L1"], "max_weekly_hours": 60}],
+        constraints=[
+            {"type": "coverage", "level": "hard"},
+            {"type": "rest_between_shifts", "level": "hard", "params": {"min_hours": 11}},
+        ],
+    )
+    assignments = greedy_schedule(p)
+    assert compute_metrics(p, assignments)["hard_violations"] > 0
+
+
+def test_cp_sat_has_zero_hard_violations():
+    p = problem()
+    assignments = cp_sat_schedule(p, time_limit_s=5)
+    assert len(assignments) == 2
+    assert compute_metrics(p, assignments)["hard_violations"] == 0
+
+
+def test_llm_baseline_drops_invalid_references():
+    llm = MockLlm({"assignments": [
+        {"employee_id": "A", "date": "2026-12-07", "shift_id": "day"},
+        {"employee_id": "GHOST", "date": "2026-12-07", "shift_id": "day"},
+        {"employee_id": "B", "date": "2026-12-09", "shift_id": "day"},
+    ]})
+    assignments = llm_schedule(problem(), llm)
+    assert len(assignments) == 1
+
+
+def test_run_baselines_returns_one_row_per_method():
+    rows = run_baselines(problem(), llm=MockLlm({"assignments": []}), time_limit_s=5)
+    assert {r["method"] for r in rows} == {"greedy", "cp_sat", "llm_direct"}
+    for row in rows:
+        assert "hard_violations" in row
