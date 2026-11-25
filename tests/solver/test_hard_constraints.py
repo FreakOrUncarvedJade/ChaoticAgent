@@ -1,0 +1,98 @@
+from datetime import date
+
+from ssa.constraints.dsl.models import ScheduleProblem
+from ssa.solver.model import build_model
+from ssa.solver.solve import solve
+
+
+def tiny_problem(**overrides) -> ScheduleProblem:
+    data = {
+        "template": "call_center",
+        "horizon": {"start": "2026-12-07", "days": 2},
+        "shifts": [{"id": "day", "start": "08:00", "end": "16:00", "demand": 1}],
+        "employees": [{"id": "E1", "skills": ["L1"], "max_weekly_hours": 40}],
+        "constraints": [{"type": "coverage", "level": "hard"}],
+    }
+    data.update(overrides)
+    return ScheduleProblem.model_validate(data)
+
+
+def test_coverage_is_met_every_day():
+    result = solve(tiny_problem(), time_limit_s=5)
+    assert result.status in {"optimal", "feasible"}
+    days = {a.date for a in result.assignments}
+    assert days == {date(2026, 12, 7), date(2026, 12, 8)}
+    assert result.violations == []
+
+
+def test_unavailable_employee_is_never_assigned():
+    p = tiny_problem(employees=[{"id": "E1", "skills": ["L1"], "unavailable": ["2026-12-07"]}])
+    result = solve(p, time_limit_s=5)
+    assert result.status == "infeasible"
+    assert result.assignments == []
+
+
+def test_skill_gap_is_filtered_when_employee_lacks_skill():
+    p = tiny_problem(
+        shifts=[{"id": "icu", "start": "08:00", "end": "20:00", "demand": 1, "required_skills": ["ICU"]}],
+        employees=[{"id": "E1", "skills": ["RN"]}],
+    )
+    assert solve(p, time_limit_s=5).status == "infeasible"
+
+
+def test_eleven_hour_rest_blocks_evening_then_morning():
+    p = tiny_problem(
+        shifts=[
+            {"id": "evening", "start": "16:00", "end": "00:00", "demand": 1},
+            {"id": "morning", "start": "08:00", "end": "16:00", "demand": 1},
+        ],
+        employees=[{"id": "E1", "skills": ["L1"], "max_weekly_hours": 40}],
+        constraints=[
+            {"type": "coverage", "level": "hard"},
+            {"type": "rest_between_shifts", "level": "hard", "params": {"min_hours": 11}},
+            {"type": "max_one_shift_per_day", "level": "hard"},
+        ],
+    )
+    assert solve(p, time_limit_s=5).status == "infeasible"
+
+
+def test_max_consecutive_days_limits_window():
+    p = tiny_problem(
+        horizon={"start": "2026-12-07", "days": 4},
+        employees=[{"id": "E1", "skills": ["L1"], "max_weekly_hours": 60}],
+        constraints=[
+            {"type": "coverage", "level": "hard"},
+            {"type": "max_consecutive_days", "level": "hard", "params": {"max_days": 2}},
+        ],
+    )
+    result = solve(p, time_limit_s=5)
+    assert result.status == "infeasible"
+
+
+def test_rest_constraint_spans_non_adjacent_days():
+    p = tiny_problem(
+        horizon={"start": "2026-12-07", "days": 3},
+        shifts=[
+            {
+                "id": "evening",
+                "start": "16:00",
+                "end": "00:00",
+                "demand": 1,
+                "demand_by_weekday": {"1": 0},
+            }
+        ],
+        employees=[{"id": "E1", "skills": ["L1"], "max_weekly_hours": 60}],
+        constraints=[
+            {"type": "coverage", "level": "hard"},
+            {"type": "rest_between_shifts", "level": "hard", "params": {"min_hours": 48}},
+            {"type": "max_one_shift_per_day", "level": "hard"},
+        ],
+    )
+    assert solve(p, time_limit_s=5).status == "infeasible"
+
+
+def test_variable_index_covers_allowed_pairs_only():
+    p = tiny_problem()
+    ctx = build_model(p)
+    assert ("E1", date(2026, 12, 7), "day") in ctx.x
+    assert len(ctx.x) == 2
