@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ssa.common.config import Settings, get_settings
 from ssa.common.db import get_session
-from ssa.common.errors import ConflictError, NotFoundError, SsaError, ValidationError
+from ssa.common.errors import NotFoundError, SsaError, ValidationError
 from ssa.common.ids import new_id
 from ssa.common.jobs import TERMINAL, create_job, get_job, request_cancel
 from ssa.common.llm import build_llm
@@ -21,6 +21,7 @@ from ssa.common.logging import setup_logging
 from ssa.common.models import ScheduleSession
 from ssa.constraints.dsl.models import ScheduleProblem
 from ssa.data.repository import get_scenario
+from ssa.orchestrator import reviews
 from ssa.orchestrator.clients import FakeConstraintClient, FakeSolverClient
 from ssa.orchestrator.pipeline import Deps
 from ssa.orchestrator.state import initial_state
@@ -29,7 +30,7 @@ from ssa.orchestrator.worker import worker_loop
 setup_logging()
 
 JOB_KIND = "orchestrate"
-REVIEW_DECISIONS = {"approve", "reject"}
+REVIEW_FIELDS = ("review_id", "gate", "decision")
 SSE_POLL_INTERVAL_S = 0.4
 SSE_MAX_DURATION_S = 120.0
 FINAL_STATUSES = {status.value for status in TERMINAL} | {"waiting_human"}
@@ -143,27 +144,29 @@ class OrchestratorService:
             await session.commit()
             return session_id, job.id
 
-    async def submit_review(self, session_id: str, decision: dict) -> str:
-        if not isinstance(decision, dict) or "decision" not in decision:
-            raise ValidationError("审核决策必须包含 decision 字段")
-        if decision["decision"] not in REVIEW_DECISIONS:
-            raise ConflictError(
-                "审核决策取值必须是 approve 或 reject",
-                details={"decision": decision["decision"]},
-            )
+    async def submit_review(self, session_id: str, body: dict) -> dict:
+        if not isinstance(body, dict):
+            raise ValidationError("审核请求体必须是对象")
+        missing = [field for field in REVIEW_FIELDS if not body.get(field)]
+        if missing:
+            raise ValidationError("审核请求缺少必填字段", details={"missing": missing})
         async with self.session_factory() as session:
             record = await session.get(ScheduleSession, session_id)
             if record is None:
                 raise NotFoundError("会话不存在", details={"session_id": session_id})
-            job, _created = await create_job(
+            job_id, created = await reviews.submit_review(
                 session,
-                kind=JOB_KIND,
-                payload={"session_id": session_id, "resume": decision},
                 session_id=session_id,
+                review_id=body["review_id"],
+                gate=body["gate"],
+                decision=body["decision"],
+                comment=body.get("comment"),
+                edited_problem=body.get("edited_problem"),
+                locks=body.get("locks"),
             )
-            record.latest_job_id = job.id
+            record.latest_job_id = job_id
             await session.commit()
-            return job.id
+            return {"job_id": job_id, "duplicate": not created}
 
     async def get_session_detail(self, session_id: str) -> dict:
         async with self.session_factory() as session:
@@ -249,8 +252,7 @@ async def session_detail(session_id: str, service: ServiceDep) -> dict:
 
 @app.post("/v1/sessions/{session_id}/reviews", status_code=202)
 async def session_review(session_id: str, body: dict, service: ServiceDep) -> dict:
-    job_id = await service.submit_review(session_id, body)
-    return {"job_id": job_id}
+    return await service.submit_review(session_id, body)
 
 
 @app.post("/v1/sessions/{session_id}/cancel", status_code=202)

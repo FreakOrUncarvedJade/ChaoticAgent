@@ -19,6 +19,7 @@ from ssa.common.jobs import (
     requeue_job,
 )
 from ssa.common.models import ScheduleSession
+from ssa.orchestrator.audit import AuditRepo
 from ssa.orchestrator.pipeline import Deps, build_graph
 
 logger = logging.getLogger(__name__)
@@ -55,6 +56,8 @@ async def run_orchestration_job(session: AsyncSession, job_id: str, deps: Deps) 
     job = await claim_job(session, job_id)
     if job is None:
         return
+    # 每个任务绑定当前 session 的审计仓库，publish 节点据此写入不可变版本。
+    deps.audit = AuditRepo(session)
     if deps.graph is None:
         deps.graph = build_graph(deps)
     graph = deps.graph
