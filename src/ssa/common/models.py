@@ -54,3 +54,16 @@ class ReviewEvent(Base):
     comment: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     actor: Mapped[str] = mapped_column(String(64), default="admin")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ScheduleSession(Base):
+    __tablename__ = "schedule_sessions"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    requirement_text: Mapped[str] = mapped_column(String(4000))
+    scenario_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    base_problem: Mapped[dict] = mapped_column(JSON, default=dict)
+    stage: Mapped[str] = mapped_column(String(40), default="created")
+    latest_job_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    pending_gate: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

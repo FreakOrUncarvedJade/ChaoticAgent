@@ -1,0 +1,234 @@
+import warnings
+from dataclasses import dataclass
+from functools import partial
+from typing import Any
+
+from langchain_core._api.deprecation import LangChainPendingDeprecationWarning
+
+with warnings.catch_warnings():
+    # langgraph 0.2 导入时会触发 langchain 的 allowed_objects 弃用提示，与本模块无关。
+    warnings.filterwarnings("ignore", category=LangChainPendingDeprecationWarning)
+    from langgraph.graph import END, StateGraph
+    from langgraph.graph.state import CompiledStateGraph
+    from langgraph.types import interrupt
+
+from ssa.common.errors import InfeasibleError, ReviewRoundsExceeded
+from ssa.constraints.dsl.models import ScheduleProblem
+from ssa.orchestrator.parse import parse_requirement
+from ssa.orchestrator.state import ScheduleState
+from ssa.solver.explain import explain
+
+
+@dataclass
+class Deps:
+    llm: object
+    constraints: object
+    solver: object
+    audit: object | None
+    settings: object | None
+    checkpointer: object | None = None
+    graph: object | None = None
+
+
+def _problem(state: ScheduleState) -> ScheduleProblem:
+    return ScheduleProblem.model_validate(state["problem"])
+
+
+async def intake_node(state: ScheduleState, *, deps: Deps) -> dict:
+    return {"stage": "intake"}
+
+
+async def parse_node(state: ScheduleState, *, deps: Deps) -> dict:
+    base = ScheduleProblem.model_validate(state["base_problem"])
+    text = state["requirement_text"]
+    if state.get("review_comment"):
+        text = f"{text}\n上一轮审核意见：{state['review_comment']}"
+    outcome = await parse_requirement(text, base, deps.llm)
+    return {
+        "problem": outcome.problem.model_dump(mode="json"),
+        "clarifications": outcome.clarifications,
+        "stage": "parsed",
+    }
+
+
+async def validate_node(state: ScheduleState, *, deps: Deps) -> dict:
+    report = await deps.constraints.validate(_problem(state))
+    return {"validation": report, "stage": "validated"}
+
+
+def _route_after_validate(state: ScheduleState) -> str:
+    return "gate_constraints" if state["validation"].get("ok") else "validation_failed"
+
+
+async def validation_failed_node(state: ScheduleState, *, deps: Deps) -> dict:
+    raise InfeasibleError("约束校验未通过", details=state["validation"])
+
+
+async def gate_constraints_node(state: ScheduleState, *, deps: Deps) -> dict:
+    decision = interrupt(
+        {
+            "gate": "constraints",
+            "problem": state["problem"],
+            "validation": state["validation"],
+            "clarifications": state.get("clarifications", []),
+            "revision_round": state.get("revision_round", 0),
+        }
+    )
+    approved = decision.get("decision") == "approve"
+    edited = decision.get("edited_problem")
+    return {
+        "review": decision,
+        "review_comment": decision.get("comment", ""),
+        "problem": edited or state["problem"],
+        "revision_round": state.get("revision_round", 0) + (0 if approved else 1),
+        "stage": "constraints_reviewed",
+    }
+
+
+def _route_after_constraint_gate(state: ScheduleState) -> str:
+    if state["review"]["decision"] == "approve":
+        return "solve"
+    if state.get("revision_round", 0) >= 3:
+        return "rounds_exceeded"
+    return "parse"
+
+
+async def rounds_exceeded_node(state: ScheduleState, *, deps: Deps) -> dict:
+    raise ReviewRoundsExceeded("审核轮次超过上限，请人工整理需求后重新发起")
+
+
+async def solve_node(state: ScheduleState, *, deps: Deps) -> dict:
+    problem = _problem(state)
+    payload = await deps.solver.solve(
+        problem,
+        locked=state.get("locks", []),
+        time_limit_s=float(getattr(deps.settings, "solver_max_time_s", 30.0) or 30.0),
+    )
+    if payload["status"] == "infeasible":
+        localized = await deps.constraints.localize(problem)
+        raise InfeasibleError(
+            "约束不可行，无法生成排班",
+            details={
+                "conflict_indices": localized.get("indices", []),
+                "messages": localized.get("messages", []),
+                "precheck_codes": localized.get("precheck_codes", []),
+            },
+        )
+    return {"solution": payload, "stage": "solved"}
+
+
+async def explain_node(state: ScheduleState, *, deps: Deps) -> dict:
+    from ssa.solver.solve import SolveResult
+
+    problem = _problem(state)
+    result = SolveResult.model_validate(state["solution"])
+    exp = explain(problem, result)
+    return {"explanation": exp.model_dump(mode="json"), "stage": "explained"}
+
+
+async def gate_result_node(state: ScheduleState, *, deps: Deps) -> dict:
+    decision = interrupt(
+        {
+            "gate": "result",
+            "solution": state["solution"],
+            "explanation": state["explanation"],
+            "locks": state.get("locks", []),
+            "revision_round": state.get("revision_round", 0),
+        }
+    )
+    approved = decision.get("decision") == "approve"
+    return {
+        "review": decision,
+        "review_comment": decision.get("comment", ""),
+        "locks": decision.get("locks", state.get("locks", [])),
+        "revision_round": state.get("revision_round", 0) + (0 if approved else 1),
+        "stage": "result_reviewed",
+    }
+
+
+def _route_after_result_gate(state: ScheduleState) -> str:
+    decision = state["review"]
+    if decision.get("decision") == "approve":
+        return "publish"
+    if state.get("revision_round", 0) >= 3:
+        return "rounds_exceeded"
+    return "solve" if decision.get("locks") else "parse"
+
+
+async def publish_node(state: ScheduleState, *, deps: Deps) -> dict:
+    version = None
+    if deps.audit is not None:
+        version = await deps.audit.publish(
+            session_id=state["session_id"],
+            problem=state["problem"],
+            solution=state["solution"],
+            explanation=state["explanation"],
+            actor="admin",
+        )
+    return {"published_version": version, "stage": "published"}
+
+
+INTERRUPT_KEY = "__interrupt__"
+
+
+class _InterruptAwareGraph:
+    """把 langgraph 0.2 仅在 updates 流中出现的 interrupt 事件合并回 values 结果。"""
+
+    def __init__(self, graph: CompiledStateGraph) -> None:
+        self._graph = graph
+
+    async def ainvoke(self, input: Any, config: dict | None = None, **kwargs: Any) -> dict:
+        chunks = await self._graph.ainvoke(input, config, stream_mode=["values", "updates"], **kwargs)
+        values: dict = {}
+        interrupts: tuple | None = None
+        for mode, payload in chunks:
+            if mode == "values":
+                values = dict(payload)
+            elif mode == "updates" and INTERRUPT_KEY in payload:
+                interrupts = payload[INTERRUPT_KEY]
+        if interrupts is not None:
+            values[INTERRUPT_KEY] = interrupts
+        return values
+
+
+def build_graph(deps: Deps) -> _InterruptAwareGraph:
+    graph = StateGraph(ScheduleState)
+    graph.add_node("intake", partial(intake_node, deps=deps))
+    graph.add_node("parse", partial(parse_node, deps=deps))
+    graph.add_node("validate", partial(validate_node, deps=deps))
+    graph.add_node("validation_failed", partial(validation_failed_node, deps=deps))
+    graph.add_node("gate_constraints", partial(gate_constraints_node, deps=deps))
+    graph.add_node("rounds_exceeded", partial(rounds_exceeded_node, deps=deps))
+    graph.add_node("solve", partial(solve_node, deps=deps))
+    graph.add_node("explain", partial(explain_node, deps=deps))
+    graph.add_node("gate_result", partial(gate_result_node, deps=deps))
+    graph.add_node("publish", partial(publish_node, deps=deps))
+
+    graph.set_entry_point("intake")
+    graph.add_edge("intake", "parse")
+    graph.add_edge("parse", "validate")
+    graph.add_conditional_edges(
+        "validate",
+        _route_after_validate,
+        {"gate_constraints": "gate_constraints", "validation_failed": "validation_failed"},
+    )
+    graph.add_conditional_edges(
+        "gate_constraints",
+        _route_after_constraint_gate,
+        {"solve": "solve", "parse": "parse", "rounds_exceeded": "rounds_exceeded"},
+    )
+    graph.add_edge("solve", "explain")
+    graph.add_edge("explain", "gate_result")
+    graph.add_conditional_edges(
+        "gate_result",
+        _route_after_result_gate,
+        {"publish": "publish", "solve": "solve", "parse": "parse", "rounds_exceeded": "rounds_exceeded"},
+    )
+    graph.add_edge("publish", END)
+    graph.add_edge("validation_failed", END)
+    graph.add_edge("rounds_exceeded", END)
+    if deps.checkpointer is None:
+        from langgraph.checkpoint.memory import MemorySaver
+
+        deps.checkpointer = MemorySaver()
+    return _InterruptAwareGraph(graph.compile(checkpointer=deps.checkpointer))
