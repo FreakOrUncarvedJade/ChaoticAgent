@@ -1,0 +1,28 @@
+{
+  "version": "1.0",
+  "template": "chain_store",
+  "horizon": { "start": "2026-12-07", "days": 7 },
+  "shifts": [
+    { "id": "open", "start": "09:00", "end": "17:00", "demand": 2 },
+    { "id": "close", "start": "13:00", "end": "21:00", "demand": 2, "demand_by_weekday": { "5": 3, "6": 3 } }
+  ],
+  "employees": [
+    { "id": "S01", "skills": ["cashier"], "hourly_cost": 20, "max_weekly_hours": 40 },
+    { "id": "S02", "skills": ["cashier"], "hourly_cost": 20, "max_weekly_hours": 32 },
+    { "id": "S03", "skills": ["cashier", "fresh"], "hourly_cost": 23, "max_weekly_hours": 40 },
+    { "id": "S04", "skills": ["cashier"], "hourly_cost": 19, "max_weekly_hours": 24 },
+    { "id": "S05", "skills": ["cashier", "fresh"], "hourly_cost": 24, "max_weekly_hours": 40 },
+    { "id": "S06", "skills": ["cashier"], "hourly_cost": 21, "max_weekly_hours": 40 },
+    { "id": "S07", "skills": ["cashier"], "hourly_cost": 21, "max_weekly_hours": 40 },
+    { "id": "S08", "skills": ["cashier", "fresh"], "hourly_cost": 22, "max_weekly_hours": 32 }
+  ],
+  "constraints": [
+    { "type": "coverage", "level": "hard" },
+    { "type": "max_weekly_hours", "level": "hard", "params": { "hours": 40 } },
+    { "type": "max_one_shift_per_day", "level": "hard" },
+    { "type": "rest_between_shifts", "level": "hard", "params": { "min_hours": 12 } },
+    { "type": "skill_match", "level": "hard" },
+    { "type": "fairness", "level": "soft", "weight": 4, "params": { "metric": "weekend_shift_variance" } },
+    { "type": "preference_satisfaction", "level": "soft", "weight": 2 }
+  ]
+}

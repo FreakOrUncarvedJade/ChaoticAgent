@@ -1,0 +1,34 @@
+{
+  "version": "1.0",
+  "template": "call_center",
+  "horizon": { "start": "2026-12-07", "days": 7 },
+  "shifts": [
+    { "id": "morning", "start": "08:00", "end": "16:00", "demand": 3, "required_skills": ["L1"] },
+    { "id": "evening", "start": "16:00", "end": "00:00", "demand": 2, "required_skills": ["L1"] },
+    { "id": "night", "start": "00:00", "end": "08:00", "demand": 1, "required_skills": ["L1"] },
+    { "id": "weekend_peak", "start": "10:00", "end": "18:00", "demand": 0, "required_skills": ["L2"],
+      "demand_by_weekday": { "5": 2, "6": 2 } }
+  ],
+  "employees": [
+    { "id": "E01", "skills": ["L1", "L2"], "hourly_cost": 26, "max_weekly_hours": 40, "preferences": { "avoid_shifts": ["night"] } },
+    { "id": "E02", "skills": ["L1"], "hourly_cost": 22, "max_weekly_hours": 40 },
+    { "id": "E03", "skills": ["L1"], "hourly_cost": 22, "max_weekly_hours": 40, "unavailable": ["2026-12-09"] },
+    { "id": "E04", "skills": ["L1", "L2"], "hourly_cost": 28, "max_weekly_hours": 40 },
+    { "id": "E05", "skills": ["L1"], "hourly_cost": 21, "max_weekly_hours": 32 },
+    { "id": "E06", "skills": ["L1"], "hourly_cost": 21, "max_weekly_hours": 40, "preferences": { "avoid_shifts": ["night", "evening"] } },
+    { "id": "E07", "skills": ["L1", "L2"], "hourly_cost": 25, "max_weekly_hours": 40 },
+    { "id": "E08", "skills": ["L1"], "hourly_cost": 23, "max_weekly_hours": 40 },
+    { "id": "E09", "skills": ["L1"], "hourly_cost": 23, "max_weekly_hours": 24 },
+    { "id": "E10", "skills": ["L1", "L2"], "hourly_cost": 27, "max_weekly_hours": 40 }
+  ],
+  "constraints": [
+    { "type": "coverage", "level": "hard" },
+    { "type": "rest_between_shifts", "level": "hard", "params": { "min_hours": 11 } },
+    { "type": "max_weekly_hours", "level": "hard", "params": { "hours": 40 } },
+    { "type": "max_one_shift_per_day", "level": "hard" },
+    { "type": "max_consecutive_days", "level": "hard", "params": { "max_days": 5 } },
+    { "type": "skill_match", "level": "hard" },
+    { "type": "fairness", "level": "soft", "weight": 5, "params": { "metric": "night_shift_variance" } },
+    { "type": "preference_satisfaction", "level": "soft", "weight": 2, "params": { "penalty_per_violation": 1.0 } }
+  ]
+}

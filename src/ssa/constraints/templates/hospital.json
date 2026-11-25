@@ -1,0 +1,29 @@
+{
+  "version": "1.0",
+  "template": "hospital",
+  "horizon": { "start": "2026-12-07", "days": 7 },
+  "shifts": [
+    { "id": "day", "start": "08:00", "end": "20:00", "demand": 2, "required_skills": ["RN"] },
+    { "id": "night", "start": "20:00", "end": "08:00", "demand": 1, "required_skills": ["RN"] }
+  ],
+  "employees": [
+    { "id": "N01", "skills": ["RN"], "hourly_cost": 45, "max_weekly_hours": 36 },
+    { "id": "N02", "skills": ["RN"], "hourly_cost": 45, "max_weekly_hours": 36 },
+    { "id": "N03", "skills": ["RN", "ICU"], "hourly_cost": 52, "max_weekly_hours": 36 },
+    { "id": "N04", "skills": ["RN"], "hourly_cost": 43, "max_weekly_hours": 36 },
+    { "id": "N05", "skills": ["RN", "ICU"], "hourly_cost": 50, "max_weekly_hours": 36 },
+    { "id": "N06", "skills": ["RN"], "hourly_cost": 44, "max_weekly_hours": 24 },
+    { "id": "N07", "skills": ["RN"], "hourly_cost": 44, "max_weekly_hours": 36 },
+    { "id": "N08", "skills": ["RN", "ICU"], "hourly_cost": 51, "max_weekly_hours": 36 }
+  ],
+  "constraints": [
+    { "type": "coverage", "level": "hard" },
+    { "type": "rest_between_shifts", "level": "hard", "params": { "min_hours": 12 } },
+    { "type": "max_weekly_hours", "level": "hard", "params": { "hours": 36 } },
+    { "type": "max_consecutive_days", "level": "hard", "params": { "max_days": 4 } },
+    { "type": "max_one_shift_per_day", "level": "hard" },
+    { "type": "skill_match", "level": "hard" },
+    { "type": "fairness", "level": "soft", "weight": 6, "params": { "metric": "night_shift_variance" } },
+    { "type": "min_weekly_hours", "level": "soft", "weight": 1, "params": { "hours": 24 } }
+  ]
+}
