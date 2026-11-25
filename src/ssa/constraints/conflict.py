@@ -1,0 +1,89 @@
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from ssa.constraints.dsl.models import ScheduleProblem
+from ssa.constraints.validators.semantics import validate_problem
+
+
+@dataclass
+class FeasibilityVerdict:
+    feasible: bool
+    reasons: list[str] = field(default_factory=list)
+    precheck_codes: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ConflictResult:
+    indices: list[int]
+    messages: list[str]
+    solver_calls: int
+    note: str = ""
+
+
+def precheck(problem: ScheduleProblem) -> FeasibilityVerdict:
+    report = validate_problem(problem)
+    errors = [i for i in report.issues if i.severity == "error"]
+    return FeasibilityVerdict(
+        feasible=not errors,
+        reasons=[i.message for i in errors],
+        precheck_codes=[i.code for i in errors],
+    )
+
+
+def minimize_conflict(
+    problem: ScheduleProblem,
+    solve_fn: Callable[[ScheduleProblem], bool],
+    max_checks: int = 24,
+) -> ConflictResult:
+    base_ok = solve_fn(problem)
+    if base_ok:
+        return ConflictResult(indices=[], messages=[], solver_calls=1, note="该问题实际可行")
+
+    keep = list(range(len(problem.constraints)))
+    calls = 1
+    changed = True
+    while changed and calls < max_checks:
+        changed = False
+        for idx in list(keep):
+            trial_constraints = [c for i, c in enumerate(problem.constraints) if i in keep and i != idx]
+            trial = problem.model_copy(update={"constraints": trial_constraints})
+            calls += 1
+            if not solve_fn(trial):
+                keep.remove(idx)
+                changed = True
+            if calls >= max_checks:
+                break
+
+    note = "" if calls < max_checks else f"已达求解预算 {max_checks} 次，冲突集未收敛"
+    return ConflictResult(
+        indices=keep,
+        messages=describe_conflict(problem, keep),
+        solver_calls=calls,
+        note=note,
+    )
+
+
+_LABELS = {
+    "coverage": "覆盖要求（每班次在岗人数）",
+    "rest_between_shifts": "班间休息要求",
+    "max_weekly_hours": "周工时上限",
+    "min_weekly_hours": "周工时下限",
+    "max_consecutive_days": "最大连续工作天数",
+    "max_one_shift_per_day": "每日最多一个班次",
+    "skill_match": "技能/资质匹配",
+    "fairness": "公平性偏好",
+    "preference_satisfaction": "员工偏好",
+    "required_day_off": "指定休息日",
+}
+
+
+def describe_conflict(problem: ScheduleProblem, indices: list[int]) -> list[str]:
+    lines: list[str] = []
+    for idx in indices:
+        if idx >= len(problem.constraints):
+            continue
+        c = problem.constraints[idx]
+        label = _LABELS.get(c.type, c.type)
+        params = "，".join(f"{k}={v}" for k, v in c.params.items()) or "无参数"
+        lines.append(f"约束 #{idx} {label}（{params}）与当前人力条件冲突，无法同时满足")
+    return lines
