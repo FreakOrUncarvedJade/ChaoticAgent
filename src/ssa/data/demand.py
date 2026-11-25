@@ -6,6 +6,8 @@ from pathlib import Path
 
 @dataclass
 class DemandInterval:
+    """CSV 导入用轻量 DTO；ORM 持久化模型见 ``ssa.data.models.DemandInterval``。"""
+
     date: str
     interval_start: str
     arrivals: int
@@ -40,7 +42,10 @@ def required_agents(
 
     服务水平的常用近似：SL(n) = 1 - C(n) * exp(-(n - traffic) * target_answer_s / aht_s)
     """
-    if arrivals is None or arrivals <= 0 or aht_s <= 0 or interval_min <= 0:
+    numbers = (arrivals, aht_s, target_sl, target_answer_s, interval_min, max_agents)
+    if arrivals is None or not all(math.isfinite(value) for value in numbers):
+        raise ValueError("需求参数必须为有限数值")
+    if arrivals <= 0 or aht_s <= 0 or interval_min <= 0:
         return 0
     lam = float(arrivals) / (interval_min * 60)
     traffic = lam * aht_s

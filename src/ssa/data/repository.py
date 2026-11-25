@@ -1,7 +1,8 @@
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ssa.common.errors import NotFoundError
+from ssa.common.errors import ConflictError, NotFoundError
 from ssa.common.ids import new_id
 from ssa.data.models import Scenario
 from ssa.data.seed import seed_specs
@@ -16,7 +17,11 @@ async def save_scenario(session: AsyncSession, *, name: str, template: str, payl
         payload=payload,
     )
     session.add(scenario)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise ConflictError("场景名称已存在", details={"name": name}) from exc
     return scenario
 
 
@@ -35,9 +40,25 @@ async def list_scenarios(session: AsyncSession, template: str | None = None) -> 
 
 
 async def seed_scenarios(session: AsyncSession) -> list[Scenario]:
+    """单事务写入缺失的种子场景；并发竞争时回滚并返回库内全量。
+
+    幂等：重复调用不会新建，因此返回库中全部场景而不是本次新建的。
+    """
+    existing = set(await session.scalars(select(Scenario.name)))
     for name, template, payload in seed_specs():
-        if await session.scalar(select(Scenario).where(Scenario.name == name)):
+        if name in existing:
             continue
-        await save_scenario(session, name=name, template=template, payload=payload)
-    # 幂等：重复调用不会新建，因此返回库中全部场景而不是本次新建的
+        session.add(
+            Scenario(
+                id=new_id("scn"),
+                name=name,
+                template=template,
+                size=len(payload.get("employees", [])),
+                payload=payload,
+            )
+        )
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
     return await list_scenarios(session)

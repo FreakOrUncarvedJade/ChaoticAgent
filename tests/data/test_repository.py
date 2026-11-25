@@ -1,3 +1,6 @@
+import pytest
+
+from ssa.common.errors import ConflictError, NotFoundError
 from ssa.data.repository import get_scenario, list_scenarios, save_scenario, seed_scenarios
 
 
@@ -11,6 +14,17 @@ async def test_save_and_get_scenario(session):
     loaded = await get_scenario(session, sc.id)
     assert loaded.name == "demo"
     assert loaded.payload["horizon"]["days"] == 7
+
+
+async def test_get_missing_scenario_raises_not_found(session):
+    with pytest.raises(NotFoundError):
+        await get_scenario(session, "scn_missing")
+
+
+async def test_duplicate_scenario_name_is_conflict(session):
+    await save_scenario(session, name="dup", template="call_center", payload={})
+    with pytest.raises(ConflictError):
+        await save_scenario(session, name="dup", template="call_center", payload={})
 
 
 async def test_seed_is_idempotent_and_covers_three_templates(session):
