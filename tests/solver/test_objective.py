@@ -1,4 +1,7 @@
+import pytest
+
 from ssa.constraints.dsl.models import ScheduleProblem
+from ssa.solver.objective import ObjectiveWeights
 from ssa.solver.solve import solve
 
 
@@ -27,6 +30,7 @@ def test_cost_prefers_cheaper_employee():
     result = solve(p, time_limit_s=5)
     assert [a.employee_id for a in result.assignments] == ["CHEAP"]
     assert result.metrics["cost"] == 80.0
+    assert result.metrics["objective_scales"]["cost"] == 1.0
 
 
 def test_fairness_balances_night_shifts():
@@ -111,6 +115,70 @@ def test_zero_fairness_weight_lets_cheapest_take_all():
     result = solve(p, time_limit_s=5, weights=ObjectiveWeights(cost=1, fairness=0, preference=0))
     counts = {eid: sum(1 for a in result.assignments if a.employee_id == eid) for eid in ("A", "B")}
     assert counts == {"A": 4, "B": 0}
+
+
+def test_weights_can_disable_fairness():
+    p = problem(
+        employees=[
+            {"id": "A", "skills": ["L1"], "hourly_cost": 20},
+            {"id": "B", "skills": ["L1"], "hourly_cost": 21},
+        ],
+        shifts=[{"id": "night", "start": "00:00", "end": "08:00", "demand": 1}],
+        constraints=[
+            {"type": "coverage", "level": "hard"},
+            {"type": "fairness", "level": "soft", "weight": 10, "params": {"metric": "night_shift_variance"}},
+        ],
+        days=4,
+    )
+
+    default_result = solve(p, time_limit_s=5)
+    counts = {eid: sum(1 for a in default_result.assignments if a.employee_id == eid) for eid in ("A", "B")}
+    assert counts == {"A": 2, "B": 2}
+
+    greedy = solve(p, time_limit_s=5, weights=ObjectiveWeights(cost=1, fairness=0, preference=0))
+    counts = {eid: sum(1 for a in greedy.assignments if a.employee_id == eid) for eid in ("A", "B")}
+    assert counts == {"A": 4, "B": 0}
+
+
+def test_cancel_during_search_keeps_partial_solution():
+    p = problem(
+        employees=[
+            {"id": "A", "skills": ["L1"], "hourly_cost": 20},
+            {"id": "B", "skills": ["L1"], "hourly_cost": 20},
+        ],
+        shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 1}],
+        constraints=[
+            {"type": "coverage", "level": "hard"},
+            {"type": "fairness", "level": "soft", "weight": 10, "params": {"metric": "night_shift_variance"}},
+        ],
+        days=4,
+    )
+    calls = {"count": 0}
+
+    def cancel_check() -> bool:
+        calls["count"] += 1
+        return calls["count"] >= 2
+
+    result = solve(p, time_limit_s=5, cancel_check=cancel_check)
+    assert result.status == "cancelled"
+    assert result.assignments
+
+
+def test_tiny_positive_weight_raises():
+    p = problem(
+        employees=[
+            {"id": "A", "skills": ["L1"], "hourly_cost": 20},
+            {"id": "B", "skills": ["L1"], "hourly_cost": 20},
+        ],
+        shifts=[{"id": "night", "start": "00:00", "end": "08:00", "demand": 1}],
+        constraints=[
+            {"type": "coverage", "level": "hard"},
+            {"type": "fairness", "level": "soft", "weight": 1, "params": {"metric": "night_shift_variance"}},
+        ],
+        days=2,
+    )
+    with pytest.raises(ValueError):
+        solve(p, time_limit_s=5, weights=ObjectiveWeights(fairness=0.0001))
 
 
 def test_cancel_check_short_circuits():

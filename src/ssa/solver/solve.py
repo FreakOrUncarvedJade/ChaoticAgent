@@ -35,8 +35,11 @@ class _StopCallback(cp_model.CpSolverSolutionCallback):
         super().__init__()
         self._cancel_check = cancel_check
         self.cancelled = False
+        self.found_solution = False
 
     def on_solution_callback(self) -> None:
+        # 本版 OR-Tools 的 CpSolver 不暴露解的数量，需自行记录是否存在 incumbent
+        self.found_solution = True
         if self._cancel_check is not None and self._cancel_check():
             self.cancelled = True
             self.StopSearch()
@@ -88,10 +91,12 @@ def _apply_result(
     objective: float,
     optimal: bool,
     elapsed: float,
+    scales: dict[str, float],
 ) -> SolveResult:
     violations = verify_solution(problem, assignments) if assignments else []
     metrics = compute_basic_metrics(problem, assignments)
     metrics["hard_violations"] = len(violations)
+    metrics["objective_scales"] = scales
     return SolveResult(
         status=status,
         assignments=assignments,
@@ -112,16 +117,22 @@ def solve(
     weights: ObjectiveWeights | None = None,
     cancel_check: Callable[[], bool] | None = None,
 ) -> SolveResult:
-    """求解入口：建硬约束 + 加权目标，求解后独立复核并汇总指标。"""
+    """求解入口：建硬约束 + 加权目标，求解后独立复核并汇总指标。
+
+    取消语义：在开始搜索前、每次找到新解（回调内）、搜索结束后各轮询一次 ``cancel_check``；
+    取消时若已有 incumbent 则回读并复核该部分解，否则返回空排班。
+    无任何 incumbent 时，取消最多要等到 ``time_limit_s`` 才可能返回（CP-SAT 不会在搜索中
+    无解地被打断后立即返回），worker 层须据此设计超时。
+    """
     start = time.perf_counter()
     if cancel_check is not None and cancel_check():
-        return _apply_result(problem, [], "cancelled", 0.0, False, time.perf_counter() - start)
+        return _apply_result(problem, [], "cancelled", 0.0, False, time.perf_counter() - start, {})
 
     ctx: SolveContext = build_model(problem)
     add_base_constraints(ctx)
     add_hard_constraints(ctx)
     add_locked(ctx, locked)
-    add_objective(ctx, weights or ObjectiveWeights())
+    scales = add_objective(ctx, weights or ObjectiveWeights())
 
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = max(0.1, float(time_limit_s))
@@ -133,10 +144,13 @@ def solve(
 
     if status == cp_model.MODEL_INVALID:
         raise ValueError("CP-SAT 模型非法，无法求解")
+    # 搜索结束后再查一次：取消信号可能只在最后一次回调之后才出现
+    if not callback.cancelled and cancel_check is not None and cancel_check():
+        callback.cancelled = True
     if callback.cancelled:
-        assignments = collect_assignments(ctx, solver) if solver.NumSolutions() > 0 else []
+        assignments = collect_assignments(ctx, solver) if callback.found_solution else []
         objective = solver.ObjectiveValue() if assignments else 0.0
-        return _apply_result(problem, assignments, "cancelled", objective, False, elapsed)
+        return _apply_result(problem, assignments, "cancelled", objective, False, elapsed, scales)
     if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         assignments = collect_assignments(ctx, solver)
         is_optimal = status == cp_model.OPTIMAL
@@ -147,10 +161,11 @@ def solve(
             solver.ObjectiveValue(),
             is_optimal,
             elapsed,
+            scales,
         )
     if status == cp_model.INFEASIBLE:
-        return _apply_result(problem, [], "infeasible", 0.0, False, elapsed)
-    return _apply_result(problem, [], "timeout", 0.0, False, elapsed)
+        return _apply_result(problem, [], "infeasible", 0.0, False, elapsed, scales)
+    return _apply_result(problem, [], "timeout", 0.0, False, elapsed, scales)
 
 
 def is_feasible(problem: ScheduleProblem, time_limit_s: float = 3.0) -> bool:

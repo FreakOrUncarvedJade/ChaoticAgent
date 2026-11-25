@@ -19,6 +19,7 @@ def verify_solution(problem: ScheduleProblem, assignments: list[Assignment]) -> 
     violations: list[ConstraintViolation] = []
     employees = {e.id: e for e in problem.employees}
     shifts = {s.id: s for s in problem.shifts}
+    dates = set(problem.dates())
 
     hard_day_off_days = [
         set(c.params.get("days", []))
@@ -38,10 +39,20 @@ def verify_solution(problem: ScheduleProblem, assignments: list[Assignment]) -> 
             )
             continue
         emp, shift = employees[a.employee_id], shifts[a.shift_id]
+        if a.date not in dates:
+            violations.append(
+                ConstraintViolation(
+                    constraint_index=-1,
+                    constraint_type="reference",
+                    message=f"{emp.id} 在 horizon 外的 {a.date} 被排班",
+                    details={"employee_id": emp.id, "date": a.date.isoformat()},
+                )
+            )
+            continue
         if a.date in set(emp.unavailable):
             violations.append(
                 ConstraintViolation(
-                    constraint_index=_ci(problem, "coverage"),
+                    constraint_index=-1,
                     constraint_type="unavailable",
                     message=f"{emp.id} 在 {a.date} 不可用却被排班",
                     details={"employee_id": emp.id, "date": a.date.isoformat()},
@@ -80,13 +91,17 @@ def verify_solution(problem: ScheduleProblem, assignments: list[Assignment]) -> 
                 )
             )
 
-    if any(c.type == "coverage" for c in problem.constraints):
+    if any(c.type == "coverage" and c.level == "hard" for c in problem.constraints):
         for day in problem.dates():
             for shift in problem.shifts:
                 demand = problem.demand_for(shift, day)
                 if demand <= 0:
                     continue
-                assigned = sum(1 for a in assignments if a.date == day and a.shift_id == shift.id)
+                assigned = sum(
+                    1
+                    for a in assignments
+                    if a.date == day and a.shift_id == shift.id and a.employee_id in employees
+                )
                 if assigned < demand:
                     violations.append(
                         ConstraintViolation(

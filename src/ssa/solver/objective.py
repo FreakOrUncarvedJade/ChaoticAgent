@@ -1,4 +1,17 @@
-from pydantic import BaseModel
+"""加权整数目标：把成本、公平、偏好与最低工时折算成同一整数目标值。
+
+量纲约定（写入模型的系数均为整数，单位为“目标分”）：
+
+- 成本：分，即 ``hourly_cost × hours × 100``，系数为 ``weights.cost × 1``；
+- 公平：``weights.fairness × soft.weight × 500``，作用于最多与最少班次数量之差；
+- 偏好：``weights.preference × soft.weight × 100``，作用于违反偏好的班次数；
+- 最低工时：``weights.min_hours × 200``，作用于工时缺口（缺口单位为 0.01 小时）。
+
+``SolveResult.objective`` 是上述各项相加后的加权整数目标值，不是货币金额；
+各项最终系数通过 ``metrics["objective_scales"]`` 暴露，供上层解释分项贡献。
+"""
+
+from pydantic import BaseModel, Field
 
 from ssa.constraints.dsl.models import shift_hours
 from ssa.solver.model import SolveContext, is_night_shift
@@ -10,10 +23,18 @@ MIN_HOURS_SCALE = 200
 
 
 class ObjectiveWeights(BaseModel):
-    cost: float = 1.0
-    fairness: float = 1.0
-    preference: float = 1.0
-    min_hours: float = 1.0
+    cost: float = Field(default=1.0, ge=0)
+    fairness: float = Field(default=1.0, ge=0)
+    preference: float = Field(default=1.0, ge=0)
+    min_hours: float = Field(default=1.0, ge=0)
+
+
+def _to_int(value: float, label: str) -> int:
+    """把系数折算为整数；正权重被舍入成 0 时显式报错，避免目标项静默失效。"""
+    n = round(value)
+    if value > 0 and n == 0:
+        raise ValueError(f"{label} 权重过小，无法在整数目标中表达")
+    return n
 
 
 def _soft_weight(ctx: SolveContext, kind: str, default: float) -> float:
@@ -43,12 +64,16 @@ def _soft_min_hours(ctx: SolveContext) -> float | None:
 
 
 def add_objective(ctx: SolveContext, weights: ObjectiveWeights) -> dict[str, float]:
-    """把加权目标写入模型，返回各惩罚项的最终系数（便于解释与审计）。"""
+    """把加权目标写入模型，返回各惩罚项的最终系数（便于解释与审计）。
+
+    返回的 ``scales`` 即目标分项量纲：成本=分、公平/偏好/最低工时=各自整数系数；
+    正权重小到无法在整数目标中表达时抛 ``ValueError``，不做静默清零。
+    """
     terms: list = []
     scales: dict[str, float] = {}
 
     # 成本：以“分”为单位，避免浮点误差
-    cost_weight = round(weights.cost * COST_SCALE)
+    cost_weight = _to_int(weights.cost * COST_SCALE, "cost")
     if cost_weight > 0:
         cost_terms = []
         for (eid, _day, sid), var in ctx.x.items():
@@ -79,7 +104,7 @@ def add_objective(ctx: SolveContext, weights: ObjectiveWeights) -> dict[str, flo
                 count = sum(vars_)
                 ctx.model.Add(upper >= count)
                 ctx.model.Add(lower <= count)
-            terms.append((upper - lower) * round(fairness_weight))
+            terms.append((upper - lower) * _to_int(fairness_weight, "fairness"))
     scales["fairness"] = fairness_weight
 
     # 偏好：避开员工不想上的班次、尽量满足希望休息的星期
@@ -92,7 +117,7 @@ def add_objective(ctx: SolveContext, weights: ObjectiveWeights) -> dict[str, flo
             or day.weekday() in ctx.employee_by_id[eid].preferences.preferred_days_off
         ]
         if pref_terms:
-            terms.append(sum(pref_terms) * round(pref_weight))
+            terms.append(sum(pref_terms) * _to_int(pref_weight, "preference"))
     scales["preference"] = pref_weight
 
     # 最低工时：目标工时取 max(员工字段, soft min_weekly_hours 约束)，以 0.01 小时为单位
@@ -116,7 +141,7 @@ def add_objective(ctx: SolveContext, weights: ObjectiveWeights) -> dict[str, flo
             ctx.model.Add(deficit >= target_cents - sum(hours_terms))
             deficits.append(deficit)
         if deficits:
-            terms.append(sum(deficits) * round(min_weight))
+            terms.append(sum(deficits) * _to_int(min_weight, "min_hours"))
     scales["min_hours"] = min_weight
 
     if terms:

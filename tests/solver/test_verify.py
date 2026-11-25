@@ -40,3 +40,75 @@ def test_skill_and_unavailable_violations_are_reported():
     violations = verify_solution(p, [Assignment("E1", date(2026, 12, 8), "day")])
     codes = {v.constraint_type for v in violations}
     assert {"skill_match", "unavailable"} <= codes
+
+
+def test_rest_violation_is_reported():
+    p = ScheduleProblem.model_validate(
+        {
+            "template": "call_center",
+            "horizon": {"start": "2026-12-07", "days": 2},
+            "shifts": [
+                {
+                    "id": "evening",
+                    "start": "16:00",
+                    "end": "00:00",
+                    "demand": 0,
+                    "demand_by_weekday": {"0": 1},
+                },
+                {
+                    "id": "morning",
+                    "start": "08:00",
+                    "end": "16:00",
+                    "demand": 0,
+                    "demand_by_weekday": {"1": 1},
+                },
+            ],
+            "employees": [{"id": "E1", "skills": ["L1"], "max_weekly_hours": 40}],
+            "constraints": [
+                {"type": "coverage", "level": "hard"},
+                {"type": "rest_between_shifts", "level": "hard", "params": {"min_hours": 11}},
+            ],
+        }
+    )
+    assignments = [
+        Assignment("E1", date(2026, 12, 7), "evening"),
+        Assignment("E1", date(2026, 12, 8), "morning"),
+    ]
+    codes = {v.constraint_type for v in verify_solution(p, assignments)}
+    assert codes == {"rest_between_shifts"}
+
+
+def test_weekly_hours_violation_is_reported():
+    p = base_problem()
+    p.employees[0].max_weekly_hours = 8
+    assignments = [
+        Assignment("E1", date(2026, 12, 7), "day"),
+        Assignment("E1", date(2026, 12, 8), "day"),
+    ]
+    codes = {v.constraint_type for v in verify_solution(p, assignments)}
+    assert "max_weekly_hours" in codes
+
+
+def test_consecutive_days_violation_is_reported():
+    p = ScheduleProblem.model_validate(
+        {
+            "template": "call_center",
+            "horizon": {"start": "2026-12-07", "days": 4},
+            "shifts": [{"id": "day", "start": "08:00", "end": "16:00", "demand": 1}],
+            "employees": [{"id": "E1", "skills": ["L1"], "max_weekly_hours": 40}],
+            "constraints": [
+                {"type": "coverage", "level": "hard"},
+                {"type": "max_consecutive_days", "level": "hard", "params": {"max_days": 2}},
+            ],
+        }
+    )
+    assignments = [Assignment("E1", date(2026, 12, 7 + i), "day") for i in range(4)]
+    codes = {v.constraint_type for v in verify_solution(p, assignments)}
+    assert "max_consecutive_days" in codes
+
+
+def test_out_of_horizon_assignment_is_reported():
+    p = base_problem()
+    violations = verify_solution(p, [Assignment("E1", date(2026, 12, 9), "day")])
+    assert any(v.constraint_type == "reference" for v in violations)
+    assert all(v.constraint_index == -1 for v in violations if v.constraint_type == "reference")
