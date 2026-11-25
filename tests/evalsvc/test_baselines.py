@@ -100,3 +100,20 @@ def test_metrics_scores_unknown_references_instead_of_crashing():
     assert metrics["violation_types"]["reference"] == 1
     assert metrics["cost"] == 0.0
     assert metrics["hard_violations"] == sum(metrics["violation_types"].values())
+
+    out_of_horizon = compute_metrics(p, [Assignment("A", date(2026, 12, 9), "day")])
+    assert out_of_horizon["invalid_references"] == 1
+    assert out_of_horizon["cost"] == 0.0
+    assert out_of_horizon["violation_types"]["reference"] == 1
+
+
+def test_greedy_hours_round_to_hundredth_like_solver():
+    # 求解器按 0.01 小时整数计工时（2h40m → 267，3 班 = 801 > 800 上限），greedy 必须一致。
+    base = {
+        "horizon": {"start": "2026-12-07", "days": 3},
+        "employees": [{"id": "A", "skills": ["L1"], "hourly_cost": 10, "max_weekly_hours": 8}],
+    }
+    long_shift = problem(shifts=[{"id": "short", "start": "00:00", "end": "02:40", "demand": 1}], **base)
+    assert len(greedy_schedule(long_shift)) == 2
+    exact_shift = problem(shifts=[{"id": "short", "start": "00:00", "end": "02:00", "demand": 1}], **base)
+    assert len(greedy_schedule(exact_shift)) == 3

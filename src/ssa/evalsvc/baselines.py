@@ -15,24 +15,26 @@ class LlmAssignments(BaseModel):
 
 def greedy_schedule(problem: ScheduleProblem) -> list[Assignment]:
     assignments: list[Assignment] = []
-    hours: dict[str, float] = {e.id: 0.0 for e in problem.employees}
+    # 与 solver/constraints.py 一致，用 0.01 小时整数累计，避免浮点漂移。
+    units: dict[str, int] = {e.id: 0 for e in problem.employees}
     for day in problem.dates():
         for shift in problem.shifts:
             demand = problem.demand_for(shift, day)
+            shift_units = round(problem.hours_of(shift.id) * 100)
             candidates = sorted(
                 (
                     e
                     for e in problem.employees
                     if day not in set(e.unavailable)
                     and set(shift.required_skills).issubset(set(e.skills))
-                    and hours[e.id] + problem.hours_of(shift.id) <= e.max_weekly_hours + 1e-9
+                    and units[e.id] + shift_units <= round(e.max_weekly_hours * 100)
                     and not any(a.employee_id == e.id and a.date == day for a in assignments)
                 ),
                 key=lambda e: e.hourly_cost,
             )
             for emp in candidates[:demand]:
                 assignments.append(Assignment(emp.id, day, shift.id))
-                hours[emp.id] += problem.hours_of(shift.id)
+                units[emp.id] += shift_units
     return assignments
 
 
