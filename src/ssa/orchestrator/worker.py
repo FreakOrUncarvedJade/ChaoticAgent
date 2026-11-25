@@ -44,6 +44,13 @@ async def _save_session(
     await session.commit()
 
 
+async def _cancel_if_requested(session: AsyncSession, job_id: str) -> bool:
+    if await cancel_requested(session, job_id):
+        await mark_cancelled(session, job_id)
+        return True
+    return False
+
+
 async def run_orchestration_job(session: AsyncSession, job_id: str, deps: Deps) -> None:
     job = await claim_job(session, job_id)
     if job is None:
@@ -70,19 +77,24 @@ async def run_orchestration_job(session: AsyncSession, job_id: str, deps: Deps) 
             await requeue_job(session, job_id)
         raise
     except InfeasibleError as exc:
+        if await _cancel_if_requested(session, job_id):
+            return
         await fail_job(session, job_id, "infeasible", exc.message, exc.details)
         return
     except SsaError as exc:
+        if await _cancel_if_requested(session, job_id):
+            return
         await fail_job(session, job_id, exc.code, exc.message, exc.details)
         return
     except Exception as exc:
+        if await _cancel_if_requested(session, job_id):
+            return
         # 不把异常文本回显给调用方，避免泄露 DSN、路径等内部细节；traceback 仅入日志。
         logger.exception("orchestration job failed job_id=%s error_type=%s", job_id, type(exc).__name__)
         await fail_job(session, job_id, "internal_error", "编排执行异常", {"type": type(exc).__name__})
         return
 
-    if await cancel_requested(session, job_id):
-        await mark_cancelled(session, job_id)
+    if await _cancel_if_requested(session, job_id):
         return
 
     session_id = result["session_id"]

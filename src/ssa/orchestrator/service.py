@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ssa.common.config import Settings, get_settings
 from ssa.common.db import get_session
-from ssa.common.errors import NotFoundError, SsaError, ValidationError
+from ssa.common.errors import ConflictError, NotFoundError, SsaError, ValidationError
 from ssa.common.ids import new_id
 from ssa.common.jobs import TERMINAL, create_job, get_job, request_cancel
 from ssa.common.llm import build_llm
@@ -147,7 +147,7 @@ class OrchestratorService:
         if not isinstance(decision, dict) or "decision" not in decision:
             raise ValidationError("审核决策必须包含 decision 字段")
         if decision["decision"] not in REVIEW_DECISIONS:
-            raise ValidationError(
+            raise ConflictError(
                 "审核决策取值必须是 approve 或 reject",
                 details={"decision": decision["decision"]},
             )

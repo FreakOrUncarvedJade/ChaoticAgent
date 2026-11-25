@@ -78,8 +78,8 @@ async def gate_constraints_node(state: ScheduleState, *, deps: Deps) -> dict:
             "revision_round": state.get("revision_round", 0),
         }
     )
-    approved = decision.get("decision") == "approve"
     edited = decision.get("edited_problem")
+    approved = decision.get("decision") == "approve" and not edited
     return {
         "review": decision,
         "review_comment": decision.get("comment", ""),
@@ -91,12 +91,12 @@ async def gate_constraints_node(state: ScheduleState, *, deps: Deps) -> dict:
 
 def _route_after_constraint_gate(state: ScheduleState, *, deps: Deps) -> str:
     review = state["review"]
+    if review.get("edited_problem"):
+        return "validate"
     if review["decision"] == "approve":
         return "solve"
     if state.get("revision_round", 0) >= _max_rounds(deps):
         return "rounds_exceeded"
-    if review.get("edited_problem"):
-        return "validate"
     return "parse"
 
 

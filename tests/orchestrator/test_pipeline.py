@@ -72,4 +72,4 @@ async def test_solver_infeasible_surfaces_conflict_indices():
     await graph.ainvoke(state, config)
     with pytest.raises(InfeasibleError) as exc:
         await graph.ainvoke(Command(resume={"decision": "approve"}), config)
-    assert "conflict_indices" in exc.value.details
+    assert exc.value.details["conflict_indices"] == []
