@@ -1,6 +1,7 @@
 import hashlib
 import math
 import random
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -8,6 +9,12 @@ from ssa.constraints.dsl.models import Constraint, Employee, ScheduleProblem, Sh
 from ssa.constraints.dsl.templates import load_template
 
 CONFLICTS = ("over_demand", "skill_gap", "rest_conflict")
+
+# 休息冲突场景用 4 天窗口：7 天时 12h 班次的工时上限（36h）恰好允许 3 班，
+# 与 48h 休息上限重合，无法让“休息规则”成为唯一不可行原因；4 天窗口下
+# 48h 休息只允许 days {0,3} 两班，工时上限（≥24h）则不构成瓶颈。
+REST_CONFLICT_HORIZON_DAYS = 4
+REST_CONFLICT_MIN_HOURS = 48.0
 
 
 class ScenarioSpec(BaseModel):
@@ -24,15 +31,17 @@ def _rng(spec: ScenarioSpec) -> random.Random:
     return random.Random(int(digest[:12], 16))
 
 
+def _skill_pool(base: ScheduleProblem) -> list[str]:
+    return sorted({skill for emp in base.employees for skill in emp.skills})
+
+
 def _employees(spec: ScenarioSpec) -> list[Employee]:
     rng = _rng(spec)
     base = load_template(spec.template).employees
     out: list[Employee] = []
     for i in range(spec.size):
         proto = base[i % len(base)]
-        skills = list(proto.skills)
-        if spec.conflict == "skill_gap":
-            skills = []
+        skills = [] if spec.conflict == "skill_gap" else list(proto.skills)
         out.append(
             Employee(
                 id=f"E{i + 1:03d}",
@@ -47,35 +56,47 @@ def _employees(spec: ScenarioSpec) -> list[Employee]:
 
 def generate_scenario(spec: ScenarioSpec) -> ScheduleProblem:
     base = load_template(spec.template)
-    shifts: list[Shift] = []
     per_shift = max(1, spec.size // (len(base.shifts) * 6))
+    # 休息冲突：需求班次数略高于“48h 休息 + 4 天窗口”下每人最多 2 班的上限，
+    # 但仍低于工时容量，保证容量预检通过、不可行只由休息规则引起。
+    rest_slots = len(base.shifts) * REST_CONFLICT_HORIZON_DAYS
+    rest_target = 2 * spec.size + max(4, spec.size // 10)
+    rest_per_slot = max(1, math.ceil(rest_target / rest_slots))
+    horizon = base.horizon
+    if spec.conflict == "rest_conflict":
+        horizon = base.horizon.model_copy(update={"days": REST_CONFLICT_HORIZON_DAYS})
+
+    shifts: list[Shift] = []
     for i, shift in enumerate(base.shifts):
         demand = per_shift + (i % 2)
+        update: dict[str, Any] = {"demand": demand, "required_skills": list(shift.required_skills)}
         if spec.conflict == "over_demand":
-            demand = spec.size * 2
-        update: dict = {
-            "demand": demand,
-            "required_skills": [] if spec.conflict == "skill_gap" else shift.required_skills,
-        }
-        if spec.conflict == "rest_conflict":
-            # 24h 休息只禁止相邻两天连排，20 人仍能隔天上班（约 3.85 班/人）。
-            # 需求必须超过这个上限、又不触发容量预检，才能让“休息规则”成为唯一不可行原因。
-            update["demand"] = max(demand, math.ceil(spec.size * 0.3))
+            # 只放大总需求并去掉技能/按周需求，确保唯一错误是 DEMAND_EXCEEDS_CAPACITY。
+            update["demand"] = spec.size
+            update["required_skills"] = []
+            update["demand_by_weekday"] = None
+        elif spec.conflict == "rest_conflict":
+            update["demand"] = rest_per_slot
             update["demand_by_weekday"] = None
         shifts.append(shift.model_copy(update=update))
+
+    if spec.conflict == "skill_gap":
+        pool = _skill_pool(base)
+        if pool and not any(s.required_skills for s in shifts):
+            # 模板本身不要求技能（如 chain_store）时，注入一个员工实际拥有的技能，
+            # 再清空全部员工技能，稳定触发 SKILL_UNCOVERED。
+            shifts[0].required_skills = [pool[0]]
+
     constraints: list[Constraint] = []
     for c in base.constraints:
         if spec.conflict == "rest_conflict" and c.type == "rest_between_shifts":
-            constraints.append(Constraint(type=c.type, level="hard", params={"min_hours": 24}))
+            constraints.append(Constraint(type=c.type, level="hard", params={"min_hours": REST_CONFLICT_MIN_HOURS}))
         else:
             constraints.append(c.model_copy(deep=True))
-    if spec.conflict == "skill_gap" and spec.template == "call_center":
-        shifts[0].required_skills = ["L2"]
-        for emp in _employees(spec):
-            emp.skills = ["L1"]
+
     return ScheduleProblem(
         template=base.template,
-        horizon=base.horizon,
+        horizon=horizon,
         shifts=shifts,
         employees=_employees(spec),
         constraints=constraints,
