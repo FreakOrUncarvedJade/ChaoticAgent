@@ -81,3 +81,49 @@ async def test_empty_shift_list_keeps_base():
     llm = MockLlm({"shifts": [], "constraints": [{"type": "coverage", "level": "hard"}]})
     outcome = await parse_requirement("保持现有班次", base, llm)
     assert {s.id for s in outcome.problem.shifts} == {s.id for s in base.shifts}
+
+
+async def test_soft_wording_forces_soft_even_if_llm_says_hard():
+    base = load_template("call_center")
+    llm = MockLlm(
+        {
+            "constraints": [
+                {"type": "fairness", "level": "hard", "weight": 1, "params": {"metric": "night_shift_variance"}},
+            ]
+        }
+    )
+    outcome = await parse_requirement("夜班尽量平均", base, llm)
+    fairness = next(c for c in outcome.problem.constraints if c.type == "fairness")
+    assert fairness.level == "soft"
+    assert fairness.weight > 1
+
+
+async def test_rule_fallback_honors_soft_wording():
+    base = load_template("call_center")
+    outcome = await parse_requirement("希望夜班后休息 11 小时", base, MockLlm({"note": "mock"}))
+    rest = next(c for c in outcome.problem.constraints if c.type == "rest_between_shifts")
+    assert rest.level == "soft"
+    assert rest.params["min_hours"] == 11
+
+
+async def test_partial_employee_patch_preserves_other_fields():
+    base = load_template("call_center")
+    llm = MockLlm(
+        {
+            "employees": [{"id": "E01", "hourly_cost": 30}],
+            "constraints": [{"type": "coverage", "level": "hard"}],
+        }
+    )
+    outcome = await parse_requirement("把 E01 的时薪调到 30", base, llm)
+    base_e01 = next(e for e in base.employees if e.id == "E01")
+    employees = {e.id: e for e in outcome.problem.employees}
+    assert employees["E01"].hourly_cost == 30
+    assert employees["E01"].skills == base_e01.skills
+    assert len(outcome.problem.employees) == len(base.employees)
+
+
+async def test_coverage_phrase_does_not_trigger_headcount_warning():
+    base = load_template("call_center")
+    llm = MockLlm({"constraints": [{"type": "coverage", "level": "hard"}]})
+    outcome = await parse_requirement("每班至少 3 人", base, llm)
+    assert not any("人员" in c for c in outcome.clarifications)
