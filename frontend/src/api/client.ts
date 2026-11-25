@@ -43,6 +43,17 @@ export function cancelSession(id: string) {
   return request<{ cancelled: boolean }>(`/v1/sessions/${id}/cancel`, { method: "POST" });
 }
 
+export interface AuditDiff {
+  from: number;
+  to: number;
+  changed_keys: string[];
+  changes: Record<string, { from: unknown; to: unknown }>;
+}
+
+export function getAuditDiff(id: string, a: number, b: number) {
+  return request<AuditDiff>(`/v1/sessions/${id}/audit/${a}/diff/${b}`);
+}
+
 export function subscribeEvents(
   id: string,
   onEvent: (payload: { stage: string; status: string | null; progress: number; message: string | null }) => void,

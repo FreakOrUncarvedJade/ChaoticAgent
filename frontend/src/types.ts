@@ -65,7 +65,7 @@ export interface PendingGate {
   gate: "constraints" | "result";
   problem?: {
     horizon: { start: string; days: number };
-    constraints: Array<{ type: string; level: string; params: Record<string, unknown> }>;
+    constraints: Array<{ type: string; level: string; weight: number; params: Record<string, unknown> }>;
     shifts: Shift[];
     employees: Employee[];
   };

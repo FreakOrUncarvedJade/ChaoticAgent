@@ -5,6 +5,13 @@ import type { Assignment, PendingGate, SessionDetail } from "../types";
 
 const FINAL_STATUSES = new Set(["succeeded", "failed", "cancelled", "timeout"]);
 
+export interface SessionEvent {
+  stage: string;
+  status: string | null;
+  progress: number;
+  message: string | null;
+}
+
 export const useSessionStore = defineStore("session", () => {
   const sid = ref<string | null>(null);
   const detail = ref<SessionDetail | null>(null);
@@ -12,6 +19,7 @@ export const useSessionStore = defineStore("session", () => {
   const progress = ref(0);
   const message = ref<string | null>(null);
   const locks = ref<Assignment[]>([]);
+  const events = ref<SessionEvent[]>([]);
   const error = ref<string | null>(null);
   const streamError = ref<string | null>(null);
   const starting = ref(false);
@@ -69,6 +77,8 @@ export const useSessionStore = defineStore("session", () => {
         streamError.value = null;
         progress.value = event.progress;
         message.value = event.message;
+        events.value.push(event);
+        if (events.value.length > 200) events.value.shift();
         const statusChanged = event.status !== lastStatus;
         const stageChanged = event.stage !== lastStage;
         lastStage = event.stage;
@@ -95,6 +105,7 @@ export const useSessionStore = defineStore("session", () => {
     detail.value = null;
     problem.value = null;
     locks.value = [];
+    events.value = [];
     progress.value = 0;
     message.value = null;
     error.value = null;
@@ -134,6 +145,12 @@ export const useSessionStore = defineStore("session", () => {
     }
   }
 
+  async function review(decision: "approve" | "reject", comment?: string): Promise<void> {
+    const gate = pendingGate.value;
+    if (!gate) return;
+    await submitReview(gate.gate, { decision, comment });
+  }
+
   async function cancel(): Promise<void> {
     if (!sid.value) return;
     try {
@@ -167,6 +184,7 @@ export const useSessionStore = defineStore("session", () => {
     progress,
     message,
     locks,
+    events,
     error,
     streamError,
     starting,
@@ -179,6 +197,7 @@ export const useSessionStore = defineStore("session", () => {
     start,
     refresh,
     submitReview,
+    review,
     cancel,
     toggleLock,
     stop,
