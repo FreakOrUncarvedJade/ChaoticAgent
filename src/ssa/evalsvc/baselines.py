@@ -25,7 +25,7 @@ def greedy_schedule(problem: ScheduleProblem) -> list[Assignment]:
                     for e in problem.employees
                     if day not in set(e.unavailable)
                     and set(shift.required_skills).issubset(set(e.skills))
-                    and hours[e.id] + problem.hours_of(shift.id) <= e.max_weekly_hours
+                    and hours[e.id] + problem.hours_of(shift.id) <= e.max_weekly_hours + 1e-9
                     and not any(a.employee_id == e.id and a.date == day for a in assignments)
                 ),
                 key=lambda e: e.hourly_cost,
@@ -41,6 +41,7 @@ def cp_sat_schedule(problem: ScheduleProblem, time_limit_s: float = 10.0) -> lis
 
 
 def llm_schedule(problem: ScheduleProblem, llm) -> list[Assignment]:
+    """同步封装 MockLlm/LlmClient；内部用 asyncio.run，必须在线程中调用（勿在事件循环内）。"""
     import asyncio
 
     prompt = (
