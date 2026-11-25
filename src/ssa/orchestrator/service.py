@@ -28,20 +28,35 @@ from ssa.orchestrator.worker import worker_loop
 
 setup_logging()
 
-JOB_KIND = "orchestration"
-REVIEW_DECISIONS = {"approve", "rework"}
+JOB_KIND = "orchestrate"
+REVIEW_DECISIONS = {"approve", "reject"}
 SSE_POLL_INTERVAL_S = 0.4
 SSE_MAX_DURATION_S = 120.0
 FINAL_STATUSES = {status.value for status in TERMINAL} | {"waiting_human"}
 
-_settings = get_settings()
-_deps = Deps(
-    llm=build_llm(_settings),
-    constraints=FakeConstraintClient(),
-    solver=FakeSolverClient(),
-    audit=None,
-    settings=_settings,
-)
+_settings: Settings | None = None
+_deps: Deps | None = None
+
+
+def _get_settings() -> Settings:
+    global _settings
+    if _settings is None:
+        _settings = get_settings()
+    return _settings
+
+
+def _get_deps() -> Deps:
+    global _deps
+    if _deps is None:
+        settings = _get_settings()
+        _deps = Deps(
+            llm=build_llm(settings),
+            constraints=FakeConstraintClient(),
+            solver=FakeSolverClient(),
+            audit=None,
+            settings=settings,
+        )
+    return _deps
 
 
 class SessionIn(BaseModel):
@@ -133,7 +148,7 @@ class OrchestratorService:
             raise ValidationError("审核决策必须包含 decision 字段")
         if decision["decision"] not in REVIEW_DECISIONS:
             raise ValidationError(
-                "审核决策取值必须是 approve 或 rework",
+                "审核决策取值必须是 approve 或 reject",
                 details={"decision": decision["decision"]},
             )
         async with self.session_factory() as session:
@@ -171,7 +186,7 @@ class OrchestratorService:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    task = asyncio.create_task(worker_loop(_deps))
+    task = asyncio.create_task(worker_loop(_get_deps()))
     try:
         yield
     finally:
@@ -187,7 +202,7 @@ SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
 def get_orchestrator_service(session: SessionDep) -> OrchestratorService:
     maker = async_sessionmaker(session.bind, expire_on_commit=False)
-    return OrchestratorService(maker, _deps, _settings)
+    return OrchestratorService(maker, _get_deps(), _get_settings())
 
 
 ServiceDep = Annotated[OrchestratorService, Depends(get_orchestrator_service)]

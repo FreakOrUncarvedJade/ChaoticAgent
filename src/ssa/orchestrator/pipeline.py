@@ -12,7 +12,7 @@ with warnings.catch_warnings():
     from langgraph.graph.state import CompiledStateGraph
     from langgraph.types import interrupt
 
-from ssa.common.errors import InfeasibleError, ReviewRoundsExceeded
+from ssa.common.errors import InfeasibleError, ReviewRoundsExceeded, ValidationError
 from ssa.constraints.dsl.models import ScheduleProblem
 from ssa.orchestrator.parse import parse_requirement
 from ssa.orchestrator.state import ScheduleState
@@ -60,8 +60,12 @@ def _route_after_validate(state: ScheduleState) -> str:
     return "gate_constraints" if state["validation"].get("ok") else "validation_failed"
 
 
+def _max_rounds(deps: Deps) -> int:
+    return int(getattr(deps.settings, "max_review_rounds", 3) or 3)
+
+
 async def validation_failed_node(state: ScheduleState, *, deps: Deps) -> dict:
-    raise InfeasibleError("约束校验未通过", details=state["validation"])
+    raise ValidationError("约束校验未通过", details=state["validation"])
 
 
 async def gate_constraints_node(state: ScheduleState, *, deps: Deps) -> dict:
@@ -85,11 +89,14 @@ async def gate_constraints_node(state: ScheduleState, *, deps: Deps) -> dict:
     }
 
 
-def _route_after_constraint_gate(state: ScheduleState) -> str:
-    if state["review"]["decision"] == "approve":
+def _route_after_constraint_gate(state: ScheduleState, *, deps: Deps) -> str:
+    review = state["review"]
+    if review["decision"] == "approve":
         return "solve"
-    if state.get("revision_round", 0) >= 3:
+    if state.get("revision_round", 0) >= _max_rounds(deps):
         return "rounds_exceeded"
+    if review.get("edited_problem"):
+        return "validate"
     return "parse"
 
 
@@ -146,11 +153,11 @@ async def gate_result_node(state: ScheduleState, *, deps: Deps) -> dict:
     }
 
 
-def _route_after_result_gate(state: ScheduleState) -> str:
+def _route_after_result_gate(state: ScheduleState, *, deps: Deps) -> str:
     decision = state["review"]
     if decision.get("decision") == "approve":
         return "publish"
-    if state.get("revision_round", 0) >= 3:
+    if state.get("revision_round", 0) >= _max_rounds(deps):
         return "rounds_exceeded"
     return "solve" if decision.get("locks") else "parse"
 
@@ -214,14 +221,19 @@ def build_graph(deps: Deps) -> _InterruptAwareGraph:
     )
     graph.add_conditional_edges(
         "gate_constraints",
-        _route_after_constraint_gate,
-        {"solve": "solve", "parse": "parse", "rounds_exceeded": "rounds_exceeded"},
+        partial(_route_after_constraint_gate, deps=deps),
+        {
+            "solve": "solve",
+            "parse": "parse",
+            "validate": "validate",
+            "rounds_exceeded": "rounds_exceeded",
+        },
     )
     graph.add_edge("solve", "explain")
     graph.add_edge("explain", "gate_result")
     graph.add_conditional_edges(
         "gate_result",
-        _route_after_result_gate,
+        partial(_route_after_result_gate, deps=deps),
         {"publish": "publish", "solve": "solve", "parse": "parse", "rounds_exceeded": "rounds_exceeded"},
     )
     graph.add_edge("publish", END)

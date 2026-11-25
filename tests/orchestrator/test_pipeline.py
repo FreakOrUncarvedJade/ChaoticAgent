@@ -1,5 +1,6 @@
 import pytest
 
+from ssa.common.errors import InfeasibleError
 from ssa.common.llm import MockLlm
 from ssa.constraints.dsl.templates import load_template
 from ssa.orchestrator.clients import FakeConstraintClient, FakeSolverClient
@@ -69,6 +70,6 @@ async def test_solver_infeasible_surfaces_conflict_indices():
         base_problem=load_template("call_center"),
     )
     await graph.ainvoke(state, config)
-    with pytest.raises(Exception) as exc:
+    with pytest.raises(InfeasibleError) as exc:
         await graph.ainvoke(Command(resume={"decision": "approve"}), config)
-    assert "infeasible" in str(exc.value).lower() or getattr(exc.value, "details", {}).get("conflict_indices") is not None
+    assert "conflict_indices" in exc.value.details
