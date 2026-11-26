@@ -13,3 +13,5 @@ dist/
 *.sqlite
 *.sqlite3
 .idea/
+build/
+build/
