@@ -208,6 +208,25 @@ def _interval_coverage(problem: ScheduleProblem) -> list[Issue]:
     return issues
 
 
+def _fairness_history_refs(problem: ScheduleProblem) -> list[Issue]:
+    issues: list[Issue] = []
+    employee_ids = {e.id for e in problem.employees}
+    for idx, c in enumerate(problem.constraints):
+        if c.type != "fairness":
+            continue
+        unknown = sorted(set(c.params.get("history") or {}) - employee_ids)
+        if unknown:
+            issues.append(
+                Issue(
+                    code="FAIRNESS_HISTORY_UNKNOWN_EMPLOYEE",
+                    severity="warning",
+                    message=f"公平历史里的员工不在当前排班中：{', '.join(unknown)}",
+                    constraint_index=idx,
+                )
+            )
+    return issues
+
+
 def validate_problem(problem: ScheduleProblem) -> ValidationReport:
     syntax = validate_syntax(problem)
     if not syntax.ok:
@@ -220,6 +239,7 @@ def validate_problem(problem: ScheduleProblem) -> ValidationReport:
         + _coverage_level(problem)
         + _coverage_shift_refs(problem)
         + _interval_coverage(problem)
+        + _fairness_history_refs(problem)
     )
     total_demand_hours, interval_demand_hours = _demand_hours(problem)
     stats = {

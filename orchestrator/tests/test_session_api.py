@@ -47,6 +47,21 @@ def test_attach_demand_curve_appends_interval_coverage():
     assert updated.constraints[-1].params["source"] == "interval_demand"
 
 
+async def test_start_session_persists_fairness_history(client, session):
+    resp = await client.post(
+        "/v1/sessions",
+        json={
+            "requirement_text": "夜班尽量平均",
+            "template": "call_center",
+            "fairness_history": {"E01": 3, "E02": 1},
+        },
+    )
+    assert resp.status_code == 202
+    record = await session.get(ScheduleSession, resp.json()["session_id"])
+    fairness = [c for c in record.base_problem["constraints"] if c["type"] == "fairness"]
+    assert fairness and fairness[0]["params"]["history"] == {"E01": 3, "E02": 1}
+
+
 async def test_start_session_with_demand_curve_persists_intervals(client, session, monkeypatch):
     async def fake_fetch(arrival_scale: float) -> list[dict]:
         assert arrival_scale == 1.5

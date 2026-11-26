@@ -45,6 +45,8 @@ class StartIn(BaseModel):
     # 启用后从数据服务拉取 Erlang C 需求区间，并按 30 分钟时间片覆盖求解
     demand_curve: bool = False
     arrival_scale: float = Field(default=1.0, gt=0, le=10)
+    # 上一周期该口径的累计次数（员工 id -> 次数），用于累积公平
+    fairness_history: dict[str, int] | None = None
 
 
 class ReviewIn(BaseModel):
@@ -139,6 +141,35 @@ async def _fetch_demand_intervals(arrival_scale: float) -> list[dict]:
     return resp.json()["intervals"]
 
 
+def _attach_fairness_history(problem: ScheduleProblem, history: dict[str, int]) -> ScheduleProblem:
+    """把上一周期累计次数写入 fairness 约束；没有公平约束时补一条默认软约束。"""
+    constraints: list[Constraint] = []
+    applied = False
+    for c in problem.constraints:
+        if c.type == "fairness" and c.level == "soft" and not applied:
+            constraints.append(
+                Constraint(
+                    type=c.type,
+                    level=c.level,
+                    weight=c.weight,
+                    params={**c.params, "history": history},
+                )
+            )
+            applied = True
+        else:
+            constraints.append(c)
+    if not applied:
+        constraints.append(
+            Constraint(
+                type="fairness",
+                level="soft",
+                weight=5,
+                params={"metric": "night_shift_variance", "history": history},
+            )
+        )
+    return problem.model_copy(update={"constraints": constraints})
+
+
 async def _load_problem(
     scenario_id: str | None,
     template: str,
@@ -179,6 +210,8 @@ async def start_session(body: StartIn, session: SessionDep) -> dict:
         demand_curve=body.demand_curve,
         arrival_scale=body.arrival_scale,
     )
+    if body.fairness_history:
+        base = _attach_fairness_history(base, body.fairness_history)
     session_id = new_id("ses")
     record = ScheduleSession(
         id=session_id,

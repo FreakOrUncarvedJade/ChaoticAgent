@@ -47,6 +47,16 @@ class FairnessParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     metric: str = "night_shift_variance"
+    # 上一周期该口径的累计次数（员工 id -> 次数）；公平目标按“历史 + 本周期”计算
+    history: dict[str, int] = Field(default_factory=dict)
+
+    @field_validator("history")
+    @classmethod
+    def _non_negative(cls, v: dict[str, int]) -> dict[str, int]:
+        negative = {k: n for k, n in v.items() if n < 0}
+        if negative:
+            raise ValueError(f"fairness.history 不能为负数：{negative}")
+        return v
 
 
 class PreferenceParams(BaseModel):
