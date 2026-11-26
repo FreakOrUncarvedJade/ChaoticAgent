@@ -165,11 +165,20 @@ def add_objective(
     # 偏好：避开员工不想上的班次、尽量满足希望休息的星期，并尽量满足正向偏好
     pref_weight = weights.preference * _soft_weight(ctx, "preference_satisfaction", 0.0) * PREFERENCE_SCALE
     if pref_weight > 0:
+        avoid_any_day: dict[str, set] = {
+            emp.id: set(emp.preferences.avoid_dates) for emp in ctx.problem.employees
+        }
+        avoid_pairs: dict[str, set[tuple]] = {
+            emp.id: {(p.shift_id, p.date) for p in emp.preferences.avoid_date_shifts}
+            for emp in ctx.problem.employees
+        }
         pref_terms = [
             var
             for (eid, day, sid), var in ctx.x.items()
             if sid in ctx.employee_by_id[eid].preferences.avoid_shifts
             or day.weekday() in ctx.employee_by_id[eid].preferences.preferred_days_off
+            or day in avoid_any_day[eid]
+            or (sid, day) in avoid_pairs[eid]
         ]
         # 正向偏好只对“已建变量”的班次/日期生效：没资质、不可用或不存在时静默跳过
         for emp in ctx.problem.employees:

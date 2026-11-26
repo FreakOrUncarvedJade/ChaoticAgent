@@ -109,6 +109,15 @@ class DemandInterval(BaseModel):
         return self
 
 
+class DateShift(BaseModel):
+    """“某一天的某个班次”，用于按日期的负向偏好（例如员工提交的休班请求）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    date: date
+    shift_id: str
+
+
 class Preferences(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -117,6 +126,9 @@ class Preferences(BaseModel):
     # 正向偏好：希望被排到的班次与日期；缺省时不产生任何目标项
     wanted_shifts: list[str] = Field(default_factory=list)
     wanted_dates: list[date] = Field(default_factory=list)
+    # 负向偏好：希望整日休息、或指定日期不上指定班次；缺省时不产生任何目标项
+    avoid_dates: list[date] = Field(default_factory=list)
+    avoid_date_shifts: list[DateShift] = Field(default_factory=list)
 
 
 class Employee(BaseModel):

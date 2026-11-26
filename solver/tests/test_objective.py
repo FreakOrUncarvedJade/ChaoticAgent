@@ -59,6 +59,50 @@ def test_preference_wanted_date_guides_assignment():
     assert [a.date for a in result.assignments if a.employee_id == "A"] == [date(2026, 12, 8)]
 
 
+def test_preference_avoid_dates_guides_assignment():
+    p = problem(
+        employees=[
+            {
+                "id": "A",
+                "skills": ["L1"],
+                "hourly_cost": 20,
+                "preferences": {"avoid_dates": ["2026-12-07"]},
+            },
+            {"id": "B", "skills": ["L1"], "hourly_cost": 20},
+        ],
+        shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 1}],
+        constraints=[
+            {"type": "coverage", "level": "hard"},
+            {"type": "preference_satisfaction", "level": "soft", "weight": 1},
+        ],
+        days=1,
+    )
+    result = solve(p, time_limit_s=5)
+    assert [a.employee_id for a in result.assignments] == ["B"]
+
+
+def test_preference_avoid_date_shift_guides_assignment():
+    p = problem(
+        employees=[
+            {
+                "id": "A",
+                "skills": ["L1"],
+                "hourly_cost": 20,
+                "preferences": {"avoid_date_shifts": [{"date": "2026-12-07", "shift_id": "night"}]},
+            },
+            {"id": "B", "skills": ["L1"], "hourly_cost": 20},
+        ],
+        shifts=[{"id": "night", "start": "22:00", "end": "06:00", "demand": 1}],
+        constraints=[
+            {"type": "coverage", "level": "hard"},
+            {"type": "preference_satisfaction", "level": "soft", "weight": 1},
+        ],
+        days=1,
+    )
+    result = solve(p, time_limit_s=5)
+    assert [a.employee_id for a in result.assignments] == ["B"]
+
+
 def test_preference_wanted_targets_without_variables_are_ignored():
     """想要一个没资质/不存在的班次、或想要一个自己不可用的日期，都不能影响可行性。"""
     p = problem(
