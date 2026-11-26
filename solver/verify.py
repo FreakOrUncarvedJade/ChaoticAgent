@@ -2,7 +2,13 @@ from collections import Counter
 from datetime import date
 from itertools import pairwise
 
-from constraints.dsl.models import ConstraintViolation, ScheduleProblem, parse_hhmm
+from constraints.dsl.models import (
+    ConstraintViolation,
+    ScheduleProblem,
+    covering_shifts,
+    demand_intervals_for,
+    parse_hhmm,
+)
 from solver.model import Assignment
 
 
@@ -95,7 +101,13 @@ def verify_solution(problem: ScheduleProblem, assignments: list[Assignment]) -> 
                 )
             )
 
-    hard_coverage = [c for c in problem.constraints if c.type == "coverage" and c.level == "hard"]
+    hard_coverage = [
+        c
+        for c in problem.constraints
+        if c.type == "coverage"
+        and c.level == "hard"
+        and c.params.get("source", "shift_demand") == "shift_demand"
+    ]
     if hard_coverage:
         minimums: dict[str, int] = {}
         for c in hard_coverage:
@@ -121,6 +133,39 @@ def verify_solution(problem: ScheduleProblem, assignments: list[Assignment]) -> 
                                 "date": day.isoformat(),
                                 "shift_id": shift.id,
                                 "demand": demand,
+                                "assigned": assigned,
+                            },
+                        )
+                    )
+
+    for idx, c in enumerate(problem.constraints):
+        if c.type != "coverage" or c.level != "hard" or c.params.get("source") != "interval_demand":
+            continue
+        for day in problem.dates():
+            for interval in demand_intervals_for(problem, day):
+                if interval.required <= 0:
+                    continue
+                covering = {
+                    (assigned_day, shift.id)
+                    for shift, assigned_day in covering_shifts(problem, day, interval)
+                }
+                assigned = sum(
+                    1 for a in assignments if (a.date, a.shift_id) in covering and a.employee_id in employees
+                )
+                if assigned < interval.required:
+                    violations.append(
+                        ConstraintViolation(
+                            constraint_index=idx,
+                            constraint_type="coverage",
+                            message=(
+                                f"{day} {interval.start}-{interval.end} "
+                                f"覆盖不足：缺 {interval.required - assigned} 人"
+                            ),
+                            details={
+                                "date": day.isoformat(),
+                                "interval_start": interval.start,
+                                "interval_end": interval.end,
+                                "required": interval.required,
                                 "assigned": assigned,
                             },
                         )

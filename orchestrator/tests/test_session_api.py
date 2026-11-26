@@ -34,6 +34,41 @@ async def test_start_session_creates_job(client):
     assert body["job_id"].startswith("job_")
 
 
+def test_attach_demand_curve_appends_interval_coverage():
+    from constraints.dsl.templates import load_template
+
+    problem = load_template("call_center")
+    updated = service._attach_demand_curve(
+        problem,
+        [{"weekday": 0, "start": "00:00", "end": "00:30", "required": 1}],
+    )
+    assert len(updated.demand_intervals) == 1
+    assert len(updated.constraints) == len(problem.constraints) + 1
+    assert updated.constraints[-1].params["source"] == "interval_demand"
+
+
+async def test_start_session_with_demand_curve_persists_intervals(client, session, monkeypatch):
+    async def fake_fetch(arrival_scale: float) -> list[dict]:
+        assert arrival_scale == 1.5
+        return [{"weekday": 0, "start": "00:00", "end": "00:30", "required": 2}]
+
+    monkeypatch.setattr(service, "_fetch_demand_intervals", fake_fetch)
+    resp = await client.post(
+        "/v1/sessions",
+        json={
+            "requirement_text": "按真实需求曲线排班",
+            "template": "call_center",
+            "demand_curve": True,
+            "arrival_scale": 1.5,
+        },
+    )
+    assert resp.status_code == 202
+    record = await session.get(ScheduleSession, resp.json()["session_id"])
+    base = record.base_problem
+    assert base["demand_intervals"][0]["required"] == 2
+    assert any(c["params"].get("source") == "interval_demand" for c in base["constraints"])
+
+
 async def test_unknown_session_returns_404(client):
     resp = await client.get("/v1/sessions/ses_missing")
     assert resp.status_code == 404

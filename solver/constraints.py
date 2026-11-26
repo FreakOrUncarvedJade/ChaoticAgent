@@ -1,6 +1,12 @@
 from collections.abc import Iterable
 
-from constraints.dsl.models import Constraint, parse_hhmm, shift_hours
+from constraints.dsl.models import (
+    Constraint,
+    covering_shifts,
+    demand_intervals_for,
+    parse_hhmm,
+    shift_hours,
+)
 from solver.model import Assignment, SolveContext
 
 
@@ -20,7 +26,25 @@ def add_base_constraints(ctx: SolveContext) -> None:
             ctx.model.Add(sum(v for (eid, d, _s), v in ctx.x.items() if eid == emp.id and d == day) <= 1)
 
 
+def _add_interval_coverage(ctx: SolveContext) -> None:
+    """时间片覆盖：每个 30 分钟区间由完整包含它的班次（含前一天跨零点班次）满足。"""
+    for day in ctx.dates:
+        for interval in demand_intervals_for(ctx.problem, day):
+            if interval.required <= 0:
+                continue
+            covering = {
+                (assigned_day, shift.id)
+                for shift, assigned_day in covering_shifts(ctx.problem, day, interval)
+            }
+            variables = [var for (_eid, d, sid), var in ctx.x.items() if (d, sid) in covering]
+            # 空集合时 sum([]) >= required 退化为 Add(False)，即该区间不可覆盖 → 不可行
+            ctx.model.Add(sum(variables) >= interval.required)
+
+
 def _add_coverage(ctx: SolveContext, c: Constraint) -> None:
+    if c.params.get("source") == "interval_demand":
+        _add_interval_coverage(ctx)
+        return
     minimums = dict(c.params.get("min_by_shift") or {})
     for day in ctx.dates:
         for shift in ctx.problem.shifts:

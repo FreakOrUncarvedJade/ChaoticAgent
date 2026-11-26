@@ -1,9 +1,12 @@
+import datetime
 from datetime import date, timedelta
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from constraints.dsl.registry import PARAM_MODELS, validate_params
+
+GRID_MIN = 30
 
 
 def parse_hhmm(value: str) -> int:
@@ -15,6 +18,13 @@ def parse_hhmm(value: str) -> int:
     if hour > 23 or minute > 59:
         raise ValueError(f"时间超出范围: {value!r}")
     return hour * 60 + minute
+
+
+def _check_grid(value: str, label: str) -> str:
+    """校验时间落在 30 分钟网格上（:00/:30），不对齐即 fail-loud。"""
+    if parse_hhmm(value) % GRID_MIN != 0:
+        raise ValueError(f"{label}必须对齐 30 分钟网格（:00/:30）：{value!r}")
+    return value
 
 
 class Horizon(BaseModel):
@@ -37,8 +47,7 @@ class Shift(BaseModel):
     @field_validator("start", "end")
     @classmethod
     def _check_hhmm(cls, v: str) -> str:
-        parse_hhmm(v)
-        return v
+        return _check_grid(v, "班次时间")
 
     @field_validator("demand_by_weekday")
     @classmethod
@@ -62,6 +71,34 @@ def shift_hours(shift: Shift) -> float:
     start, end = parse_hhmm(shift.start), parse_hhmm(shift.end)
     minutes = end - start if end > start else end + 24 * 60 - start
     return round(minutes / 60, 4)
+
+
+class DemandInterval(BaseModel):
+    """30 分钟需求区间；按 weekday 或 date 之一生效，二者不可同时指定。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    weekday: int | None = Field(default=None, ge=0, le=6)
+    date: datetime.date | None = None
+    start: str
+    end: str
+    required: int = Field(ge=0)
+
+    @field_validator("start", "end")
+    @classmethod
+    def _check_hhmm(cls, v: str) -> str:
+        return _check_grid(v, "需求区间时间")
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "DemandInterval":
+        if self.weekday is not None and self.date is not None:
+            raise ValueError("weekday 与 date 不能同时指定")
+        if self.weekday is None and self.date is None:
+            raise ValueError("需求区间必须指定 weekday 或 date 之一")
+        start, end = interval_window(self)
+        if start >= end:
+            raise ValueError("需求区间开始时间必须早于结束时间")
+        return self
 
 
 class Preferences(BaseModel):
@@ -120,6 +157,7 @@ class ScheduleProblem(BaseModel):
     shifts: list[Shift]
     employees: list[Employee]
     constraints: list[Constraint]
+    demand_intervals: list[DemandInterval] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _unique_ids(self) -> "ScheduleProblem":
@@ -149,3 +187,55 @@ class ScheduleProblem(BaseModel):
     def effective_demand(self, shift: Shift, day: date, min_by_shift: dict[str, int] | None = None) -> int:
         """模板需求与约束声明的每班最低人数取较大者；未声明时与 demand_for 完全一致。"""
         return max(self.demand_for(shift, day), (min_by_shift or {}).get(shift.id, 0))
+
+
+def interval_window(interval: DemandInterval) -> tuple[int, int]:
+    """返回需求区间的 [start, end) 分钟数；end 写 ``00:00`` 表示当天 24:00（1440）。"""
+    start = parse_hhmm(interval.start)
+    end = parse_hhmm(interval.end)
+    if end == 0:
+        end = 24 * 60
+    return start, end
+
+
+def shift_window(shift: Shift) -> tuple[int, int]:
+    """返回班次的 [start, end) 分钟数，跨零点时 end 顺延 24 小时。"""
+    start = parse_hhmm(shift.start)
+    end = parse_hhmm(shift.end)
+    if end <= start:
+        end += 24 * 60
+    return start, end
+
+
+def demand_intervals_for(problem: ScheduleProblem, day: date) -> list[DemandInterval]:
+    """该日适用的需求区间：存在 date 精确匹配时只用 date 区间（date 覆盖 weekday）。"""
+    by_date = [interval for interval in problem.demand_intervals if interval.date == day]
+    if by_date:
+        return by_date
+    return [interval for interval in problem.demand_intervals if interval.weekday == day.weekday()]
+
+
+def covering_shifts(
+    problem: ScheduleProblem, day: date, interval: DemandInterval
+) -> list[tuple[Shift, date]]:
+    """返回能完整覆盖该区间的 (班次, 实际排班日期)。
+
+    当天班次按当天窗口判断；前一天班次若越过 24:00，则判定其覆盖 D+1 的对应区间
+    （例如 22:00-06:00 的 D 日班次覆盖 D+1 的 00:00-00:30），且前一天必须在 horizon 内。
+    """
+    interval_start, interval_end = interval_window(interval)
+    horizon_dates = set(problem.dates())
+    previous = day - timedelta(days=1)
+    out: list[tuple[Shift, date]] = []
+    for shift in problem.shifts:
+        shift_start, shift_end = shift_window(shift)
+        if shift_start <= interval_start and shift_end >= interval_end:
+            out.append((shift, day))
+        elif (
+            previous in horizon_dates
+            and shift_end > 24 * 60
+            and shift_start <= interval_start + 24 * 60
+            and shift_end >= interval_end + 24 * 60
+        ):
+            out.append((shift, previous))
+    return out

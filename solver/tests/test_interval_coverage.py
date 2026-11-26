@@ -1,0 +1,141 @@
+from collections import Counter
+from datetime import date
+
+from constraints.dsl.models import ScheduleProblem
+from solver.explain import explain
+from solver.model import Assignment
+from solver.solve import solve
+from solver.verify import verify_solution
+
+
+def _problem(*, shifts, employees, intervals, days=1, start="2026-12-07", constraints=None):
+    return ScheduleProblem.model_validate(
+        {
+            "template": "call_center",
+            "horizon": {"start": start, "days": days},
+            "shifts": shifts,
+            "employees": employees,
+            "constraints": (
+                constraints
+                if constraints is not None
+                else [{"type": "coverage", "level": "hard", "params": {"source": "interval_demand"}}]
+            ),
+            "demand_intervals": intervals,
+        }
+    )
+
+
+def _employees(count=3):
+    return [
+        {"id": f"E{i}", "skills": ["L1"], "hourly_cost": 20, "max_weekly_hours": 40}
+        for i in range(1, count + 1)
+    ]
+
+
+def test_interval_demand_sets_each_days_headcount():
+    p = _problem(
+        shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 0}],
+        employees=_employees(),
+        intervals=[
+            {"weekday": 0, "start": "08:00", "end": "10:00", "required": 2},
+            {"weekday": 1, "start": "08:00", "end": "10:00", "required": 2},
+        ],
+        days=2,
+    )
+    result = solve(p, time_limit_s=5)
+    assert result.status in {"optimal", "feasible"}
+    per_day = Counter(a.date for a in result.assignments)
+    assert per_day[date(2026, 12, 7)] == 2
+    assert per_day[date(2026, 12, 8)] == 2
+    assert result.violations == []
+
+
+def test_second_interval_covered_by_same_shifts_does_not_add_headcount():
+    p = _problem(
+        shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 0}],
+        employees=_employees(),
+        intervals=[
+            {"weekday": 0, "start": "08:00", "end": "10:00", "required": 2},
+            {"weekday": 0, "start": "10:00", "end": "11:00", "required": 1},
+        ],
+        days=1,
+    )
+    result = solve(p, time_limit_s=5)
+    assert result.status in {"optimal", "feasible"}
+    assert Counter(a.date for a in result.assignments)[date(2026, 12, 7)] == 2
+
+
+def test_overnight_shift_on_previous_day_covers_next_day_interval():
+    p = _problem(
+        shifts=[{"id": "night", "start": "22:00", "end": "06:00", "demand": 0}],
+        employees=[{"id": "E1", "skills": ["L1"], "hourly_cost": 20, "max_weekly_hours": 40}],
+        intervals=[{"date": "2026-12-08", "start": "00:00", "end": "02:00", "required": 1}],
+        days=2,
+    )
+    result = solve(p, time_limit_s=5)
+    assert result.status in {"optimal", "feasible"}
+    assert result.assignments == [Assignment("E1", date(2026, 12, 7), "night")]
+    assert result.violations == []
+
+
+def test_default_source_still_enforces_shift_demand():
+    p = _problem(
+        shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 1}],
+        employees=_employees(),
+        intervals=[],
+        days=1,
+        constraints=[{"type": "coverage", "level": "hard"}],
+    )
+    result = solve(p, time_limit_s=5)
+    assert result.status in {"optimal", "feasible"}
+    assert Counter(a.date for a in result.assignments)[date(2026, 12, 7)] == 1
+    assert result.violations == []
+
+
+def test_verify_reports_interval_shortage_with_details():
+    p = _problem(
+        shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 0}],
+        employees=_employees(2),
+        intervals=[{"weekday": 0, "start": "08:00", "end": "10:00", "required": 2}],
+        days=1,
+    )
+    violations = verify_solution(p, [Assignment("E1", date(2026, 12, 7), "day")])
+    assert len(violations) == 1
+    violation = violations[0]
+    assert violation.constraint_type == "coverage"
+    assert violation.constraint_index == 0
+    assert "2026-12-07 08:00-10:00 覆盖不足：缺 1 人" == violation.message
+    assert violation.details == {
+        "date": "2026-12-07",
+        "interval_start": "08:00",
+        "interval_end": "10:00",
+        "required": 2,
+        "assigned": 1,
+    }
+
+
+def test_verify_accepts_fully_covered_intervals():
+    p = _problem(
+        shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 0}],
+        employees=_employees(2),
+        intervals=[{"weekday": 0, "start": "08:00", "end": "10:00", "required": 2}],
+        days=1,
+    )
+    assignments = [
+        Assignment("E1", date(2026, 12, 7), "day"),
+        Assignment("E2", date(2026, 12, 7), "day"),
+    ]
+    assert verify_solution(p, assignments) == []
+
+
+def test_explain_reports_tight_interval_coverage():
+    p = _problem(
+        shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 0}],
+        employees=_employees(2),
+        intervals=[{"weekday": 0, "start": "08:00", "end": "10:00", "required": 2}],
+        days=1,
+    )
+    result = solve(p, time_limit_s=5)
+    assert result.status in {"optimal", "feasible"}
+    exp = explain(p, result)
+    assert any("时间片覆盖处于紧状态" in line for line in exp.binding)

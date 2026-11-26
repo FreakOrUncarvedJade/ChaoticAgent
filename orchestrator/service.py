@@ -14,13 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.config import get_settings
 from common.db import get_session
-from common.errors import ConflictError, NotFoundError, SsaError, UpstreamError
+from common.errors import ConflictError, NotFoundError, SsaError, UpstreamError, ValidationError
 from common.ids import new_id
 from common.jobs import TERMINAL, create_job, get_job, request_cancel
 from common.llm import build_llm
 from common.logging import setup_logging
 from common.models import ScheduleSession
-from constraints.dsl.models import ScheduleProblem
+from constraints.dsl.models import Constraint, DemandInterval, ScheduleProblem
 from constraints.dsl.templates import load_template
 from orchestrator import reviews
 from orchestrator.audit import AuditAdapter, AuditRepo
@@ -42,6 +42,9 @@ class StartIn(BaseModel):
     scenario_id: str | None = None
     template: str = "call_center"
     time_limit_s: float | None = Field(default=None, gt=0)
+    # 启用后从数据服务拉取 Erlang C 需求区间，并按 30 分钟时间片覆盖求解
+    demand_curve: bool = False
+    arrival_scale: float = Field(default=1.0, gt=0, le=10)
 
 
 class ReviewIn(BaseModel):
@@ -106,26 +109,76 @@ async def healthz() -> dict:
     return {"status": "ok", "service": "orchestrator"}
 
 
-async def _load_problem(scenario_id: str | None, template: str) -> ScheduleProblem:
-    """指定 scenario_id 时从 data 服务取场景 DSL；否则用内置模板。"""
-    if not scenario_id:
-        return load_template(template)
+def _attach_demand_curve(problem: ScheduleProblem, intervals: list[dict]) -> ScheduleProblem:
+    """把 Erlang C 需求区间写入 DSL，并追加一条硬性时间片覆盖约束。
+
+    模板原有的块级 ``coverage``（shift_demand）保留：两者同时成立，意图是“班次最低人数
+    与真实曲线都不许破”。
+    """
+    demand_intervals = [DemandInterval.model_validate(item) for item in intervals]
+    interval_coverage = Constraint(type="coverage", level="hard", params={"source": "interval_demand"})
+    return problem.model_copy(
+        update={
+            "demand_intervals": demand_intervals,
+            "constraints": [*problem.constraints, interval_coverage],
+        }
+    )
+
+
+async def _fetch_demand_intervals(arrival_scale: float) -> list[dict]:
     settings = get_settings()
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.get(f"{settings.data_url}/v1/scenarios/{scenario_id}")
-    if resp.status_code == 404:
-        raise NotFoundError("场景不存在", details={"scenario_id": scenario_id})
+        resp = await client.get(
+            f"{settings.data_url}/v1/demand/intervals", params={"arrival_scale": arrival_scale}
+        )
     if resp.status_code >= 400:
         raise UpstreamError(
-            "数据服务返回异常",
-            details={"scenario_id": scenario_id, "status": resp.status_code},
+            "数据服务需求曲线不可用",
+            details={"status": resp.status_code, "arrival_scale": arrival_scale},
         )
-    return ScheduleProblem.model_validate(resp.json()["payload"])
+    return resp.json()["intervals"]
+
+
+async def _load_problem(
+    scenario_id: str | None,
+    template: str,
+    *,
+    demand_curve: bool = False,
+    arrival_scale: float = 1.0,
+) -> ScheduleProblem:
+    """指定 scenario_id 时从 data 服务取场景 DSL；否则用内置模板。
+
+    ``demand_curve=True`` 时再拉取 Erlang C 需求区间并启用时间片覆盖。
+    """
+    if not scenario_id:
+        problem = load_template(template)
+    else:
+        settings = get_settings()
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(f"{settings.data_url}/v1/scenarios/{scenario_id}")
+        if resp.status_code == 404:
+            raise NotFoundError("场景不存在", details={"scenario_id": scenario_id})
+        if resp.status_code >= 400:
+            raise UpstreamError(
+                "数据服务返回异常",
+                details={"scenario_id": scenario_id, "status": resp.status_code},
+            )
+        problem = ScheduleProblem.model_validate(resp.json()["payload"])
+    if not demand_curve:
+        return problem
+    if problem.demand_intervals:
+        raise ValidationError("场景已包含需求区间，不能与 demand_curve 同时使用")
+    return _attach_demand_curve(problem, await _fetch_demand_intervals(arrival_scale))
 
 
 @app.post("/v1/sessions", status_code=202)
 async def start_session(body: StartIn, session: SessionDep) -> dict:
-    base = await _load_problem(body.scenario_id, body.template)
+    base = await _load_problem(
+        body.scenario_id,
+        body.template,
+        demand_curve=body.demand_curve,
+        arrival_scale=body.arrival_scale,
+    )
     session_id = new_id("ses")
     record = ScheduleSession(
         id=session_id,

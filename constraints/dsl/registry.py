@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 class CoverageParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    source: str = "shift_demand"
+    source: Literal["shift_demand", "interval_demand"] = "shift_demand"
     # 按班次的每日最低人数；有效需求 = max(班次 demand, 这里的值)
     min_by_shift: dict[str, int] = Field(default_factory=dict)
 

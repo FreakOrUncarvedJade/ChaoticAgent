@@ -1,6 +1,13 @@
 from collections import Counter
 
-from constraints.dsl.models import ScheduleProblem, shift_hours
+from constraints.dsl.models import (
+    DemandInterval,
+    ScheduleProblem,
+    covering_shifts,
+    demand_intervals_for,
+    interval_window,
+    shift_hours,
+)
 from constraints.validators import Issue, ValidationReport
 from constraints.validators.syntax import validate_syntax
 
@@ -24,14 +31,39 @@ def _skill_gaps(problem: ScheduleProblem) -> list[Issue]:
     return issues
 
 
-def _capacity(problem: ScheduleProblem) -> list[Issue]:
-    issues: list[Issue] = []
-    total_capacity_hours = sum(e.max_weekly_hours for e in problem.employees)
-    total_demand_hours = sum(
+def _interval_demand_enabled(problem: ScheduleProblem) -> bool:
+    return any(
+        c.type == "coverage" and c.level == "hard" and c.params.get("source") == "interval_demand"
+        for c in problem.constraints
+    )
+
+
+def _interval_hours(interval: DemandInterval) -> float:
+    start, end = interval_window(interval)
+    return interval.required * (end - start) / 60
+
+
+def _demand_hours(problem: ScheduleProblem) -> tuple[float, float]:
+    """返回 (总需求人时, 时间片需求人时)；时间片未启用时第二项为 0。"""
+    if _interval_demand_enabled(problem):
+        interval_hours = sum(
+            _interval_hours(interval)
+            for day in problem.dates()
+            for interval in demand_intervals_for(problem, day)
+        )
+        return interval_hours, interval_hours
+    total = sum(
         problem.demand_for(shift, day) * shift_hours(shift)
         for shift in problem.shifts
         for day in problem.dates()
     )
+    return total, 0.0
+
+
+def _capacity(problem: ScheduleProblem) -> list[Issue]:
+    issues: list[Issue] = []
+    total_capacity_hours = sum(e.max_weekly_hours for e in problem.employees)
+    total_demand_hours, _ = _demand_hours(problem)
     if total_demand_hours > total_capacity_hours:
         issues.append(
             Issue(
@@ -115,6 +147,61 @@ def _coverage_shift_refs(problem: ScheduleProblem) -> list[Issue]:
     return issues
 
 
+def _interval_coverage(problem: ScheduleProblem) -> list[Issue]:
+    issues: list[Issue] = []
+    has_interval_coverage = False
+    reported: set[tuple] = set()
+    for idx, c in enumerate(problem.constraints):
+        if c.type != "coverage" or c.params.get("source") != "interval_demand":
+            continue
+        has_interval_coverage = True
+        if c.params.get("min_by_shift"):
+            issues.append(
+                Issue(
+                    code="COVERAGE_MIN_WITH_INTERVAL",
+                    severity="error",
+                    message="coverage 声明 source=interval_demand 时不能同时使用 min_by_shift",
+                    constraint_index=idx,
+                )
+            )
+        if not problem.demand_intervals:
+            issues.append(
+                Issue(
+                    code="MISSING_DEMAND_INTERVALS",
+                    severity="error",
+                    message="coverage 声明 source=interval_demand，但 problem.demand_intervals 为空",
+                    constraint_index=idx,
+                )
+            )
+            continue
+        for day in problem.dates():
+            for interval in demand_intervals_for(problem, day):
+                if interval.required <= 0 or covering_shifts(problem, day, interval):
+                    continue
+                key = (interval.weekday, interval.date, interval.start, interval.end, interval.required)
+                if key in reported:
+                    continue
+                reported.add(key)
+                scope = f"date={interval.date}" if interval.date else f"weekday={interval.weekday}"
+                issues.append(
+                    Issue(
+                        code="INTERVAL_NOT_COVERABLE",
+                        severity="error",
+                        message=(f"需求区间 {scope} {interval.start}-{interval.end} 没有任何班次能完整覆盖"),
+                        constraint_index=idx,
+                    )
+                )
+    if problem.demand_intervals and not has_interval_coverage:
+        issues.append(
+            Issue(
+                code="DEMAND_INTERVALS_UNUSED",
+                severity="warning",
+                message="已提供 demand_intervals，但没有任何 coverage 约束使用 source=interval_demand",
+            )
+        )
+    return issues
+
+
 def validate_problem(problem: ScheduleProblem) -> ValidationReport:
     syntax = validate_syntax(problem)
     if not syntax.ok:
@@ -126,16 +213,15 @@ def validate_problem(problem: ScheduleProblem) -> ValidationReport:
         + _rest_gaps(problem)
         + _coverage_level(problem)
         + _coverage_shift_refs(problem)
+        + _interval_coverage(problem)
     )
-    total_demand_hours = sum(
-        problem.demand_for(shift, day) * shift_hours(shift)
-        for shift in problem.shifts
-        for day in problem.dates()
-    )
+    total_demand_hours, interval_demand_hours = _demand_hours(problem)
     stats = {
         "employees": len(problem.employees),
         "shifts": len(problem.shifts),
         "days": problem.horizon.days,
+        "demand_intervals": len(problem.demand_intervals),
+        "interval_demand_hours": round(interval_demand_hours, 2),
         "total_demand_hours": round(total_demand_hours, 2),
         "total_capacity_hours": round(sum(e.max_weekly_hours for e in problem.employees), 2),
         "hard_constraints": sum(1 for c in problem.constraints if c.level == "hard"),

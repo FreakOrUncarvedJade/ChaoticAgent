@@ -97,7 +97,8 @@ def test_skill_gap_uses_weekday_peak_demand():
 def test_healthy_stats_match_expected():
     report = validate_problem(load_template("call_center"))
     assert report.stats["total_demand_hours"] == 368.0
-    assert report.stats["total_capacity_hours"] == 376.0
+    # 16 人（10 + 6）：10 人无法覆盖真实 Erlang C 曲线（峰值 4 人/30min），留出余量
+    assert report.stats["total_capacity_hours"] == 616.0
 
 
 def test_rest_exactly_24_hours_not_flagged():

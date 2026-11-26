@@ -112,12 +112,13 @@ def test_metrics_scores_unknown_references_instead_of_crashing():
 
 
 def test_greedy_hours_round_to_hundredth_like_solver():
-    # 求解器按 0.01 小时整数计工时（2h40m → 267，3 班 = 801 > 800 上限），greedy 必须一致。
+    # 班次时间必须对齐 30 分钟网格；求解器按 0.01 小时整数计工时（2.5h → 250，
+    # 3 班 = 750 > 600 上限），greedy 必须一致。
     base = {
         "horizon": {"start": "2026-12-07", "days": 3},
-        "employees": [{"id": "A", "skills": ["L1"], "hourly_cost": 10, "max_weekly_hours": 8}],
+        "employees": [{"id": "A", "skills": ["L1"], "hourly_cost": 10, "max_weekly_hours": 6}],
     }
-    long_shift = problem(shifts=[{"id": "short", "start": "00:00", "end": "02:40", "demand": 1}], **base)
+    long_shift = problem(shifts=[{"id": "short", "start": "00:00", "end": "02:30", "demand": 1}], **base)
     assert len(greedy_schedule(long_shift)) == 2
     exact_shift = problem(shifts=[{"id": "short", "start": "00:00", "end": "02:00", "demand": 1}], **base)
     assert len(greedy_schedule(exact_shift)) == 3

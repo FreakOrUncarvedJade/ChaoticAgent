@@ -93,6 +93,11 @@ def demand_dir(tmp_path, monkeypatch):
     return tmp_path
 
 
+def test_processed_dir_points_into_repo_root():
+    # 结构扁平化后包深度只有一层：PROCESSED_DIR 必须落在含 pyproject.toml 的仓库根下
+    assert (data_service.PROCESSED_DIR.parents[1] / "pyproject.toml").is_file()
+
+
 async def test_demand_curve_aggregates_slots_and_peak(client, demand_dir):
     resp = await client.get(
         "/v1/demand/curve",
@@ -127,6 +132,47 @@ async def test_demand_curve_rejects_path_outside_processed_dir(client, demand_di
     resp = await client.get("/v1/demand/curve", params={"path": "../arrivals.csv"})
     assert resp.status_code == 422
     assert resp.json()["code"] == "validation_error"
+
+
+async def test_demand_intervals_aggregate_by_weekday(client, demand_dir):
+    resp = await client.get("/v1/demand/intervals", params={"path": "arrivals.csv"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["interval_min"] == 30
+    assert body["arrival_scale"] == 1.0
+    friday = [item for item in body["intervals"] if item["weekday"] == 4]
+    assert {item["start"] for item in friday} == {"08:00", "08:30", "09:00", "09:30"}
+    assert next(item for item in friday if item["start"] == "08:00")["required"] == required_agents(10)
+    saturday = [item for item in body["intervals"] if item["weekday"] == 5]
+    assert [item["start"] for item in saturday] == ["08:00"]
+    assert saturday[0]["required"] == required_agents(5)
+    assert body["peak_required_agents"] == max(item["required"] for item in body["intervals"])
+
+
+async def test_demand_intervals_scale_never_lowers_requirement(client, demand_dir):
+    base = (await client.get("/v1/demand/intervals", params={"path": "arrivals.csv"})).json()
+    scaled = (
+        await client.get("/v1/demand/intervals", params={"path": "arrivals.csv", "arrival_scale": 2.0})
+    ).json()
+    assert [item["required"] for item in scaled["intervals"]] != [
+        item["required"] for item in base["intervals"]
+    ]
+    for before, after in zip(base["intervals"], scaled["intervals"], strict=True):
+        assert after["required"] >= before["required"]
+
+
+async def test_demand_intervals_reject_bad_scale(client, demand_dir):
+    resp = await client.get("/v1/demand/intervals", params={"path": "arrivals.csv", "arrival_scale": 0})
+    assert resp.status_code == 422
+    body = resp.json()
+    assert body["code"] == "validation_error"
+    assert body["details"]["arrival_scale"] == 0
+
+
+async def test_demand_intervals_reject_bad_granularity(client, demand_dir):
+    resp = await client.get("/v1/demand/intervals", params={"path": "arrivals.csv", "interval_min": 15})
+    assert resp.status_code == 422
+    assert resp.json()["details"]["interval_min"] == 15
 
 
 async def test_demand_curve_rejects_reversed_date_range(client, demand_dir):

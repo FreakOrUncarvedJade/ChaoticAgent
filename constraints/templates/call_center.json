@@ -19,7 +19,13 @@
     { "id": "E07", "skills": ["L1", "L2"], "hourly_cost": 25, "max_weekly_hours": 40 },
     { "id": "E08", "skills": ["L1"], "hourly_cost": 23, "max_weekly_hours": 40 },
     { "id": "E09", "skills": ["L1"], "hourly_cost": 23, "max_weekly_hours": 24 },
-    { "id": "E10", "skills": ["L1", "L2"], "hourly_cost": 27, "max_weekly_hours": 40 }
+    { "id": "E10", "skills": ["L1", "L2"], "hourly_cost": 27, "max_weekly_hours": 40 },
+    { "id": "E11", "skills": ["L1"], "hourly_cost": 22, "max_weekly_hours": 40 },
+    { "id": "E12", "skills": ["L1"], "hourly_cost": 22, "max_weekly_hours": 40 },
+    { "id": "E13", "skills": ["L1"], "hourly_cost": 23, "max_weekly_hours": 40 },
+    { "id": "E14", "skills": ["L1"], "hourly_cost": 24, "max_weekly_hours": 40 },
+    { "id": "E15", "skills": ["L1", "L2"], "hourly_cost": 26, "max_weekly_hours": 40 },
+    { "id": "E16", "skills": ["L1", "L2"], "hourly_cost": 28, "max_weekly_hours": 40 }
   ],
   "constraints": [
     { "type": "coverage", "level": "hard" },

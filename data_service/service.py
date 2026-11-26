@@ -1,3 +1,4 @@
+import math
 from datetime import date
 from pathlib import Path
 from typing import Annotated
@@ -50,7 +51,7 @@ class ScenarioIn(BaseModel):
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
 # 只读需求曲线只允许读 processed 目录下的相对路径，避免把任意本地文件暴露成接口。
-PROCESSED_DIR = Path(__file__).resolve().parents[3] / "data" / "processed"
+PROCESSED_DIR = Path(__file__).resolve().parents[1] / "data" / "processed"
 DEFAULT_DEMAND_FILE = "arrivals_30min.csv"
 MIN_INTERVAL_MIN = 5
 MAX_INTERVAL_MIN = 24 * 60
@@ -160,6 +161,70 @@ async def demand_curve(
         "slots": slots,
         "peak": peak,
         "peak_required_agents": peak["required_agents"],
+    }
+
+
+@app.get("/v1/demand/intervals")
+async def demand_intervals(
+    path: str = DEFAULT_DEMAND_FILE,
+    interval_min: int = 30,
+    arrival_scale: float = 1.0,
+) -> dict:
+    """按星期几聚合历史到达量，输出可直接写入 DSL 的 30 分钟需求区间（Erlang C）。
+
+    ``arrival_scale`` 是敏感性分析旋钮：默认 1.0 表示直接使用历史均值。
+    """
+    if interval_min not in (30, 60):
+        raise ValidationError(
+            "需求区间粒度只支持 30 或 60 分钟（需与班次的 30 分钟网格对齐）",
+            details={"interval_min": interval_min},
+        )
+    if not math.isfinite(arrival_scale) or arrival_scale <= 0 or arrival_scale > 10:
+        raise ValidationError("arrival_scale 必须在 (0, 10] 内", details={"arrival_scale": arrival_scale})
+    source = _resolve_demand_source(path)
+    try:
+        rows = import_arrivals_csv(source, interval_min=interval_min)
+    except ValueError as exc:
+        raise ValidationError("到达量数据不合法", details={"reason": str(exc)}) from exc
+
+    totals: dict[tuple[int, str], int] = {}
+    days: dict[int, set[str]] = {}
+    for row in rows:
+        try:
+            weekday = date.fromisoformat(row.date).weekday()
+        except ValueError as exc:
+            raise ValidationError("到达量数据的日期不合法", details={"date": row.date}) from exc
+        slot = _bucket_start(row.interval_start, interval_min)
+        start_min = int(slot[:2]) * 60 + int(slot[3:])
+        if start_min >= 24 * 60:
+            continue
+        totals[(weekday, slot)] = totals.get((weekday, slot), 0) + row.arrivals
+        days.setdefault(weekday, set()).add(row.date)
+    if not totals:
+        raise NotFoundError("没有可用的到达量数据", details={"path": path})
+
+    intervals = []
+    for (weekday, slot), total in sorted(totals.items()):
+        average = total / len(days[weekday])
+        start_min = int(slot[:2]) * 60 + int(slot[3:])
+        end_min = start_min + interval_min
+        end = "00:00" if end_min == 24 * 60 else f"{end_min // 60:02d}:{end_min % 60:02d}"
+        intervals.append(
+            {
+                "weekday": weekday,
+                "start": slot,
+                "end": end,
+                "required": required_agents(average * arrival_scale, interval_min=interval_min),
+            }
+        )
+    peak = max(intervals, key=lambda item: item["required"])
+    return {
+        "path": source.relative_to(PROCESSED_DIR.resolve()).as_posix(),
+        "interval_min": interval_min,
+        "arrival_scale": arrival_scale,
+        "intervals": intervals,
+        "peak": peak,
+        "peak_required_agents": peak["required"],
     }
 
 

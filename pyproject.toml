@@ -36,3 +36,5 @@ exclude = ["*tests*"]
 [tool.ruff]
 line-length = 110
 target-version = "py311"
+# docs/ 是冻结的计划与规格记录，其中的代码片段不作为可执行源码维护
+extend-exclude = ["docs"]
