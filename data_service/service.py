@@ -231,10 +231,8 @@ async def demand_intervals(
 
 @app.post("/v1/scenarios", status_code=201)
 async def create_scenario(body: ScenarioIn, session: SessionDep) -> dict:
-    if body.template not in TEMPLATE_NAMES:
-        raise ValidationError(
-            "未知模板", details={"template": body.template, "allowed": list(TEMPLATE_NAMES)}
-        )
+    # template 只是场景来源标签：内置模板与外部数据集（如 nsp）都可上传，
+    # 但 payload 必须是完整合法的排班问题，且标签与 payload.template 一致。
     try:
         problem = ScheduleProblem.model_validate(body.payload)
     except PydanticValidationError as exc:

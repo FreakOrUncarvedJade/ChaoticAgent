@@ -61,6 +61,17 @@ async def test_unknown_template_is_rejected(client):
     assert resp.json()["code"] == "validation_error"
 
 
+async def test_external_template_matching_payload_is_accepted(client):
+    """外部数据集（NSPLib 等）用自有模板标签上传；payload 自身仍是完整合法问题。"""
+    payload = copy.deepcopy(PAYLOAD)
+    payload["template"] = "nsp"
+    resp = await client.post(
+        "/v1/scenarios", json={"name": "nsp-demo", "template": "nsp", "payload": payload}
+    )
+    assert resp.status_code == 201
+    assert resp.json()["template"] == "nsp"
+
+
 async def test_invalid_payload_is_rejected(client):
     payload = copy.deepcopy(PAYLOAD)
     payload.pop("shifts")
