@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import date
 
 from constraints.dsl.models import ScheduleProblem
@@ -135,3 +136,28 @@ def test_variable_index_covers_allowed_pairs_only():
     ctx = build_model(p)
     assert ("E1", date(2026, 12, 7), "day") in ctx.x
     assert len(ctx.x) == 2
+
+
+def test_coverage_min_by_shift_raises_daily_headcount():
+    employees = [{"id": f"E{i}", "skills": ["L1"], "max_weekly_hours": 40} for i in range(1, 5)]
+    p = tiny_problem(
+        employees=employees,
+        constraints=[{"type": "coverage", "level": "hard", "params": {"min_by_shift": {"day": 2}}}],
+    )
+    result = solve(p, time_limit_s=5)
+    assert result.status in {"optimal", "feasible"}
+    per_day = Counter(a.date for a in result.assignments)
+    assert per_day[date(2026, 12, 7)] == 2
+    assert per_day[date(2026, 12, 8)] == 2
+
+
+def test_coverage_min_below_template_demand_does_not_lower_it():
+    employees = [{"id": f"E{i}", "skills": ["L1"], "max_weekly_hours": 40} for i in range(1, 5)]
+    p = tiny_problem(
+        shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 3}],
+        employees=employees,
+        constraints=[{"type": "coverage", "level": "hard", "params": {"min_by_shift": {"day": 1}}}],
+    )
+    result = solve(p, time_limit_s=5)
+    assert result.status in {"optimal", "feasible"}
+    assert Counter(a.date for a in result.assignments)[date(2026, 12, 7)] == 3

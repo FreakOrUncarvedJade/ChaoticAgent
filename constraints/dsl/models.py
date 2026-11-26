@@ -145,3 +145,7 @@ class ScheduleProblem(BaseModel):
         if shift.demand_by_weekday and day.weekday() in shift.demand_by_weekday:
             return shift.demand_by_weekday[day.weekday()]
         return shift.demand
+
+    def effective_demand(self, shift: Shift, day: date, min_by_shift: dict[str, int] | None = None) -> int:
+        """模板需求与约束声明的每班最低人数取较大者；未声明时与 demand_for 完全一致。"""
+        return max(self.demand_for(shift, day), (min_by_shift or {}).get(shift.id, 0))

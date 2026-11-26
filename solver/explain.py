@@ -36,11 +36,17 @@ def _employee_lines(problem: ScheduleProblem, assignments: list[Assignment]) -> 
 def _binding(problem: ScheduleProblem, assignments: list[Assignment]) -> list[str]:
     shifts = {s.id: s for s in problem.shifts}
     assigned = Counter((a.date, a.shift_id) for a in assignments)
+    minimums: dict[str, int] = {}
+    for c in problem.constraints:
+        if c.type != "coverage":
+            continue
+        for shift_id, count in (c.params.get("min_by_shift") or {}).items():
+            minimums[shift_id] = max(minimums.get(shift_id, 0), int(count))
     binding: list[str] = []
     tight = 0
     for day in problem.dates():
         for shift in problem.shifts:
-            demand = problem.demand_for(shift, day)
+            demand = problem.effective_demand(shift, day, minimums)
             if demand <= 0:
                 continue
             if assigned[(day, shift.id)] == demand:

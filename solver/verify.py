@@ -95,10 +95,15 @@ def verify_solution(problem: ScheduleProblem, assignments: list[Assignment]) -> 
                 )
             )
 
-    if any(c.type == "coverage" and c.level == "hard" for c in problem.constraints):
+    hard_coverage = [c for c in problem.constraints if c.type == "coverage" and c.level == "hard"]
+    if hard_coverage:
+        minimums: dict[str, int] = {}
+        for c in hard_coverage:
+            for shift_id, count in (c.params.get("min_by_shift") or {}).items():
+                minimums[shift_id] = max(minimums.get(shift_id, 0), int(count))
         for day in problem.dates():
             for shift in problem.shifts:
-                demand = problem.demand_for(shift, day)
+                demand = problem.effective_demand(shift, day, minimums)
                 if demand <= 0:
                     continue
                 assigned = sum(

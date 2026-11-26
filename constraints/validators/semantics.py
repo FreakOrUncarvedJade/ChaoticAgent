@@ -96,6 +96,25 @@ def _coverage_level(problem: ScheduleProblem) -> list[Issue]:
     return issues
 
 
+def _coverage_shift_refs(problem: ScheduleProblem) -> list[Issue]:
+    shift_ids = {s.id for s in problem.shifts}
+    issues: list[Issue] = []
+    for idx, c in enumerate(problem.constraints):
+        if c.type != "coverage":
+            continue
+        unknown = sorted(set(c.params.get("min_by_shift") or {}) - shift_ids)
+        if unknown:
+            issues.append(
+                Issue(
+                    code="UNKNOWN_COVERAGE_SHIFT",
+                    severity="error",
+                    message=f"覆盖约束引用了不存在的班次：{', '.join(unknown)}",
+                    constraint_index=idx,
+                )
+            )
+    return issues
+
+
 def validate_problem(problem: ScheduleProblem) -> ValidationReport:
     syntax = validate_syntax(problem)
     if not syntax.ok:
@@ -106,6 +125,7 @@ def validate_problem(problem: ScheduleProblem) -> ValidationReport:
         + _unavailability(problem)
         + _rest_gaps(problem)
         + _coverage_level(problem)
+        + _coverage_shift_refs(problem)
     )
     total_demand_hours = sum(
         problem.demand_for(shift, day) * shift_hours(shift)

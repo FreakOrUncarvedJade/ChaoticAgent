@@ -20,10 +20,11 @@ def add_base_constraints(ctx: SolveContext) -> None:
             ctx.model.Add(sum(v for (eid, d, _s), v in ctx.x.items() if eid == emp.id and d == day) <= 1)
 
 
-def _add_coverage(ctx: SolveContext, _c: Constraint) -> None:
+def _add_coverage(ctx: SolveContext, c: Constraint) -> None:
+    minimums = dict(c.params.get("min_by_shift") or {})
     for day in ctx.dates:
         for shift in ctx.problem.shifts:
-            demand = ctx.problem.demand_for(shift, day)
+            demand = ctx.problem.effective_demand(shift, day, minimums)
             if demand <= 0:
                 for (eid, d, sid), var in ctx.x.items():
                     if d == day and sid == shift.id:

@@ -35,6 +35,15 @@ def test_missing_coverage_is_reported():
     assert "缺" in violations[0].message or "不足" in violations[0].message
 
 
+def test_coverage_min_by_shift_is_verified():
+    p = base_problem()
+    p.constraints[0].params = {"min_by_shift": {"day": 2}}
+    violations = verify_solution(p, [Assignment("E1", date(2026, 12, 7), "day")])
+    coverage = [v for v in violations if v.constraint_type == "coverage"]
+    assert coverage
+    assert coverage[0].details["demand"] == 2
+
+
 def test_skill_and_unavailable_violations_are_reported():
     p = base_problem()
     p.employees[0].skills = []

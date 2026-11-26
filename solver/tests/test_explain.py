@@ -1,3 +1,6 @@
+from datetime import date
+
+from constraints.dsl.models import ScheduleProblem
 from constraints.dsl.templates import load_template
 from solver.explain import _binding, explain
 from solver.model import Assignment
@@ -14,6 +17,28 @@ def test_explanation_lists_binding_coverage_and_costs():
     # 所有时段正好满足需求时 coverage 是紧的
     assert any("覆盖" in b for b in exp.binding)
     assert set(exp.per_employee) == {e.id for e in problem.employees}
+
+
+def test_binding_uses_min_by_shift_as_effective_demand():
+    p = ScheduleProblem.model_validate(
+        {
+            "template": "call_center",
+            "horizon": {"start": "2026-12-07", "days": 2},
+            "shifts": [{"id": "day", "start": "08:00", "end": "16:00", "demand": 1}],
+            "employees": [
+                {"id": "E1", "skills": ["L1"], "max_weekly_hours": 40},
+                {"id": "E2", "skills": ["L1"], "max_weekly_hours": 40},
+            ],
+            "constraints": [{"type": "coverage", "level": "hard", "params": {"min_by_shift": {"day": 2}}}],
+        }
+    )
+    assignments = [
+        Assignment("E1", date(2026, 12, 7), "day"),
+        Assignment("E2", date(2026, 12, 7), "day"),
+        Assignment("E1", date(2026, 12, 8), "day"),
+        Assignment("E2", date(2026, 12, 8), "day"),
+    ]
+    assert any("覆盖" in line for line in _binding(p, assignments))
 
 
 def test_infeasible_result_explains_failure_without_crashing():

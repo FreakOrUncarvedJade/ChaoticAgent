@@ -4,7 +4,8 @@
 1. 只输出需要修改的内容；不需要修改的班次/员工不要回显 id。若确实要改，shifts/employees 的元素必须是
    完整对象（含原 id 与全部必填字段）。
 2. 所有参数放在 params 内，禁止平铺在约束对象上。常用参数：
-   coverage → {}；rest_between_shifts → {"min_hours": 11}；
+   coverage → {"min_by_shift": {"morning": 4}}（按班次 id 的每日最低人数；无人数要求时留空 {}）；
+   rest_between_shifts → {"min_hours": 11}；
    max_weekly_hours / min_weekly_hours → {"hours": 40}；max_consecutive_days → {"max_days": 5}；
    fairness → {"metric": "night_shift_variance"}；preference_satisfaction → {"penalty_per_violation": 1.0}；
    required_day_off → {"days": [0, 6]}（0=周一）。

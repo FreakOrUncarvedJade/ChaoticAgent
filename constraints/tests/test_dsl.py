@@ -24,6 +24,16 @@ def test_overnight_shift_hours_are_positive():
     assert shift_hours(evening) == 8.0
 
 
+def test_coverage_params_accept_min_by_shift():
+    c = Constraint(type="coverage", level="hard", params={"min_by_shift": {"morning": 4}})
+    assert c.params["min_by_shift"] == {"morning": 4}
+
+
+def test_coverage_params_reject_negative_headcount():
+    with pytest.raises(PydanticValidationError):
+        Constraint(type="coverage", level="hard", params={"min_by_shift": {"morning": -1}})
+
+
 def test_demand_by_weekday_overrides_default():
     p = load_template("call_center")
     shift = p.shifts[0].model_copy(update={"demand": 3, "demand_by_weekday": {0: 5}})

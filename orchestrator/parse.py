@@ -22,6 +22,29 @@ _PARAM_ALIASES: dict[str, dict[str, str]] = {
 }
 
 
+_COVERAGE_SHIFT_WORDS: tuple[tuple[str, str], ...] = (
+    ("早班", "morning"),
+    ("中班", "evening"),
+    ("晚班", "evening"),
+    ("夜班", "night"),
+)
+
+
+def _coverage_params(raw: dict[str, Any]) -> dict[str, Any]:
+    """把 LLM 常见的 {"shift": "morning", "min": 4} 收敛为 {"min_by_shift": {...}}。"""
+    out = dict(raw)
+    minimums = out.pop("min_by_shift", None)
+    minimums = dict(minimums) if isinstance(minimums, dict) else {}
+    shift = out.pop("shift", out.pop("shift_id", None))
+    count = out.pop("min", out.pop("headcount", out.pop("min_staff", None)))
+    if isinstance(shift, str) and isinstance(count, (int, float)) and count > 0:
+        minimums[shift] = int(count)
+    cleaned = {str(k): int(v) for k, v in minimums.items() if isinstance(v, (int, float)) and int(v) > 0}
+    if cleaned:
+        out["min_by_shift"] = cleaned
+    return out
+
+
 class ConstraintDraft(BaseModel):
     """宽松的约束草案：允许参数平铺，落地时再收敛进 params 并过滤未知字段。"""
 
@@ -42,6 +65,8 @@ class ConstraintDraft(BaseModel):
             if key in {"type", "level", "weight", "params"}:
                 continue
             merged[aliases.get(key, key)] = value
+        if self.type == "coverage":
+            merged = _coverage_params(merged)
         allowed = set(model.model_fields)
         return Constraint(
             type=self.type,
@@ -105,6 +130,16 @@ def _draft(c: Constraint) -> ConstraintDraft:
 
 def rule_based_patch(text: str, base: ScheduleProblem) -> ParsePatch:
     constraints: list[ConstraintDraft] = []
+    valid_shift_ids = {s.id for s in base.shifts}
+    headcount: dict[str, int] = {}
+    for word, shift_id in _COVERAGE_SHIFT_WORDS:
+        if shift_id not in valid_shift_ids:
+            continue
+        pattern = rf"{word}[^，。；]{{0,6}}?(?:至少|不少于|最少|需要)\s*(\d+)\s*人"
+        for match in re.finditer(pattern, text):
+            headcount[shift_id] = max(headcount.get(shift_id, 0), int(match.group(1)))
+    if headcount:
+        constraints.append(ConstraintDraft(type="coverage", level="hard", params={"min_by_shift": headcount}))
     if "休息" in text:
         match = re.search(r"(\d+)\s*(?:个)?小时", text)
         hours = float(match.group(1)) if match else 11.0
@@ -128,6 +163,21 @@ def rule_based_patch(text: str, base: ScheduleProblem) -> ParsePatch:
     _normalize_levels(constraints, text)
     levels = [c.level for c in constraints]
     return ParsePatch(constraints=constraints, notes=f"规则兜底解析（{','.join(levels)}）")
+
+
+def _prune_coverage_shifts(
+    constraints: list[Constraint], valid_shift_ids: set[str]
+) -> tuple[list[Constraint], list[str]]:
+    pruned: list[Constraint] = []
+    unknown: list[str] = []
+    for c in constraints:
+        minimums = (c.params.get("min_by_shift") or {}) if c.type == "coverage" else {}
+        if minimums:
+            kept = {k: v for k, v in minimums.items() if k in valid_shift_ids}
+            unknown.extend(k for k in minimums if k not in valid_shift_ids)
+            c = c.model_copy(update={"params": {**c.params, "min_by_shift": kept}})
+        pruned.append(c)
+    return pruned, unknown
 
 
 def _materialize_constraints(drafts: list[ConstraintDraft]) -> tuple[list[Constraint], list[str]]:
@@ -180,8 +230,13 @@ def apply_patch(base: ScheduleProblem, patch: ParsePatch) -> tuple[ScheduleProbl
         employees = list(employees_by_id.values())
 
     constraints, dropped = _materialize_constraints(patch.constraints)
+    constraints, unknown_shifts = _prune_coverage_shifts(constraints, valid_shift_ids)
     if dropped:
         clarifications.append(f"已忽略不支持的约束类型：{', '.join(sorted(set(dropped)))}")
+    if unknown_shifts:
+        clarifications.append(
+            f"需求里提到的班次 {', '.join(sorted(set(unknown_shifts)))} 不存在，已忽略其人数要求"
+        )
     if not constraints:
         constraints = base.constraints
     problem = base.model_copy(update={"shifts": shifts, "employees": employees, "constraints": constraints})

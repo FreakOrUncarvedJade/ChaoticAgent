@@ -39,6 +39,31 @@ async def test_hard_wording_maps_to_hard_constraint():
     assert rest.level == "hard" and rest.params["min_hours"] == 12
 
 
+async def test_headcount_maps_to_coverage_min_by_shift():
+    base = load_template("call_center")
+    llm = MockLlm({"constraints": [{"type": "coverage", "level": "hard", "shift": "morning", "min": 4}]})
+    outcome = await parse_requirement("早班至少 4 人", base, llm)
+    coverage = next(c for c in outcome.problem.constraints if c.type == "coverage")
+    assert coverage.params["min_by_shift"] == {"morning": 4}
+
+
+async def test_headcount_with_unknown_shift_is_dropped_with_clarification():
+    base = load_template("call_center")
+    llm = MockLlm({"constraints": [{"type": "coverage", "level": "hard", "shift": "dawn", "min": 4}]})
+    outcome = await parse_requirement("黎明班至少 4 人", base, llm)
+    coverage = next(c for c in outcome.problem.constraints if c.type == "coverage")
+    assert coverage.params.get("min_by_shift", {}) == {}
+    assert any("dawn" in c for c in outcome.clarifications)
+
+
+async def test_requirement_without_headcount_leaves_min_by_shift_empty():
+    base = load_template("call_center")
+    llm = MockLlm({"constraints": [{"type": "fairness", "level": "soft", "weight": 5}]})
+    outcome = await parse_requirement("夜班尽量平均", base, llm)
+    # 未提人数时允许出现空字典（模型默认值），但绝不能带上任何班次人数
+    assert all(not c.params.get("min_by_shift") for c in outcome.problem.constraints if c.type == "coverage")
+
+
 async def test_outcome_carries_prompt_version():
     base = load_template("call_center")
     llm = MockLlm({"constraints": [{"type": "coverage", "level": "hard"}]})

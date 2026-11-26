@@ -7,6 +7,16 @@ class CoverageParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     source: str = "shift_demand"
+    # 按班次的每日最低人数；有效需求 = max(班次 demand, 这里的值)
+    min_by_shift: dict[str, int] = Field(default_factory=dict)
+
+    @field_validator("min_by_shift")
+    @classmethod
+    def _non_negative(cls, value: dict[str, int]) -> dict[str, int]:
+        negative = {k: v for k, v in value.items() if v < 0}
+        if negative:
+            raise ValueError(f"min_by_shift 不能为负数：{negative}")
+        return value
 
 
 class RestParams(BaseModel):
