@@ -1,5 +1,5 @@
 from collections import Counter
-from datetime import date
+from datetime import date, timedelta
 from itertools import pairwise
 
 from constraints.dsl.models import (
@@ -206,6 +206,17 @@ def verify_solution(problem: ScheduleProblem, assignments: list[Assignment]) -> 
             end += 24 * 60
         minutes_by_emp.setdefault(a.employee_id, []).append((a.date, start, end))
 
+    prior_by_emp: dict[str, list[tuple[date, int, int]]] = {}
+    for a in problem.prior_assignments:
+        shift = shifts.get(a.shift_id)
+        if shift is None:
+            continue
+        start = parse_hhmm(shift.start)
+        end = parse_hhmm(shift.end)
+        if end <= start:
+            end += 24 * 60
+        prior_by_emp.setdefault(a.employee_id, []).append((a.date, start, end))
+
     hard_max_hours = [
         float(c.params["hours"])
         for c in problem.constraints
@@ -245,10 +256,13 @@ def verify_solution(problem: ScheduleProblem, assignments: list[Assignment]) -> 
         c for c in problem.constraints if c.type == "rest_between_shifts" and c.level == "hard"
     ]
     for eid, work in minutes_by_emp.items():
-        work_sorted = sorted(work)
+        # 历史排班参与比较；只需复核“当前周期内的排班”这一侧是否满足休息间隔
+        work_sorted = sorted(work + prior_by_emp.get(eid, []))
         for c in rest_constraints:
             need = float(c.params["min_hours"]) * 60
             for (d1, _s1, end1), (d2, s2, _e2) in pairwise(work_sorted):
+                if d2 not in dates:
+                    continue
                 gap = (d2 - d1).days * 24 * 60 + s2 - end1
                 if gap < need - 1e-9:
                     violations.append(
@@ -268,7 +282,13 @@ def verify_solution(problem: ScheduleProblem, assignments: list[Assignment]) -> 
         for c in consecutive_constraints:
             max_days = int(c.params["max_days"])
             for eid, worked_days in days_per_emp.items():
-                longest = run = 0
+                prior_days = {d for d, _s, _e in prior_by_emp.get(eid, [])}
+                boundary_run = 0
+                cursor = problem.horizon.start - timedelta(days=1)
+                while cursor in prior_days:
+                    boundary_run += 1
+                    cursor -= timedelta(days=1)
+                longest = run = boundary_run
                 for day in problem.dates():
                     run = run + 1 if day in worked_days else 0
                     longest = max(longest, run)

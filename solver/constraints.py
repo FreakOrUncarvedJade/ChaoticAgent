@@ -1,6 +1,6 @@
 from collections import defaultdict
 from collections.abc import Iterable
-from datetime import date
+from datetime import date, timedelta
 
 from constraints.dsl.models import (
     Constraint,
@@ -104,8 +104,21 @@ def _add_rest(ctx: SolveContext, c: Constraint) -> None:
             end += 24 * 60
         end_abs[shift.id] = end
     max_end_abs = max(end_abs.values(), default=0)
+    prior_by_emp: dict[str, list] = defaultdict(list)
+    for prior in ctx.problem.prior_assignments:
+        prior_by_emp[prior.employee_id].append(prior)
 
     for emp in ctx.problem.employees:
+        # 跨周期：历史排班视为常量，当前周期任何排班都必须满足与它的休息间隔
+        for prior in prior_by_emp.get(emp.id, ()):
+            prior_end_abs = end_abs[prior.shift_id]
+            for (day, sid), var in ctx.employee_vars(emp.id).items():
+                gap = (day - prior.date).days
+                if gap <= 0:
+                    continue
+                start_abs = parse_hhmm(ctx.shift_by_id[sid].start) + gap * 24 * 60
+                if start_abs - prior_end_abs < min_minutes:
+                    ctx.model.Add(var == 0)
         for i, d1 in enumerate(ctx.dates):
             for j in range(i + 1, len(ctx.dates)):
                 gap = (ctx.dates[j] - d1).days
@@ -127,6 +140,9 @@ def _add_rest(ctx: SolveContext, c: Constraint) -> None:
 
 def _add_max_consecutive(ctx: SolveContext, c: Constraint) -> None:
     max_days = int(c.params["max_days"])
+    prior_days: dict[str, set[date]] = defaultdict(set)
+    for prior in ctx.problem.prior_assignments:
+        prior_days[prior.employee_id].add(prior.date)
     for emp in ctx.problem.employees:
         entries = ctx.employee_vars(emp.id)
         if not entries:
@@ -137,6 +153,21 @@ def _add_max_consecutive(ctx: SolveContext, c: Constraint) -> None:
         for start in range(len(ctx.dates) - max_days):
             window = ctx.dates[start : start + max_days + 1]
             ctx.model.Add(sum(v for day in window for v in by_day.get(day, ())) <= max_days)
+        # 跨周期：历史中紧贴 horizon 之前的连续工作日数视为已用天数；
+        # 第 t 天（0 基）之前的窗口含 max_days-t 个历史工作日，故前 t+1 天最多排 t 个班。
+        boundary_run = 0
+        cursor = ctx.dates[0] - timedelta(days=1)
+        worked_before = prior_days.get(emp.id, set())
+        while cursor in worked_before:
+            boundary_run += 1
+            cursor -= timedelta(days=1)
+        if boundary_run > max_days:
+            # 历史本身已超过上限，任何当前排班都无法满足合并口径 → 显式不可行
+            ctx.model.Add(False)
+            continue
+        for t in range(max(0, max_days - boundary_run), min(max_days, len(ctx.dates))):
+            window_days = ctx.dates[: t + 1]
+            ctx.model.Add(sum(v for day in window_days for v in by_day.get(day, ())) <= t)
 
 
 def _add_hours_bounds(ctx: SolveContext, c: Constraint) -> None:

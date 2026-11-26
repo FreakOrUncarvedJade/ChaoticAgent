@@ -22,6 +22,50 @@ def base_problem():
     )
 
 
+def test_prior_rest_shortage_is_reported():
+    p = ScheduleProblem.model_validate(
+        {
+            "template": "call_center",
+            "horizon": {"start": "2026-12-07", "days": 1},
+            "shifts": [
+                {"id": "morning", "start": "08:00", "end": "16:00", "demand": 1},
+                {"id": "evening", "start": "16:00", "end": "00:00", "demand": 0},
+            ],
+            "employees": [{"id": "E1", "skills": ["L1"], "max_weekly_hours": 40}],
+            "constraints": [
+                {"type": "coverage", "level": "hard"},
+                {"type": "rest_between_shifts", "level": "hard", "params": {"min_hours": 11}},
+            ],
+            "prior_assignments": [{"employee_id": "E1", "date": "2026-12-06", "shift_id": "evening"}],
+        }
+    )
+    violations = verify_solution(p, [Assignment("E1", date(2026, 12, 7), "morning")])
+    assert [v.constraint_type for v in violations] == ["rest_between_shifts"]
+    assert "8.0h" in violations[0].message
+
+
+def test_prior_consecutive_run_is_counted():
+    p = ScheduleProblem.model_validate(
+        {
+            "template": "call_center",
+            "horizon": {"start": "2026-12-07", "days": 1},
+            "shifts": [{"id": "morning", "start": "08:00", "end": "16:00", "demand": 1}],
+            "employees": [{"id": "E1", "skills": ["L1"], "max_weekly_hours": 40}],
+            "constraints": [
+                {"type": "coverage", "level": "hard"},
+                {"type": "max_consecutive_days", "level": "hard", "params": {"max_days": 2}},
+            ],
+            "prior_assignments": [
+                {"employee_id": "E1", "date": "2026-12-05", "shift_id": "morning"},
+                {"employee_id": "E1", "date": "2026-12-06", "shift_id": "morning"},
+            ],
+        }
+    )
+    violations = verify_solution(p, [Assignment("E1", date(2026, 12, 7), "morning")])
+    assert [v.constraint_type for v in violations] == ["max_consecutive_days"]
+    assert violations[0].details["consecutive_days"] == 3
+
+
 def test_valid_solution_has_no_violations():
     p = base_problem()
     assignments = [Assignment("E1", date(2026, 12, 7), "day"), Assignment("E1", date(2026, 12, 8), "day")]

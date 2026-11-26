@@ -5,6 +5,7 @@ from pydantic import ValidationError as PydanticValidationError
 
 from constraints.dsl.models import Constraint, Employee, ScheduleProblem, Shift, shift_hours
 from constraints.dsl.templates import load_template
+from constraints.validators.semantics import validate_problem
 
 
 def test_all_templates_load_and_have_employees_and_constraints():
@@ -38,6 +39,56 @@ def test_preferences_accept_wanted_shifts_and_dates():
     )
     assert emp.preferences.wanted_shifts == ["night"]
     assert emp.preferences.wanted_dates == [date(2026, 12, 8)]
+
+
+def _prior_problem(prior_assignments):
+    return ScheduleProblem.model_validate(
+        {
+            "template": "call_center",
+            "horizon": {"start": "2026-12-07", "days": 1},
+            "shifts": [{"id": "day", "start": "08:00", "end": "16:00", "demand": 1}],
+            "employees": [{"id": "E1", "skills": ["L1"]}],
+            "constraints": [{"type": "coverage", "level": "hard"}],
+            "prior_assignments": prior_assignments,
+        }
+    )
+
+
+def test_prior_assignments_default_to_empty_and_parse_dates():
+    assert _prior_problem([]).prior_assignments == []
+    p = _prior_problem([{"employee_id": "E1", "date": "2026-12-06", "shift_id": "day"}])
+    assert p.prior_assignments[0].employee_id == "E1"
+    assert p.prior_assignments[0].date == date(2026, 12, 6)
+    assert p.prior_assignments[0].shift_id == "day"
+
+
+def test_prior_assignment_unknown_employee_is_error():
+    p = _prior_problem([{"employee_id": "GHOST", "date": "2026-12-06", "shift_id": "day"}])
+    report = validate_problem(p)
+    assert not report.ok
+    assert any(i.code == "PRIOR_UNKNOWN_EMPLOYEE" for i in report.issues)
+
+
+def test_prior_assignment_unknown_shift_is_error():
+    p = _prior_problem([{"employee_id": "E1", "date": "2026-12-06", "shift_id": "ghost"}])
+    report = validate_problem(p)
+    assert not report.ok
+    assert any(i.code == "PRIOR_UNKNOWN_SHIFT" for i in report.issues)
+
+
+@pytest.mark.parametrize("day", ["2026-12-07", "2026-12-09"])
+def test_prior_assignment_must_be_before_horizon(day):
+    p = _prior_problem([{"employee_id": "E1", "date": day, "shift_id": "day"}])
+    report = validate_problem(p)
+    assert not report.ok
+    assert any(i.code == "PRIOR_DATE_IN_HORIZON" for i in report.issues)
+
+
+def test_valid_prior_assignment_has_no_prior_issues():
+    p = _prior_problem([{"employee_id": "E1", "date": "2026-12-06", "shift_id": "day"}])
+    report = validate_problem(p)
+    assert report.ok
+    assert not any(i.code.startswith("PRIOR_") for i in report.issues)
 
 
 def test_coverage_params_accept_min_by_shift():

@@ -227,6 +227,41 @@ def _fairness_history_refs(problem: ScheduleProblem) -> list[Issue]:
     return issues
 
 
+def _prior_assignments(problem: ScheduleProblem) -> list[Issue]:
+    issues: list[Issue] = []
+    employee_ids = {e.id for e in problem.employees}
+    shift_ids = {s.id for s in problem.shifts}
+    for idx, a in enumerate(problem.prior_assignments):
+        if a.employee_id not in employee_ids:
+            issues.append(
+                Issue(
+                    code="PRIOR_UNKNOWN_EMPLOYEE",
+                    severity="error",
+                    message=f"历史排班引用了不存在的员工：{a.employee_id}",
+                    path=f"prior_assignments[{idx}].employee_id",
+                )
+            )
+        if a.shift_id not in shift_ids:
+            issues.append(
+                Issue(
+                    code="PRIOR_UNKNOWN_SHIFT",
+                    severity="error",
+                    message=f"历史排班引用了不存在的班次：{a.shift_id}",
+                    path=f"prior_assignments[{idx}].shift_id",
+                )
+            )
+        if a.date >= problem.horizon.start:
+            issues.append(
+                Issue(
+                    code="PRIOR_DATE_IN_HORIZON",
+                    severity="error",
+                    message=(f"历史排班日期 {a.date} 必须早于 horizon 开始日 {problem.horizon.start}"),
+                    path=f"prior_assignments[{idx}].date",
+                )
+            )
+    return issues
+
+
 def validate_problem(problem: ScheduleProblem) -> ValidationReport:
     syntax = validate_syntax(problem)
     if not syntax.ok:
@@ -240,6 +275,7 @@ def validate_problem(problem: ScheduleProblem) -> ValidationReport:
         + _coverage_shift_refs(problem)
         + _interval_coverage(problem)
         + _fairness_history_refs(problem)
+        + _prior_assignments(problem)
     )
     total_demand_hours, interval_demand_hours = _demand_hours(problem)
     stats = {

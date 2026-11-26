@@ -157,6 +157,16 @@ class ConstraintViolation(BaseModel):
     details: dict[str, Any] = Field(default_factory=dict)
 
 
+class PriorAssignment(BaseModel):
+    """上一周期的排班记录（只读历史），用于跨周期休息与连续工作天数约束。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    employee_id: str
+    date: date
+    shift_id: str
+
+
 class ScheduleProblem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -167,6 +177,7 @@ class ScheduleProblem(BaseModel):
     employees: list[Employee]
     constraints: list[Constraint]
     demand_intervals: list[DemandInterval] = Field(default_factory=list)
+    prior_assignments: list[PriorAssignment] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _unique_ids(self) -> "ScheduleProblem":
