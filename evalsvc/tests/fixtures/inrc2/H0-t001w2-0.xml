@@ -1,0 +1,24 @@
+<History>
+    <Week>0</Week>
+    <Scenario>t001w2</Scenario>
+    <NursesHistory>
+        <NurseHistory>
+            <Nurse>N1</Nurse>
+            <NumberOfAssignments>0</NumberOfAssignments>
+            <NumberOfWorkingWeekends>0</NumberOfWorkingWeekends>
+            <LastAssignedShiftType>Night</LastAssignedShiftType>
+            <NumberOfConsecutiveAssignments>1</NumberOfConsecutiveAssignments>
+            <NumberOfConsecutiveWorkingDays>3</NumberOfConsecutiveWorkingDays>
+            <NumberOfConsecutiveDaysOff>0</NumberOfConsecutiveDaysOff>
+        </NurseHistory>
+        <NurseHistory>
+            <Nurse>N2</Nurse>
+            <NumberOfAssignments>0</NumberOfAssignments>
+            <NumberOfWorkingWeekends>0</NumberOfWorkingWeekends>
+            <LastAssignedShiftType>None</LastAssignedShiftType>
+            <NumberOfConsecutiveAssignments>0</NumberOfConsecutiveAssignments>
+            <NumberOfConsecutiveWorkingDays>0</NumberOfConsecutiveWorkingDays>
+            <NumberOfConsecutiveDaysOff>2</NumberOfConsecutiveDaysOff>
+        </NurseHistory>
+    </NursesHistory>
+</History>

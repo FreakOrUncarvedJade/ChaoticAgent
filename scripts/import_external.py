@@ -1,12 +1,14 @@
-"""外部数据集导入：NSPLib ``.nsp`` → ``ScheduleProblem`` JSON，可选直接上传到数据服务。
+"""外部数据集导入：NSPLib ``.nsp`` / INRC-II XML → ``ScheduleProblem`` JSON，可选上传。
 
 示例::
 
     .\\.venv\\Scripts\\python.exe scripts\\import_external.py ^
-        --input data\\external\\nsp\\extracted\\N25_1.nsp --start 2026-12-07 ^
+        --format nsp --input data\\external\\nsp\\extracted\\N25_1.nsp --start 2026-12-07 ^
         --output artifacts\\nsp_n25.json --upload --name "NSPLib n025"
 
-当前仅支持 NSPLib（``--format nsp``）；INRC-II 将在后续任务加入。
+    .\\.venv\\Scripts\\python.exe scripts\\import_external.py ^
+        --format inrc2 --input data\\external\\inrc2\\extracted\\n005w4 --start 2026-12-07 ^
+        --output artifacts\\inrc2_n005w4.json --upload --name "INRC-II n005w4"
 """
 
 import argparse
@@ -16,13 +18,18 @@ from pathlib import Path
 
 import httpx
 
-from evalsvc.importers.nsp import load_nsp, to_schedule_problem
+from evalsvc.importers.inrc2 import load_inrc2
+from evalsvc.importers.inrc2 import to_schedule_problem as inrc2_problem
+from evalsvc.importers.nsp import load_nsp
+from evalsvc.importers.nsp import to_schedule_problem as nsp_problem
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Import external datasets into ScheduleProblem JSON")
-    parser.add_argument("--format", choices=["nsp"], default="nsp")
-    parser.add_argument("--input", required=True, type=Path, help="NSPLib .nsp 文件路径")
+    parser.add_argument("--format", choices=["nsp", "inrc2"], default="nsp")
+    parser.add_argument(
+        "--input", required=True, type=Path, help=".nsp 文件，或含 Sc-/WD-/H0- XML 的实例目录"
+    )
     parser.add_argument("--start", required=True, help="horizon 起始日期 YYYY-MM-DD")
     parser.add_argument("--output", type=Path, help="输出 JSON 路径；省略时打印到 stdout")
     parser.add_argument("--upload", action="store_true", help="上传到数据服务 /v1/scenarios")
@@ -30,13 +37,24 @@ def main() -> int:
     parser.add_argument("--name", help="上传时的场景名称（--upload 必填）")
     args = parser.parse_args()
 
-    instance = load_nsp(args.input)
-    problem = to_schedule_problem(instance, start=date.fromisoformat(args.start))
+    start = date.fromisoformat(args.start)
+    if args.format == "inrc2":
+        instance = load_inrc2(args.input)
+        problem = inrc2_problem(instance, start=start)
+        scenario = instance.scenario
+        summary = (
+            f"{scenario.name}: {len(scenario.nurses)} nurses, {scenario.weeks} weeks, "
+            f"{len(problem.demand_intervals)} demand intervals"
+        )
+    else:
+        instance = load_nsp(args.input)
+        problem = nsp_problem(instance, start=start)
+        summary = (
+            f"{args.input}: {instance.nurses} nurses, {instance.days} days, "
+            f"{instance.total_required} required shifts"
+        )
+
     payload = problem.model_dump(mode="json")
-    summary = (
-        f"{args.input}: {instance.nurses} nurses, {instance.days} days, "
-        f"{instance.total_required} required shifts"
-    )
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")

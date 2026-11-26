@@ -132,6 +132,41 @@ def test_consecutive_same_shift_max_penalizes_repeated_shift():
     assert result.objective == 100
 
 
+def test_consecutive_same_shift_groups_shift_ids_as_one_type():
+    """INRC-II 的班次类型被导入成多个技能克隆，连续计数必须按类型聚合。"""
+    p = _problem(
+        days=3,
+        constraints=[
+            {"type": "coverage", "level": "hard"},
+            {
+                "type": "consecutive_same_shift",
+                "level": "soft",
+                "weight": 1,
+                "params": {"max": 2, "shift_ids": ["night_a", "night_b"]},
+            },
+        ],
+        shifts=[
+            {
+                "id": "night_a",
+                "start": "20:00",
+                "end": "04:00",
+                "demand": 0,
+                "demand_by_weekday": {0: 1, 2: 1},
+            },
+            {
+                "id": "night_b",
+                "start": "20:00",
+                "end": "04:00",
+                "demand": 0,
+                "demand_by_weekday": {1: 1},
+            },
+        ],
+    )
+    result = solve(p, time_limit_s=5)
+    # nights 交替 a/b/a，按类型聚合后是连续 3 天，max=2 → 超出 1
+    assert result.objective == 100
+
+
 def test_count_bounds_penalize_excess_assignments():
     p = _problem(
         days=4,
