@@ -36,6 +36,21 @@ def test_horizon_days_must_be_positive():
         Horizon(start=date(2026, 12, 7), days=0)
 
 
+def test_band_params_reject_inverted_band():
+    with pytest.raises(PydanticValidationError):
+        Constraint(type="consecutive_workdays", level="soft", params={"min": 5, "max": 3})
+
+
+def test_band_params_reject_negative_prior_runs():
+    with pytest.raises(PydanticValidationError):
+        Constraint(type="consecutive_days_off", level="soft", params={"prior_runs": {"E1": -1}})
+
+
+def test_weekend_params_reject_invalid_days():
+    with pytest.raises(PydanticValidationError):
+        Constraint(type="complete_weekend", level="soft", params={"days": [5]})
+
+
 def test_preferences_wanted_fields_default_to_empty():
     emp = Employee(id="E1", skills=["L1"])
     assert emp.preferences.wanted_shifts == []

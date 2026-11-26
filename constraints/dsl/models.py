@@ -89,6 +89,8 @@ class DemandInterval(BaseModel):
     arrivals: float | None = Field(default=None, ge=0)
     # 该需求只统计“要求此技能”的班次；缺省表示不区分技能，不改变既有行为
     skill: str | None = None
+    # 理想人数（软目标，不限制超员）；缺省表示不产生覆盖缺口目标
+    optimal_agents: int | None = Field(default=None, ge=0)
 
     @field_validator("start", "end")
     @classmethod
@@ -106,6 +108,8 @@ class DemandInterval(BaseModel):
             raise ValueError("需求区间开始时间必须早于结束时间")
         if self.max_agents is not None and self.max_agents < self.agents_required:
             raise ValueError("max_agents 不能小于 agents_required")
+        if self.optimal_agents is not None and self.optimal_agents < self.agents_required:
+            raise ValueError("optimal_agents 不能小于 agents_required")
         return self
 
 
@@ -137,8 +141,9 @@ class Employee(BaseModel):
     id: str
     skills: list[str] = Field(default_factory=list)
     hourly_cost: float = Field(default=0.0, ge=0)
-    max_weekly_hours: float = Field(default=40, ge=0, le=168)
-    min_weekly_hours: float = Field(default=0, ge=0, le=168)
+    # 工时上下限按整个 horizon 累计（最长 56 天），因此上限放到 56×24h
+    max_weekly_hours: float = Field(default=40, ge=0, le=1344)
+    min_weekly_hours: float = Field(default=0, ge=0, le=1344)
     preferences: Preferences = Field(default_factory=Preferences)
     unavailable: list[date] = Field(default_factory=list)
 

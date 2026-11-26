@@ -18,11 +18,14 @@ from pydantic import BaseModel, Field
 
 from constraints.dsl.models import ScheduleProblem, shift_hours
 from solver.model import Assignment, SolveContext, is_night_shift
+from solver.soft import collect_soft_terms
 
 COST_SCALE = 1
 FAIRNESS_SCALE = 500
 PREFERENCE_SCALE = 100
 MIN_HOURS_SCALE = 200
+# 软约束（INRC-II 契约类）每个违规单位的目标分：乘以约束自身权重
+SOFT_SCALE = 100
 # 每改动一个“员工×日期×班次”折算的目标分：约为一个 8 小时班次成本的四分之一，
 # 既能显著减少无谓改动，又不会为了保留旧表而接受明显更贵的排班。
 STABILITY_SCALE = 5000
@@ -34,6 +37,7 @@ class ObjectiveWeights(BaseModel):
     preference: float = Field(default=1.0, ge=0)
     min_hours: float = Field(default=1.0, ge=0)
     stability: float = Field(default=1.0, ge=0)
+    soft: float = Field(default=1.0, ge=0)
 
 
 def _to_int(value: float, label: str) -> int:
@@ -198,6 +202,15 @@ def add_objective(
         if pref_terms:
             terms.append(sum(pref_terms) * _to_int(pref_weight, "preference"))
     scales["preference"] = pref_weight
+
+    # 契约类软约束（覆盖缺口、连续天数、周末、班次数）：每违规单位 = SOFT_SCALE × 约束权重
+    soft_unit = _to_int(weights.soft * SOFT_SCALE, "soft")
+    if soft_unit > 0:
+        groups = collect_soft_terms(ctx, soft_unit)
+        soft_terms = [expr for group in groups.values() for expr in group]
+        if soft_terms:
+            terms.append(sum(soft_terms))
+    scales["soft"] = weights.soft * SOFT_SCALE
 
     # 最低工时：目标工时取 max(员工字段, soft min_weekly_hours 约束)，以 0.01 小时为单位
     min_weight = weights.min_hours * _soft_weight(ctx, "min_weekly_hours", 1.0) * MIN_HOURS_SCALE
