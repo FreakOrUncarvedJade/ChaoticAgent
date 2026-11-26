@@ -38,6 +38,42 @@ async def test_hard_wording_maps_to_hard_constraint():
     assert rest.level == "hard" and rest.params["min_hours"] == 12
 
 
+async def test_flat_params_and_id_echo_do_not_trigger_rule_fallback():
+    """真实模型常回显班次 id 并把参数平铺，必须仍按 LLM 结果（confidence 0.75）落地。"""
+    base = load_template("call_center")
+    llm = MockLlm(
+        {
+            "shifts": ["morning", "evening"],
+            "employees": ["E01"],
+            "constraints": [
+                {"type": "coverage", "level": "hard", "shift": "morning", "min": 4},
+                {"type": "max_weekly_hours", "level": "hard", "max": 40},
+                {"type": "rest_between_shifts", "level": "hard", "min": 11},
+            ],
+            "notes": "真实模型返回形状",
+        }
+    )
+    outcome = await parse_requirement(
+        "工作日早班至少 4 人，每名员工每周不超过 40 小时，班间至少休息 11 小时", base, llm
+    )
+    assert outcome.confidence == 0.75
+    assert len(outcome.problem.shifts) == len(base.shifts)
+    rest = next(c for c in outcome.problem.constraints if c.type == "rest_between_shifts")
+    hours = next(c for c in outcome.problem.constraints if c.type == "max_weekly_hours")
+    assert rest.params["min_hours"] == 11
+    assert hours.params["hours"] == 40
+    assert not any("规则" in c for c in outcome.clarifications)
+
+
+async def test_unknown_constraint_type_is_dropped_with_clarification():
+    base = load_template("call_center")
+    llm = MockLlm({"constraints": [{"type": "no_such_rule", "level": "hard"}]})
+    outcome = await parse_requirement("随便排", base, llm)
+    assert outcome.confidence == 0.75
+    assert all(c.type != "no_such_rule" for c in outcome.problem.constraints)
+    assert any("不支持的约束类型" in c for c in outcome.clarifications)
+
+
 async def test_unknown_shift_reference_produces_clarification():
     base = load_template("call_center")
     llm = MockLlm(
