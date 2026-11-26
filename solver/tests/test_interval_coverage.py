@@ -262,6 +262,25 @@ def test_verify_reports_interval_overstaffing():
     }
 
 
+def test_zero_required_interval_cap_forbids_staffing():
+    """agents_required=0 且 max_agents=0 的区间必须把该班次人数压到 0（导入零需求班次时使用）。"""
+    from ortools.sat.python import cp_model
+
+    p = _problem(
+        shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 0}],
+        employees=_employees(3),
+        intervals=[{"weekday": 0, "start": "08:00", "end": "10:00", "agents_required": 0, "max_agents": 0}],
+        days=1,
+    )
+    ctx = build_model(p)
+    add_hard_constraints(ctx)
+    ctx.model.Maximize(sum(ctx.x.values()))
+    solver = cp_model.CpSolver()
+    solver.parameters.num_search_workers = 1
+    assert solver.Solve(ctx.model) == cp_model.OPTIMAL
+    assert sum(solver.Value(var) for var in ctx.x.values()) == 0
+
+
 def test_interval_coverage_adds_one_constraint_per_distinct_covering_group():
     intervals = [
         {

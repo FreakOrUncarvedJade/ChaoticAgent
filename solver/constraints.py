@@ -65,13 +65,20 @@ def interval_caps(problem: ScheduleProblem, day: date) -> dict[frozenset[tuple[d
 
 
 def _add_interval_coverage(ctx: SolveContext) -> None:
-    """时间片覆盖：每个 30 分钟区间由完整包含它的班次（含前一天跨零点班次）满足。"""
+    """时间片覆盖：每个 30 分钟区间由完整包含它的班次（含前一天跨零点班次）满足。
+
+    上界单独成组：``agents_required=0 & max_agents=0`` 的区间不会有下界需求，
+    但仍必须禁止往该班次排人（导入零需求班次时依赖这一点）。
+    """
     for day in ctx.dates:
+        requirements = interval_requirements(ctx.problem, day)
         caps = interval_caps(ctx.problem, day)
-        for covering, required in interval_requirements(ctx.problem, day).items():
+        for covering in {*requirements, *caps}:
             # 空集合时 sum([]) >= required 退化为 Add(False)，即该区间不可覆盖 → 不可行
             variables = [v for key in covering for v in ctx.shift_vars(*key)]
-            ctx.model.Add(sum(variables) >= required)
+            required = requirements.get(covering, 0)
+            if required > 0:
+                ctx.model.Add(sum(variables) >= required)
             cap = caps.get(covering)
             if cap is not None:
                 ctx.model.Add(sum(variables) <= cap)

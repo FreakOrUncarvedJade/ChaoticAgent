@@ -14,3 +14,5 @@ dist/
 *.sqlite3
 .idea/
 build/
+# 外部基准数据集（NSPLib 等）：体积大、可重新下载，不入库
+data/external/
