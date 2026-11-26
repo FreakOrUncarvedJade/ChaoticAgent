@@ -239,8 +239,27 @@ def apply_patch(base: ScheduleProblem, patch: ParsePatch) -> tuple[ScheduleProbl
         )
     if not constraints:
         constraints = base.constraints
+    else:
+        constraints = _merge_constraints(constraints, base.constraints)
     problem = base.model_copy(update={"shifts": shifts, "employees": employees, "constraints": constraints})
     return problem, clarifications
+
+
+def _merge_constraints(patched: list, base: list) -> list:
+    """约束按类型合并：patch 里出现的类型整体替换，未出现的沿用基线。
+
+    与提示词“只输出需要修改的内容”一致：用户没提的模板软目标（公平/偏好/最低工时）必须保留，
+    否则真实链路里每轮解析都会把模板策略清空。需求曲线注入的区间覆盖是系统输入，始终保留。
+    """
+    patched_types = {c.type for c in patched}
+    injected = [c for c in base if c.type == "coverage" and c.params.get("source") == "interval_demand"]
+    kept = [
+        c
+        for c in base
+        if c.type not in patched_types
+        and not (c.type == "coverage" and c.params.get("source") == "interval_demand")
+    ]
+    return [*kept, *patched, *injected]
 
 
 async def parse_requirement(text: str, base: ScheduleProblem, llm: LlmClient) -> ParseOutcome:

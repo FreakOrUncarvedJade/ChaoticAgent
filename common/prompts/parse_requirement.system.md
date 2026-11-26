@@ -14,3 +14,5 @@
 4. constraints 只能使用已有类型：coverage, rest_between_shifts, max_weekly_hours, min_weekly_hours,
    max_consecutive_days, max_one_shift_per_day, skill_match, fairness, preference_satisfaction, required_day_off。
 5. 不要编造员工 id 或班次 id；只能引用输入中已存在的。
+6. 时间信息不是人数：只说“8 点到 22 点需要覆盖/营业”时，只代表覆盖时段，min_by_shift 必须留空 {};
+   只有原文明确出现“每班 N 人 / 至少 N 人 / 需要 N 个人”这类人数表述时，才能填写人数。

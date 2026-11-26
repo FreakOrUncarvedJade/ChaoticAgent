@@ -1,5 +1,6 @@
 from common.llm import MockLlm
 from common.prompts import load_prompt
+from constraints.dsl.models import Constraint, DemandInterval
 from constraints.dsl.templates import load_template
 from orchestrator.parse import parse_requirement
 
@@ -206,3 +207,36 @@ async def test_coverage_phrase_does_not_trigger_headcount_warning():
     llm = MockLlm({"constraints": [{"type": "coverage", "level": "hard"}]})
     outcome = await parse_requirement("每班至少 3 人", base, llm)
     assert not any("人员" in c for c in outcome.clarifications)
+
+
+async def test_demand_curve_interval_coverage_survives_parse():
+    """需求曲线注入的区间覆盖不能被需求 patch 挤掉，否则真实链路里曲线静默失效。"""
+    base = load_template("call_center")
+    with_curve = base.model_copy(
+        update={
+            "demand_intervals": [
+                DemandInterval(weekday=0, start="08:00", end="08:30", agents_required=3)
+            ],
+            "constraints": [
+                *base.constraints,
+                Constraint(type="coverage", level="hard", params={"source": "interval_demand"}),
+            ],
+        }
+    )
+    llm = MockLlm({"constraints": [{"type": "coverage", "level": "hard", "shift": "morning", "min": 4}]})
+    outcome = await parse_requirement("早班至少 4 人", with_curve, llm)
+    coverages = [c for c in outcome.problem.constraints if c.type == "coverage"]
+    assert any(c.params.get("source") == "interval_demand" for c in coverages)
+    assert any(c.params.get("min_by_shift") == {"morning": 4} for c in coverages)
+
+
+async def test_unspecified_constraint_types_keep_template_defaults():
+    """用户没提的约束类型沿用模板：模板的软公平/偏好不能被一次解析清空。"""
+    base = load_template("call_center")
+    base_soft = {c.type for c in base.constraints if c.level == "soft"}
+    llm = MockLlm({"constraints": [{"type": "coverage", "level": "hard", "shift": "morning", "min": 4}]})
+    outcome = await parse_requirement("早班至少 4 人", base, llm)
+    kept_soft = {c.type for c in outcome.problem.constraints if c.level == "soft"}
+    assert base_soft <= kept_soft
+    # 提到过的类型仍以 patch 为准（不叠加出重复 coverage）
+    assert sum(1 for c in outcome.problem.constraints if c.type == "coverage") == 1
