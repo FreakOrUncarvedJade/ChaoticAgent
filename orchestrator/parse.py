@@ -202,6 +202,32 @@ def _materialize_constraints(drafts: list[ConstraintDraft]) -> tuple[list[Constr
     return constraints, dropped
 
 
+def _has_positive_shift_demand(problem: ScheduleProblem) -> bool:
+    return any(problem.demand_for(shift, day) > 0 for shift in problem.shifts for day in problem.dates())
+
+
+def _drop_noop_shift_coverage(constraints: list[Constraint], base: ScheduleProblem) -> list[Constraint]:
+    """有 interval coverage 且模板班次需求全为 0 时，丢弃模型回显的空 shift_demand 覆盖。
+
+    这类覆盖不携带任何人头信息，但求解器会把 demand<=0 的班次人数压到 0，
+    与时间片覆盖互斥（NSPLib 真实会话已复现：空的 shift_demand 覆盖导致整体不可行）。
+    """
+    has_interval = any(
+        c.type == "coverage" and c.params.get("source") == "interval_demand" for c in constraints
+    )
+    if not has_interval or _has_positive_shift_demand(base):
+        return constraints
+    return [
+        c
+        for c in constraints
+        if not (
+            c.type == "coverage"
+            and c.params.get("source", "shift_demand") == "shift_demand"
+            and not c.params.get("min_by_shift")
+        )
+    ]
+
+
 def apply_patch(base: ScheduleProblem, patch: ParsePatch) -> tuple[ScheduleProblem, list[str]]:
     """把 LLM 草案合并进基线场景。
 
@@ -251,6 +277,7 @@ def apply_patch(base: ScheduleProblem, patch: ParsePatch) -> tuple[ScheduleProbl
         constraints = base.constraints
     else:
         constraints = _merge_constraints(constraints, base.constraints)
+    constraints = _drop_noop_shift_coverage(constraints, base)
     problem = base.model_copy(update={"shifts": shifts, "employees": employees, "constraints": constraints})
     return problem, clarifications
 

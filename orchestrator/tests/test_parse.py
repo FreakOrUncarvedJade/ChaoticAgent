@@ -1,6 +1,6 @@
 from common.llm import MockLlm
 from common.prompts import load_prompt
-from constraints.dsl.models import Constraint, DemandInterval
+from constraints.dsl.models import Constraint, DemandInterval, ScheduleProblem
 from constraints.dsl.templates import load_template
 from orchestrator.parse import parse_requirement
 
@@ -63,6 +63,37 @@ async def test_requirement_without_headcount_leaves_min_by_shift_empty():
     outcome = await parse_requirement("夜班尽量平均", base, llm)
     # 未提人数时允许出现空字典（模型默认值），但绝不能带上任何班次人数
     assert all(not c.params.get("min_by_shift") for c in outcome.problem.constraints if c.type == "coverage")
+
+
+async def test_redundant_shift_coverage_does_not_disable_interval_coverage():
+    """外部导入场景只有时间片需求；模型回一个空的 shift_demand 覆盖不应把排班清零。"""
+    base = ScheduleProblem.model_validate(
+        {
+            "template": "nsp",
+            "horizon": {"start": "2026-12-07", "days": 1},
+            "shifts": [{"id": "S1", "start": "07:00", "end": "15:00", "demand": 0}],
+            "employees": [{"id": "N1"}],
+            "constraints": [
+                {"type": "coverage", "level": "hard", "params": {"source": "interval_demand"}},
+                {"type": "rest_between_shifts", "level": "hard"},
+            ],
+            "demand_intervals": [
+                {"date": "2026-12-07", "start": "07:00", "end": "15:00", "agents_required": 1}
+            ],
+        }
+    )
+    llm = MockLlm(
+        {
+            "constraints": [
+                {"type": "coverage", "level": "hard"},
+                {"type": "rest_between_shifts", "level": "hard", "params": {"min_hours": 11}},
+            ]
+        }
+    )
+    outcome = await parse_requirement("每天班次都要满足给定人数，班间至少休息 11 小时", base, llm)
+    coverages = [c for c in outcome.problem.constraints if c.type == "coverage"]
+    assert len(coverages) == 1
+    assert coverages[0].params["source"] == "interval_demand"
 
 
 async def test_outcome_carries_prompt_version():
