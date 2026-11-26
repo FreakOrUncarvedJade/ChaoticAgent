@@ -4,7 +4,7 @@ import httpx
 import pytest
 from httpx import ASGITransport
 
-from ssa.common.jobs import create_job, finish_job
+from ssa.common.jobs import create_job, fail_job, finish_job
 from ssa.common.models import ScheduleSession
 from ssa.orchestrator import service
 from ssa.orchestrator.service import app
@@ -50,9 +50,7 @@ async def test_review_rejects_bad_decision(client):
 
 
 async def test_review_clears_pending_gate(client, session):
-    created = await client.post(
-        "/v1/sessions", json={"requirement_text": "x", "template": "call_center"}
-    )
+    created = await client.post("/v1/sessions", json={"requirement_text": "x", "template": "call_center"})
     session_id = created.json()["session_id"]
     first_job_id = created.json()["job_id"]
     record = await session.get(ScheduleSession, session_id)
@@ -71,6 +69,27 @@ async def test_review_clears_pending_gate(client, session):
     refreshed = await session.get(ScheduleSession, session_id, populate_existing=True)
     assert refreshed.latest_job_id == new_job_id
     assert refreshed.latest_job_id != first_job_id
+
+
+async def test_infeasible_job_error_details_surface_in_session(client, session):
+    created = await client.post(
+        "/v1/sessions", json={"requirement_text": "需求翻十倍", "template": "call_center"}
+    )
+    session_id = created.json()["session_id"]
+    job_id = created.json()["job_id"]
+    await fail_job(
+        session,
+        job_id,
+        "infeasible",
+        "约束不可行，无法生成排班",
+        {"conflict_indices": [1, 3], "messages": ["覆盖不足"]},
+    )
+
+    detail = (await client.get(f"/v1/sessions/{session_id}")).json()
+    assert detail["status"] == "failed"
+    assert detail["error"]["code"] == "infeasible"
+    assert detail["error"]["message"] == "约束不可行，无法生成排班"
+    assert detail["error"]["details"]["conflict_indices"] == [1, 3]
 
 
 async def test_sse_stream_ends_on_terminal_job(session, monkeypatch):

@@ -126,7 +126,9 @@ def add_objective(ctx: SolveContext, weights: ObjectiveWeights) -> dict[str, flo
         soft_target = _soft_min_hours(ctx)
         deficits = []
         for emp in ctx.problem.employees:
-            target = max(emp.min_weekly_hours, soft_target) if soft_target is not None else emp.min_weekly_hours
+            target = (
+                max(emp.min_weekly_hours, soft_target) if soft_target is not None else emp.min_weekly_hours
+            )
             if target <= 0:
                 continue
             hours_terms = [

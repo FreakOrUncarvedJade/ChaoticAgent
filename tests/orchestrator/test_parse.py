@@ -8,7 +8,12 @@ async def test_soft_wording_maps_to_soft_constraint():
     llm = MockLlm(
         {
             "constraints": [
-                {"type": "fairness", "level": "soft", "weight": 8, "params": {"metric": "night_shift_variance"}},
+                {
+                    "type": "fairness",
+                    "level": "soft",
+                    "weight": 8,
+                    "params": {"metric": "night_shift_variance"},
+                },
             ],
             "notes": "用户希望夜班尽量平均",
         }
@@ -88,7 +93,12 @@ async def test_soft_wording_forces_soft_even_if_llm_says_hard():
     llm = MockLlm(
         {
             "constraints": [
-                {"type": "fairness", "level": "hard", "weight": 1, "params": {"metric": "night_shift_variance"}},
+                {
+                    "type": "fairness",
+                    "level": "hard",
+                    "weight": 1,
+                    "params": {"metric": "night_shift_variance"},
+                },
             ]
         }
     )

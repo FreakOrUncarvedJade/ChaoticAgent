@@ -88,7 +88,10 @@ def explain(problem: ScheduleProblem, result: SolveResult) -> Explanation:
         summary=summary,
         binding=_binding(problem, result.assignments),
         per_employee=_employee_lines(problem, result.assignments),
-        cost={"total": result.metrics.get("cost", 0.0), "total_hours": result.metrics.get("total_hours", 0.0)},
+        cost={
+            "total": result.metrics.get("cost", 0.0),
+            "total_hours": result.metrics.get("total_hours", 0.0),
+        },
         fairness={
             "night_variance": result.metrics.get("night_variance", 0.0),
             "weekend_variance": result.metrics.get("weekend_variance", 0.0),

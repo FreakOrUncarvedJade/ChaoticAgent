@@ -61,9 +61,7 @@ async def healthz() -> dict:
 
 
 @app.post("/v1/eval-jobs", status_code=202)
-async def create_eval_job(
-    body: EvalRequest, session: Annotated[AsyncSession, Depends(get_session)]
-) -> dict:
+async def create_eval_job(body: EvalRequest, session: Annotated[AsyncSession, Depends(get_session)]) -> dict:
     job, _ = await create_job(
         session,
         kind="eval",

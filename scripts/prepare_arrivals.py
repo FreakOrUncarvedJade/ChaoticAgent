@@ -1,8 +1,8 @@
-# -*- coding: utf-8 -*-
 """把公开的模拟呼叫中心通话记录聚合成 30 分钟到达量，供排班需求曲线使用。
 
 数据源：Kaggle「Call Centre Queue Simulation」（模拟数据，仅作补充与压力测试）。
 """
+
 from pathlib import Path
 
 import pandas as pd

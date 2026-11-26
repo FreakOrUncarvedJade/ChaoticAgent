@@ -25,9 +25,7 @@ class MockLlm:
             raise ValueError("MockLlm 至少需要一条预设响应")
         self.calls: list[tuple[str, str]] = []
 
-    async def complete_json(
-        self, *, system: str, user: str, schema: type[T], temperature: float = 0
-    ) -> T:
+    async def complete_json(self, *, system: str, user: str, schema: type[T], temperature: float = 0) -> T:
         self.calls.append((system, user))
         payload = self._responses.pop(0) if len(self._responses) > 1 else self._responses[0]
         return schema.model_validate(payload)
@@ -51,9 +49,7 @@ class OpenAiLlm:
         self.provider = provider
         self._client = client
 
-    async def complete_json(
-        self, *, system: str, user: str, schema: type[T], temperature: float = 0
-    ) -> T:
+    async def complete_json(self, *, system: str, user: str, schema: type[T], temperature: float = 0) -> T:
         body: dict[str, Any] = {
             "model": self.model,
             "temperature": temperature,
@@ -103,9 +99,7 @@ class OpenAiLlm:
                 TypeError,
                 IndexError,
             ) as exc:
-                last_error = LlmParseError(
-                    "LLM 返回内容无法解析为期望结构", details={"error": str(exc)}
-                )
+                last_error = LlmParseError("LLM 返回内容无法解析为期望结构", details={"error": str(exc)})
             except (httpx.TimeoutException, httpx.TransportError) as exc:
                 last_error = LlmError("LLM 请求超时或网络错误", details={"error": str(exc)})
             if attempt < 2:

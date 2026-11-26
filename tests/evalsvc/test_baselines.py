@@ -72,11 +72,15 @@ def test_cp_sat_has_zero_hard_violations():
 
 
 def test_llm_baseline_drops_invalid_references():
-    llm = MockLlm({"assignments": [
-        {"employee_id": "A", "date": "2026-12-07", "shift_id": "day"},
-        {"employee_id": "GHOST", "date": "2026-12-07", "shift_id": "day"},
-        {"employee_id": "B", "date": "2026-12-09", "shift_id": "day"},
-    ]})
+    llm = MockLlm(
+        {
+            "assignments": [
+                {"employee_id": "A", "date": "2026-12-07", "shift_id": "day"},
+                {"employee_id": "GHOST", "date": "2026-12-07", "shift_id": "day"},
+                {"employee_id": "B", "date": "2026-12-09", "shift_id": "day"},
+            ]
+        }
+    )
     assignments = llm_schedule(problem(), llm)
     assert len(assignments) == 1
 

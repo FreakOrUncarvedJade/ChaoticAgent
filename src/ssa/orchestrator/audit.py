@@ -10,7 +10,9 @@ class AuditRepo:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def publish(self, session_id: str, problem: dict, solution: dict, explanation: dict, actor: str) -> int:
+    async def publish(
+        self, session_id: str, problem: dict, solution: dict, explanation: dict, actor: str
+    ) -> int:
         current = await self.session.scalar(
             select(func.max(ArtifactVersion.version)).where(
                 ArtifactVersion.session_id == session_id, ArtifactVersion.kind == "schedule"

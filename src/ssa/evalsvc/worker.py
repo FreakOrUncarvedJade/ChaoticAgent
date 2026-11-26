@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ssa.common.config import get_settings
 from ssa.common.db import get_session
 from ssa.common.jobs import (
     TERMINAL,
@@ -24,7 +25,7 @@ from ssa.common.llm import build_llm
 from ssa.constraints.dsl.models import ScheduleProblem
 from ssa.evalsvc.ablation import run_ablations, run_rag_ablation
 from ssa.evalsvc.baselines import greedy_schedule, llm_schedule
-from ssa.evalsvc.metrics import compute_metrics
+from ssa.evalsvc.metrics import compute_metrics, feasibility_detection_rate
 from ssa.evalsvc.report import write_report
 from ssa.evalsvc.scenarios import ScenarioSpec, generate_scenario, generate_suite
 from ssa.solver.model import Assignment
@@ -83,7 +84,7 @@ def _error_entry(spec: ScenarioSpec, method: str | None, exc: Exception) -> dict
     }
 
 
-def _summarize(rows: list[dict], errors: list[dict]) -> dict:
+def _summarize(rows: list[dict], errors: list[dict], *, provider: str = "mock") -> dict:
     summary: dict = {
         "scenarios": len({r["scenario_id"] for r in rows}),
         "rows": len(rows),
@@ -97,6 +98,21 @@ def _summarize(rows: list[dict], errors: list[dict]) -> dict:
             "avg_cost": round(sum(r["cost"] for r in subset) / n, 2),
             "avg_solve_time_s": round(sum(r["solve_time_s"] for r in subset) / n, 3),
         }
+    detection = feasibility_detection_rate(rows)
+    summary["feasibility_detection_rate"] = detection
+    # 场景生成只保留“按设计不可行 + 冲突类型”，未保存注入约束的索引，无法计算命中率。
+    summary["conflict_localization_accuracy"] = None
+    # 本次评测没有自然语言需求与标准 DSL 的成对抽取集，任何实数都会是编造。
+    summary["extraction_prf"] = None
+    notes: list[str] = []
+    if detection is None:
+        notes.append("未包含 cp_sat 结果，无法计算不可行场景检出率")
+    notes.append("场景生成未保存注入约束索引，无法计算冲突定位准确率")
+    if provider == "mock":
+        notes.append("mock 无法评估抽取")
+    else:
+        notes.append("抽取评测集未纳入本次评测，extraction_prf 暂为 null")
+    summary["notes"] = notes
     return summary
 
 
@@ -155,7 +171,12 @@ def run_evaluation(
         ablations = run_ablations(specs, time_limit_s=time_limit_s) + run_rag_ablation(
             specs, time_limit_s=time_limit_s
         )
-    return {"rows": rows, "summary": _summarize(rows, errors), "ablations": ablations, "errors": errors}
+    return {
+        "rows": rows,
+        "summary": _summarize(rows, errors, provider=get_settings().llm_provider),
+        "ablations": ablations,
+        "errors": errors,
+    }
 
 
 def _remaining_budget_s(deadline_at: datetime | None) -> float | None:

@@ -67,9 +67,7 @@ def rule_based_patch(text: str, base: ScheduleProblem) -> ParsePatch:
     if "休息" in text:
         match = re.search(r"(\d+)\s*(?:个)?小时", text)
         hours = float(match.group(1)) if match else 11.0
-        constraints.append(
-            Constraint(type="rest_between_shifts", level="hard", params={"min_hours": hours})
-        )
+        constraints.append(Constraint(type="rest_between_shifts", level="hard", params={"min_hours": hours}))
     if "平均" in text or "公平" in text or "均衡" in text:
         constraints.append(
             Constraint(type="fairness", level="soft", weight=5, params={"metric": "night_shift_variance"})
@@ -100,7 +98,9 @@ def apply_patch(base: ScheduleProblem, patch: ParsePatch) -> tuple[ScheduleProbl
     valid_shift_ids = {s.id for s in base.shifts}
     for shift in patch.shifts or []:
         if shift.id not in valid_shift_ids:
-            clarifications.append(f"需求里提到的班次 {shift.id} 不存在，已忽略；可用班次：{sorted(valid_shift_ids)}")
+            clarifications.append(
+                f"需求里提到的班次 {shift.id} 不存在，已忽略；可用班次：{sorted(valid_shift_ids)}"
+            )
     if patch.shifts:
         shifts_by_id = {s.id: s for s in base.shifts}
         for shift in patch.shifts:

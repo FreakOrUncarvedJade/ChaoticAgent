@@ -8,13 +8,17 @@ TEMPLATES = ("call_center", "chain_store", "hospital")
 
 
 def test_same_spec_is_deterministic():
-    spec = ScenarioSpec(scenario_id="s1", template="call_center", size=20, seed=7, feasible=True, conflict=None)
+    spec = ScenarioSpec(
+        scenario_id="s1", template="call_center", size=20, seed=7, feasible=True, conflict=None
+    )
     a, b = generate_scenario(spec), generate_scenario(spec)
     assert a.model_dump() == b.model_dump()
 
 
 def test_feasible_scenario_actually_solvable():
-    spec = ScenarioSpec(scenario_id="s2", template="call_center", size=20, seed=1, feasible=True, conflict=None)
+    spec = ScenarioSpec(
+        scenario_id="s2", template="call_center", size=20, seed=1, feasible=True, conflict=None
+    )
     problem = generate_scenario(spec)
     assert validate_problem(problem).ok
     assert estimate_capacity(problem)["demand_hours"] <= estimate_capacity(problem)["capacity_hours"]
@@ -22,12 +26,16 @@ def test_feasible_scenario_actually_solvable():
 
 
 def test_over_demand_is_rejected_by_precheck():
-    spec = ScenarioSpec(scenario_id="s3", template="call_center", size=20, seed=1, feasible=False, conflict="over_demand")
+    spec = ScenarioSpec(
+        scenario_id="s3", template="call_center", size=20, seed=1, feasible=False, conflict="over_demand"
+    )
     assert validate_problem(generate_scenario(spec)).ok is False
 
 
 def test_rest_conflict_is_infeasible_but_validates():
-    spec = ScenarioSpec(scenario_id="s4", template="chain_store", size=20, seed=2, feasible=False, conflict="rest_conflict")
+    spec = ScenarioSpec(
+        scenario_id="s4", template="chain_store", size=20, seed=2, feasible=False, conflict="rest_conflict"
+    )
     problem = generate_scenario(spec)
     assert validate_problem(problem).ok is True
     assert solve(problem, time_limit_s=10).status == "infeasible"
@@ -47,7 +55,9 @@ def test_default_suite_is_108_unique_specs():
 
 @pytest.mark.parametrize("template", TEMPLATES)
 def test_over_demand_reports_only_capacity_error(template):
-    spec = ScenarioSpec(scenario_id="od", template=template, size=20, seed=1, feasible=False, conflict="over_demand")
+    spec = ScenarioSpec(
+        scenario_id="od", template=template, size=20, seed=1, feasible=False, conflict="over_demand"
+    )
     report = validate_problem(generate_scenario(spec))
     assert report.ok is False
     assert {i.code for i in report.issues if i.severity == "error"} == {"DEMAND_EXCEEDS_CAPACITY"}
@@ -55,7 +65,9 @@ def test_over_demand_reports_only_capacity_error(template):
 
 @pytest.mark.parametrize("template", TEMPLATES)
 def test_skill_gap_reports_only_skill_error(template):
-    spec = ScenarioSpec(scenario_id="sg", template=template, size=20, seed=1, feasible=False, conflict="skill_gap")
+    spec = ScenarioSpec(
+        scenario_id="sg", template=template, size=20, seed=1, feasible=False, conflict="skill_gap"
+    )
     report = validate_problem(generate_scenario(spec))
     assert report.ok is False
     assert {i.code for i in report.issues if i.severity == "error"} == {"SKILL_UNCOVERED"}
@@ -63,7 +75,9 @@ def test_skill_gap_reports_only_skill_error(template):
 
 @pytest.mark.parametrize("template", TEMPLATES)
 def test_rest_conflict_infeasible_on_every_template(template):
-    spec = ScenarioSpec(scenario_id="rc", template=template, size=20, seed=1, feasible=False, conflict="rest_conflict")
+    spec = ScenarioSpec(
+        scenario_id="rc", template=template, size=20, seed=1, feasible=False, conflict="rest_conflict"
+    )
     problem = generate_scenario(spec)
     report = validate_problem(problem)
     assert report.ok is True

@@ -74,7 +74,11 @@ def verify_solution(problem: ScheduleProblem, assignments: list[Assignment]) -> 
                         constraint_index=_ci(problem, "required_day_off"),
                         constraint_type="required_day_off",
                         message=f"{emp.id} 在 {a.date}（星期 {a.date.weekday()}）应休息却被排班",
-                        details={"employee_id": emp.id, "date": a.date.isoformat(), "weekday": a.date.weekday()},
+                        details={
+                            "employee_id": emp.id,
+                            "date": a.date.isoformat(),
+                            "weekday": a.date.weekday(),
+                        },
                     )
                 )
                 break
@@ -129,10 +133,14 @@ def verify_solution(problem: ScheduleProblem, assignments: list[Assignment]) -> 
         minutes_by_emp.setdefault(a.employee_id, []).append((a.date, start, end))
 
     hard_max_hours = [
-        float(c.params["hours"]) for c in problem.constraints if c.type == "max_weekly_hours" and c.level == "hard"
+        float(c.params["hours"])
+        for c in problem.constraints
+        if c.type == "max_weekly_hours" and c.level == "hard"
     ]
     hard_min_hours = [
-        float(c.params["hours"]) for c in problem.constraints if c.type == "min_weekly_hours" and c.level == "hard"
+        float(c.params["hours"])
+        for c in problem.constraints
+        if c.type == "min_weekly_hours" and c.level == "hard"
     ]
     required_min_hours = max(hard_min_hours) if hard_min_hours else None
 

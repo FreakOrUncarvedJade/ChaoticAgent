@@ -19,7 +19,7 @@ def test_all_templates_load_and_have_employees_and_constraints():
 
 def test_overnight_shift_hours_are_positive():
     p = load_template("call_center")
-    evening = p.shift_by_id("evening")   # 16:00-00:00，跨零点
+    evening = p.shift_by_id("evening")  # 16:00-00:00，跨零点
     assert evening.end <= evening.start
     assert shift_hours(evening) == 8.0
 
@@ -27,7 +27,7 @@ def test_overnight_shift_hours_are_positive():
 def test_demand_by_weekday_overrides_default():
     p = load_template("call_center")
     shift = p.shifts[0].model_copy(update={"demand": 3, "demand_by_weekday": {0: 5}})
-    monday = date(2026, 12, 7)   # 周一
+    monday = date(2026, 12, 7)  # 周一
     tuesday = date(2026, 12, 8)
     assert p.demand_for(shift, monday) == 5
     assert p.demand_for(shift, tuesday) == 3

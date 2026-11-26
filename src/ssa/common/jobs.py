@@ -142,7 +142,9 @@ async def finish_job(session: AsyncSession, job_id: str, result: dict) -> None:
     await session.commit()
 
 
-async def fail_job(session: AsyncSession, job_id: str, code: str, message: str, details: dict | None = None) -> None:
+async def fail_job(
+    session: AsyncSession, job_id: str, code: str, message: str, details: dict | None = None
+) -> None:
     await session.execute(
         update(Job)
         .where(Job.id == job_id)
@@ -158,7 +160,9 @@ async def fail_job(session: AsyncSession, job_id: str, code: str, message: str, 
 
 async def _close(session: AsyncSession, job_id: str, status: JobStatus) -> None:
     await session.execute(
-        update(Job).where(Job.id == job_id).values(status=status.value, finished_at=utcnow(), updated_at=utcnow())
+        update(Job)
+        .where(Job.id == job_id)
+        .values(status=status.value, finished_at=utcnow(), updated_at=utcnow())
     )
     await session.commit()
 
@@ -187,7 +191,9 @@ async def request_cancel(session: AsyncSession, job_id: str) -> Job:
     await session.execute(
         update(Job)
         .where(Job.id == job_id)
-        .values(cancel_requested=True, status=JobStatus.CANCELLED.value, updated_at=utcnow(), finished_at=utcnow())
+        .values(
+            cancel_requested=True, status=JobStatus.CANCELLED.value, updated_at=utcnow(), finished_at=utcnow()
+        )
     )
     await session.commit()
     return await get_job(session, job_id)

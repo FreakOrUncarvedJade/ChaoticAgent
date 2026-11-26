@@ -10,7 +10,9 @@ def base_problem():
         {
             "template": "call_center",
             "horizon": {"start": "2026-12-07", "days": 2},
-            "shifts": [{"id": "day", "start": "08:00", "end": "16:00", "demand": 1, "required_skills": ["L1"]}],
+            "shifts": [
+                {"id": "day", "start": "08:00", "end": "16:00", "demand": 1, "required_skills": ["L1"]}
+            ],
             "employees": [{"id": "E1", "skills": ["L1"], "max_weekly_hours": 40}],
             "constraints": [
                 {"type": "coverage", "level": "hard"},

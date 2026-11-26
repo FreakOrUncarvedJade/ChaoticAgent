@@ -38,9 +38,7 @@ class _FakeClient:
 
 
 def _patch_solver(monkeypatch, handler) -> None:
-    monkeypatch.setattr(
-        "ssa.constraints.service.httpx.Client", lambda **_kwargs: _FakeClient(handler)
-    )
+    monkeypatch.setattr("ssa.constraints.service.httpx.Client", lambda **_kwargs: _FakeClient(handler))
 
 
 def _inflated_problem() -> dict:

@@ -91,7 +91,9 @@ def generate_scenario(spec: ScenarioSpec) -> ScheduleProblem:
     constraints: list[Constraint] = []
     for c in base.constraints:
         if spec.conflict == "rest_conflict" and c.type == "rest_between_shifts":
-            constraints.append(Constraint(type=c.type, level="hard", params={"min_hours": REST_CONFLICT_MIN_HOURS}))
+            constraints.append(
+                Constraint(type=c.type, level="hard", params={"min_hours": REST_CONFLICT_MIN_HOURS})
+            )
         else:
             constraints.append(c.model_copy(deep=True))
 

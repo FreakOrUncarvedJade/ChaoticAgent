@@ -65,9 +65,7 @@ async def template_detail(name: str) -> dict:
     try:
         return load_template(name).model_dump(mode="json")
     except ValueError as exc:
-        raise NotFoundError(
-            "未知模板", details={"name": name, "allowed": list(TEMPLATE_NAMES)}
-        ) from exc
+        raise NotFoundError("未知模板", details={"name": name, "allowed": list(TEMPLATE_NAMES)}) from exc
 
 
 @app.post("/v1/validate")
@@ -108,15 +106,11 @@ async def conflict(body: ProblemIn) -> dict:
                         details={"stage": "conflict_localize"},
                     ) from exc
                 except httpx.HTTPError as exc:
-                    raise SsaError(
-                        "求解服务不可用", details={"error": type(exc).__name__}
-                    ) from exc
+                    raise SsaError("求解服务不可用", details={"error": type(exc).__name__}) from exc
                 try:
                     payload = resp.json()
                 except ValueError as exc:
-                    raise SsaError(
-                        "求解服务返回非法响应", details={"reason": "invalid_json"}
-                    ) from exc
+                    raise SsaError("求解服务返回非法响应", details={"reason": "invalid_json"}) from exc
                 if not isinstance(payload, dict):
                     raise SsaError("求解服务返回非法响应", details={"reason": "not_an_object"})
                 status = payload.get("status")

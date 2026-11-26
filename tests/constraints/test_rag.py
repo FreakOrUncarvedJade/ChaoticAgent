@@ -49,9 +49,7 @@ def test_verify_citations_detects_wrong_tag():
 
 def test_rag_ablation_reports_citation_precision():
     specs = [
-        ScenarioSpec(
-            scenario_id="s1", template="call_center", size=20, seed=7, feasible=True, conflict=None
-        )
+        ScenarioSpec(scenario_id="s1", template="call_center", size=20, seed=7, feasible=True, conflict=None)
     ]
     rows = run_rag_ablation(specs)
     assert {r["variant"] for r in rows} == {"rag_off", "rag_on"}

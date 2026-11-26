@@ -34,7 +34,7 @@ async def test_openai_llm_parses_json_body():
         assert request.url.path.endswith("/chat/completions")
         return httpx.Response(
             200,
-            json={"choices": [{"message": {"content": "{\"note\": \"来自模型\"}"}}]},
+            json={"choices": [{"message": {"content": '{"note": "来自模型"}'}}]},
         )
 
     llm = OpenAiLlm(
@@ -113,7 +113,7 @@ async def test_dashscope_provider_disables_thinking():
 
     def handler(request: httpx.Request) -> httpx.Response:
         bodies.append(json.loads(request.content))
-        return httpx.Response(200, json={"choices": [{"message": {"content": "{\"note\": \"ok\"}"}}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"note": "ok"}'}}]})
 
     llm = OpenAiLlm(
         base_url="https://example.test/v1",
@@ -147,7 +147,7 @@ async def test_openai_llm_retries_server_errors(monkeypatch):
         calls["count"] += 1
         if calls["count"] == 1:
             return httpx.Response(500, json={"error": "upstream"})
-        return httpx.Response(200, json={"choices": [{"message": {"content": "{\"note\": \"重试成功\"}"}}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"note": "重试成功"}'}}]})
 
     async def fake_sleep(delay: float) -> None:
         sleeps.append(delay)

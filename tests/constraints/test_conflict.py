@@ -16,9 +16,7 @@ def test_precheck_flags_over_demand():
 def test_minimize_conflict_returns_irreducible_pair():
     p = load_template("call_center").model_copy(deep=True)
     # 只保留两条互相打架的约束：覆盖 + 12h 休息（夜班 00-08 与早班 08-16 之间只有 0h）
-    p.constraints = [
-        c for c in p.constraints if c.type in {"coverage", "rest_between_shifts"}
-    ]
+    p.constraints = [c for c in p.constraints if c.type in {"coverage", "rest_between_shifts"}]
     p.constraints[1].params["min_hours"] = 12
 
     def fake_solve(candidate) -> bool:
@@ -52,9 +50,7 @@ def test_describe_conflict_is_chinese_and_mentions_types():
 
 def test_minimize_conflict_drops_irrelevant_constraint():
     p = load_template("call_center").model_copy(deep=True)
-    p.constraints = [
-        c for c in p.constraints if c.type in {"coverage", "rest_between_shifts", "fairness"}
-    ]
+    p.constraints = [c for c in p.constraints if c.type in {"coverage", "rest_between_shifts", "fairness"}]
     assert [c.type for c in p.constraints] == ["coverage", "rest_between_shifts", "fairness"]
 
     def fake_solve(candidate) -> bool:

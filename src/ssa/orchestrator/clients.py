@@ -58,7 +58,13 @@ class FakeSolverClient:
 
     async def solve(self, problem: ScheduleProblem, *, locked: list, time_limit_s: float) -> dict:
         if self.force_infeasible:
-            return {"status": "infeasible", "assignments": [], "violations": [], "metrics": {}, "message": "不可行"}
+            return {
+                "status": "infeasible",
+                "assignments": [],
+                "violations": [],
+                "metrics": {},
+                "message": "不可行",
+            }
         result = await asyncio.to_thread(
             solve,
             problem,
@@ -92,9 +98,7 @@ class HttpConstraintClient:
 
 
 class HttpSolverClient:
-    def __init__(
-        self, base_url: str, poll_interval: float = 0.3, deadline_grace_s: float = 60.0
-    ) -> None:
+    def __init__(self, base_url: str, poll_interval: float = 0.3, deadline_grace_s: float = 60.0) -> None:
         self.base_url = base_url.rstrip("/")
         self.poll_interval = poll_interval
         self.deadline_grace_s = deadline_grace_s

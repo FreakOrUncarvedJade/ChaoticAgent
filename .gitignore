@@ -8,3 +8,8 @@ __pycache__/
 artifacts/
 node_modules/
 dist/
+*.log
+.env.local
+*.sqlite
+*.sqlite3
+.idea/

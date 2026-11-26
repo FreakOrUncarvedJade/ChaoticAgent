@@ -49,7 +49,7 @@ def llm_schedule(problem: ScheduleProblem, llm) -> list[Assignment]:
     prompt = (
         f"排班周期 {problem.horizon.start} 起 {problem.horizon.days} 天。"
         f"员工：{[e.id for e in problem.employees]}；班次：{[s.id for s in problem.shifts]}。"
-        "输出 JSON：{\"assignments\":[{\"employee_id\":\"\",\"date\":\"YYYY-MM-DD\",\"shift_id\":\"\"}]}"
+        '输出 JSON：{"assignments":[{"employee_id":"","date":"YYYY-MM-DD","shift_id":""}]}'
     )
     payload = asyncio.run(
         llm.complete_json(system="你是排班器，只输出 JSON", user=prompt, schema=LlmAssignments)

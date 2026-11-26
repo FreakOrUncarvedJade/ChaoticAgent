@@ -1,3 +1,5 @@
+from datetime import date
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Request
@@ -9,10 +11,11 @@ from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ssa.common.db import get_session
-from ssa.common.errors import SsaError, ValidationError
+from ssa.common.errors import NotFoundError, SsaError, ValidationError
 from ssa.common.logging import setup_logging
 from ssa.constraints.dsl.models import ScheduleProblem
 from ssa.constraints.dsl.templates import TEMPLATE_NAMES, load_template
+from ssa.data.demand import import_arrivals_csv, required_agents
 from ssa.data.repository import get_scenario, list_scenarios, save_scenario, seed_scenarios
 
 setup_logging()
@@ -46,6 +49,42 @@ class ScenarioIn(BaseModel):
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
+# 只读需求曲线只允许读 processed 目录下的相对路径，避免把任意本地文件暴露成接口。
+PROCESSED_DIR = Path(__file__).resolve().parents[3] / "data" / "processed"
+DEFAULT_DEMAND_FILE = "arrivals_30min.csv"
+MIN_INTERVAL_MIN = 5
+MAX_INTERVAL_MIN = 24 * 60
+
+
+def _resolve_demand_source(path: str) -> Path:
+    base = PROCESSED_DIR.resolve()
+    candidate = Path(path)
+    if candidate.is_absolute():
+        raise ValidationError("需求数据路径必须是 processed 目录下的相对路径", details={"path": path})
+    resolved = (base / candidate).resolve()
+    if resolved != base and base not in resolved.parents:
+        raise ValidationError("需求数据路径越出 processed 目录", details={"path": path})
+    if not resolved.is_file():
+        raise NotFoundError("需求数据文件不存在", details={"path": path})
+    return resolved
+
+
+def _bucket_start(interval_start: str, interval_min: int) -> str:
+    """把 ``08:30`` / ``2021-01-01 08:30:00`` 归并到 interval_min 分钟粒度的桶起点。"""
+    clock = interval_start.strip().split(" ")[-1]
+    parts = clock.split(":")
+    try:
+        hour, minute = int(parts[0]), int(parts[1])
+    except (IndexError, ValueError) as exc:
+        raise ValidationError(
+            "到达量数据的时间格式不合法", details={"interval_start": interval_start}
+        ) from exc
+    if not 0 <= hour <= 24 or not 0 <= minute < 60:
+        raise ValidationError("到达量数据的时间超出范围", details={"interval_start": interval_start})
+    total_minutes = hour * 60 + minute
+    bucket = total_minutes // interval_min * interval_min
+    return f"{bucket // 60:02d}:{bucket % 60:02d}"
+
 
 @app.get("/healthz")
 async def healthz() -> dict:
@@ -55,6 +94,73 @@ async def healthz() -> dict:
 @app.get("/v1/templates")
 async def templates() -> dict:
     return {"templates": {name: load_template(name).model_dump(mode="json") for name in TEMPLATE_NAMES}}
+
+
+@app.get("/v1/demand/curve")
+async def demand_curve(
+    path: str = DEFAULT_DEMAND_FILE,
+    start: date | None = None,
+    end: date | None = None,
+    interval_min: int = 30,
+) -> dict:
+    """分时段需求曲线：到达量 → 每时段所需在岗人数（Erlang C），并给出峰值时段。
+
+    `start` / `end` 为闭区间日期过滤；`interval_min` 为输出时段粒度（分钟）。
+    """
+    if not MIN_INTERVAL_MIN <= interval_min <= MAX_INTERVAL_MIN or (MAX_INTERVAL_MIN % interval_min):
+        raise ValidationError(
+            f"时段粒度必须是 {MIN_INTERVAL_MIN}..{MAX_INTERVAL_MIN} 且能整除 {MAX_INTERVAL_MIN} 的分钟数",
+            details={"interval_min": interval_min},
+        )
+    if start is not None and end is not None and start > end:
+        raise ValidationError(
+            "日期范围起点晚于终点",
+            details={"start": start.isoformat(), "end": end.isoformat()},
+        )
+    source = _resolve_demand_source(path)
+    try:
+        intervals = import_arrivals_csv(source, interval_min=interval_min)
+    except ValueError as exc:
+        raise ValidationError("到达量数据不合法", details={"reason": str(exc)}) from exc
+
+    start_text = start.isoformat() if start is not None else None
+    end_text = end.isoformat() if end is not None else None
+    buckets: dict[tuple[str, str], int] = {}
+    for row in intervals:
+        if start_text is not None and row.date < start_text:
+            continue
+        if end_text is not None and row.date > end_text:
+            continue
+        key = (row.date, _bucket_start(row.interval_start, interval_min))
+        buckets[key] = buckets.get(key, 0) + row.arrivals
+    if not buckets:
+        raise NotFoundError(
+            "指定日期范围内没有到达量数据",
+            details={"path": path, "start": start_text, "end": end_text},
+        )
+
+    slots = [
+        {
+            "date": slot_date,
+            "interval_start": slot_start,
+            "arrivals": arrivals,
+            "required_agents": required_agents(arrivals, interval_min=interval_min),
+        }
+        for (slot_date, slot_start), arrivals in sorted(buckets.items())
+    ]
+    peak = slots[0]
+    for slot in slots[1:]:
+        if slot["required_agents"] > peak["required_agents"]:
+            peak = slot
+    return {
+        "path": source.relative_to(PROCESSED_DIR.resolve()).as_posix(),
+        "interval_min": interval_min,
+        "start": start_text,
+        "end": end_text,
+        "slots": slots,
+        "peak": peak,
+        "peak_required_agents": peak["required_agents"],
+    }
 
 
 @app.post("/v1/scenarios", status_code=201)

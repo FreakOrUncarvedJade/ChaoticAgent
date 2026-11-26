@@ -36,7 +36,9 @@ def test_skill_gap_detected():
 def test_employee_unavailable_every_day_is_error():
     days = 7
     emp = Employee(
-        id="E1", skills=["L1"], max_weekly_hours=40,
+        id="E1",
+        skills=["L1"],
+        max_weekly_hours=40,
         unavailable=[date(2026, 12, 7) + timedelta(days=i) for i in range(days)],
     )
     p = _problem(employees=[emp])
@@ -56,7 +58,9 @@ def test_coverage_declared_soft_is_warning_not_error():
 
 def test_unavailability_outside_horizon_not_counted():
     emp = Employee(
-        id="E1", skills=["L1"], max_weekly_hours=40,
+        id="E1",
+        skills=["L1"],
+        max_weekly_hours=40,
         unavailable=[date(2026, 1, 1) + timedelta(days=i) for i in range(7)],
     )
     p = _problem(employees=[emp])
@@ -67,8 +71,12 @@ def test_unavailability_outside_horizon_not_counted():
 def test_skill_gap_uses_weekday_peak_demand():
     shifts = [
         Shift(
-            id="peak", start="10:00", end="18:00", demand=0,
-            required_skills=["ICU"], demand_by_weekday={0: 5},
+            id="peak",
+            start="10:00",
+            end="18:00",
+            demand=0,
+            required_skills=["ICU"],
+            demand_by_weekday={0: 5},
         )
     ]
     employees = [Employee(id=f"E{i}", skills=["ICU"], max_weekly_hours=40) for i in range(2)]
@@ -84,9 +92,7 @@ def test_healthy_stats_match_expected():
 
 
 def test_rest_exactly_24_hours_not_flagged():
-    exactly_24 = _problem(
-        constraints=[Constraint(type="rest_between_shifts", params={"min_hours": 24})]
-    )
+    exactly_24 = _problem(constraints=[Constraint(type="rest_between_shifts", params={"min_hours": 24})])
     assert not any(i.code == "REST_LONGER_THAN_GAP" for i in validate_problem(exactly_24).issues)
 
     stricter = _problem(

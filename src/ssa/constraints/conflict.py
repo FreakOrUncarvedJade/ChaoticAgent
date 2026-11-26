@@ -50,9 +50,7 @@ def minimize_conflict(
 
     base_ok = solve_fn(problem)
     if base_ok:
-        return ConflictResult(
-            indices=[], messages=[], solver_calls=1, note=CONFLICT_BASE_FEASIBLE_NOTE
-        )
+        return ConflictResult(indices=[], messages=[], solver_calls=1, note=CONFLICT_BASE_FEASIBLE_NOTE)
 
     keep = list(range(len(problem.constraints)))
     calls = 1
@@ -105,11 +103,7 @@ def localize(
         }
 
     result = minimize_conflict(problem, solve_fn, max_checks=max_checks)
-    if (
-        result.solver_calls == 1
-        and result.indices == []
-        and result.note == CONFLICT_BASE_FEASIBLE_NOTE
-    ):
+    if result.solver_calls == 1 and result.indices == [] and result.note == CONFLICT_BASE_FEASIBLE_NOTE:
         return {
             "feasible": True,
             "indices": [],
