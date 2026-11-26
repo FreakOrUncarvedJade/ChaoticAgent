@@ -10,6 +10,8 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.config import get_settings
@@ -19,10 +21,10 @@ from common.ids import new_id
 from common.jobs import TERMINAL, create_job, get_job, request_cancel
 from common.llm import build_llm
 from common.logging import setup_logging
-from common.models import ScheduleSession
+from common.models import SchedulePeriod, ScheduleSession
 from constraints.dsl.models import Constraint, DemandInterval, ScheduleProblem
 from constraints.dsl.templates import load_template
-from orchestrator import reviews
+from orchestrator import periods, reviews
 from orchestrator.audit import AuditAdapter, AuditRepo
 from orchestrator.clients import HttpConstraintClient, HttpSolverClient
 from orchestrator.pipeline import Deps
@@ -45,8 +47,11 @@ class StartIn(BaseModel):
     # 启用后从数据服务拉取 Erlang C 需求区间，并按 30 分钟时间片覆盖求解
     demand_curve: bool = False
     arrival_scale: float = Field(default=1.0, gt=0, le=10)
-    # 上一周期该口径的累计次数（员工 id -> 次数），用于累积公平
+    # 上一周期该口径的累计次数（员工 id -> 次数），用于累积公平；显式传入时优先于自动取值
     fairness_history: dict[str, int] | None = None
+    # 排班计划标识：同 plan_id + 同一周期视为同一计划相邻周期，自动取上一周期已发布排班
+    plan_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    auto_fairness_history: bool = True
 
 
 class ReviewIn(BaseModel):
@@ -210,8 +215,9 @@ async def start_session(body: StartIn, session: SessionDep) -> dict:
         demand_curve=body.demand_curve,
         arrival_scale=body.arrival_scale,
     )
-    if body.fairness_history:
-        base = _attach_fairness_history(base, body.fairness_history)
+    history, history_source = await _resolve_fairness_history(session, body, base)
+    if history:
+        base = _attach_fairness_history(base, history)
     session_id = new_id("ses")
     record = ScheduleSession(
         id=session_id,
@@ -221,7 +227,26 @@ async def start_session(body: StartIn, session: SessionDep) -> dict:
         stage="created",
     )
     session.add(record)
-    await session.commit()
+    if body.plan_id:
+        start, _end = periods.period_bounds(base)
+        await periods.ensure_available(session, body.plan_id, start)
+        periods.register_period(
+            session,
+            plan_id=body.plan_id,
+            problem=base,
+            session_id=session_id,
+            history_used=history,
+            source=history_source,
+        )
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        # 并发下同一计划周期同时提交：主键冲突回滚并转成 409，不落半成品会话。
+        await session.rollback()
+        raise ConflictError(
+            "该计划的本周期已存在会话，不能重复创建",
+            details={"plan_id": body.plan_id or "", "session_id": session_id},
+        ) from exc
     job, _created = await create_job(
         session,
         kind=JOB_KIND,
@@ -238,7 +263,27 @@ async def start_session(body: StartIn, session: SessionDep) -> dict:
     )
     record.latest_job_id = job.id
     await session.commit()
-    return {"session_id": session_id, "job_id": job.id, "status": job.status}
+    return {
+        "session_id": session_id,
+        "job_id": job.id,
+        "status": job.status,
+        "plan_id": body.plan_id,
+        "fairness_history_source": history_source,
+    }
+
+
+async def _resolve_fairness_history(
+    session: AsyncSession, body: StartIn, base: ScheduleProblem
+) -> tuple[dict[str, int], dict]:
+    """显式历史优先；其次按 plan_id 自动取上一周期已发布排班；都不满足时为空。"""
+    if body.fairness_history:
+        return dict(body.fairness_history), {"mode": "explicit", "employees": len(body.fairness_history)}
+    if not body.plan_id:
+        return {}, {"mode": "none"}
+    if not body.auto_fairness_history:
+        return {}, {"mode": "disabled", "plan_id": body.plan_id}
+    start, _end = periods.period_bounds(base)
+    return await periods.previous_history(session, body.plan_id, start)
 
 
 @app.get("/v1/sessions/{session_id}")
@@ -263,6 +308,7 @@ async def session_detail(session_id: str, session: SessionDep) -> dict:
             if payload:
                 solution = payload.get("solution")
                 explanation = payload.get("explanation")
+    period = await session.scalar(select(SchedulePeriod).where(SchedulePeriod.session_id == session_id))
     return {
         "session_id": session_id,
         "stage": record.stage,
@@ -272,6 +318,11 @@ async def session_detail(session_id: str, session: SessionDep) -> dict:
         "explanation": explanation,
         "error": job.error if job else None,
         "audit_versions": await AuditRepo(session).list_versions(session_id),
+        "plan_id": period.plan_id if period else None,
+        "period": ([period.period_start.isoformat(), period.period_end.isoformat()] if period else None),
+        "fairness_history_used": period.history_used if period else None,
+        "fairness_history_source": period.source if period else None,
+        "published_version": period.published_version if period else None,
     }
 
 

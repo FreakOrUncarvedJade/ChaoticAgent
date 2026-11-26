@@ -1,6 +1,6 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Integer, String
+from sqlalchemy import JSON, Boolean, Date, DateTime, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from common.db import Base
@@ -66,4 +66,29 @@ class ScheduleSession(Base):
     stage: Mapped[str] = mapped_column(String(40), default="created")
     latest_job_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     pending_gate: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SchedulePeriod(Base):
+    """计划周期：同一 plan_id 下按排班周期串联，供自动累积公平历史使用。
+
+    ``id`` = ``{plan_id}:{period_start}``，主键即“同计划同周期只能有一个会话”。
+    只有审核通过、真正发布（``published_version`` 非空）的周期才参与“上一周期”查找。
+    """
+
+    __tablename__ = "schedule_periods"
+
+    id: Mapped[str] = mapped_column(String(96), primary_key=True)
+    plan_id: Mapped[str] = mapped_column(String(64), index=True)
+    period_start: Mapped[date] = mapped_column(Date, index=True)
+    period_end: Mapped[date] = mapped_column(Date)
+    session_id: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    # 本期实际使用的历史计数（显式传入或自动取上一周期）
+    history_used: Mapped[dict] = mapped_column(JSON, default=dict)
+    # 本期发布后累计出的计数 = history_used + 本期排班计数，供下一周期读取
+    history_next: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # 溯源：auto / explicit / disabled / none、上一周期会话与版本
+    source: Mapped[dict] = mapped_column(JSON, default=dict)
+    published_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

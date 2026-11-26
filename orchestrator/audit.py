@@ -106,7 +106,18 @@ class AuditAdapter:
         from common.db import get_session
 
         async for session in get_session():
-            return await AuditRepo(session).publish(**kwargs)
+            version = await AuditRepo(session).publish(**kwargs)
+            # 只有真正发布（审核通过后）才推进计划周期，供下一周期自动取累积公平历史
+            from orchestrator.periods import advance_after_publish
+
+            await advance_after_publish(
+                session,
+                kwargs["session_id"],
+                kwargs["problem"],
+                kwargs["solution"],
+                version,
+            )
+            return version
 
     async def record_review(self, **kwargs) -> bool:
         from common.db import get_session

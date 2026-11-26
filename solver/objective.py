@@ -15,7 +15,7 @@ from collections.abc import Sequence
 
 from pydantic import BaseModel, Field
 
-from constraints.dsl.models import shift_hours
+from constraints.dsl.models import ScheduleProblem, shift_hours
 from solver.model import Assignment, SolveContext, is_night_shift
 
 COST_SCALE = 1
@@ -50,14 +50,18 @@ def _soft_weight(ctx: SolveContext, kind: str, default: float) -> float:
     return default
 
 
-def _fairness_metric(ctx: SolveContext) -> str:
+def fairness_metric(problem: ScheduleProblem) -> str:
     """soft fairness 的 params.metric 决定均衡口径；未知 metric 按夜班处理。"""
-    for c in ctx.problem.constraints:
+    for c in problem.constraints:
         if c.type == "fairness" and c.level == "soft":
             if c.params.get("metric") == "weekend_shift_variance":
                 return "weekend_shift_variance"
             return "night_shift_variance"
     return "night_shift_variance"
+
+
+def _fairness_metric(ctx: SolveContext) -> str:
+    return fairness_metric(ctx.problem)
 
 
 def fairness_history(ctx: SolveContext) -> dict[str, int]:
