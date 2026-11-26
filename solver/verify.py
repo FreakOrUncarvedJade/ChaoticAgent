@@ -143,7 +143,7 @@ def verify_solution(problem: ScheduleProblem, assignments: list[Assignment]) -> 
             continue
         for day in problem.dates():
             for interval in demand_intervals_for(problem, day):
-                if interval.required <= 0:
+                if interval.agents_required <= 0:
                     continue
                 covering = {
                     (assigned_day, shift.id)
@@ -152,20 +152,20 @@ def verify_solution(problem: ScheduleProblem, assignments: list[Assignment]) -> 
                 assigned = sum(
                     1 for a in assignments if (a.date, a.shift_id) in covering and a.employee_id in employees
                 )
-                if assigned < interval.required:
+                if assigned < interval.agents_required:
                     violations.append(
                         ConstraintViolation(
                             constraint_index=idx,
                             constraint_type="coverage",
                             message=(
                                 f"{day} {interval.start}-{interval.end} "
-                                f"覆盖不足：缺 {interval.required - assigned} 人"
+                                f"覆盖不足：缺 {interval.agents_required - assigned} 人"
                             ),
                             details={
                                 "date": day.isoformat(),
                                 "interval_start": interval.start,
                                 "interval_end": interval.end,
-                                "required": interval.required,
+                                "agents_required": interval.agents_required,
                                 "assigned": assigned,
                             },
                         )

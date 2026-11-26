@@ -214,17 +214,18 @@ async def demand_intervals(
                 "weekday": weekday,
                 "start": slot,
                 "end": end,
-                "required": required_agents(average * arrival_scale, interval_min=interval_min),
+                "arrivals": round(average, 2),
+                "agents_required": required_agents(average * arrival_scale, interval_min=interval_min),
             }
         )
-    peak = max(intervals, key=lambda item: item["required"])
+    peak = max(intervals, key=lambda item: item["agents_required"])
     return {
         "path": source.relative_to(PROCESSED_DIR.resolve()).as_posix(),
         "interval_min": interval_min,
         "arrival_scale": arrival_scale,
         "intervals": intervals,
         "peak": peak,
-        "peak_required_agents": peak["required"],
+        "peak_required_agents": peak["agents_required"],
     }
 
 

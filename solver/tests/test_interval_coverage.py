@@ -37,8 +37,8 @@ def test_interval_demand_sets_each_days_headcount():
         shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 0}],
         employees=_employees(),
         intervals=[
-            {"weekday": 0, "start": "08:00", "end": "10:00", "required": 2},
-            {"weekday": 1, "start": "08:00", "end": "10:00", "required": 2},
+            {"weekday": 0, "start": "08:00", "end": "10:00", "agents_required": 2},
+            {"weekday": 1, "start": "08:00", "end": "10:00", "agents_required": 2},
         ],
         days=2,
     )
@@ -50,13 +50,32 @@ def test_interval_demand_sets_each_days_headcount():
     assert result.violations == []
 
 
+def test_solver_ignores_arrivals_provenance():
+    """求解器只认 agents_required；arrivals 仅溯源，不应影响排班结果。"""
+    shift = [{"id": "day", "start": "08:00", "end": "16:00", "demand": 0}]
+    low = _problem(
+        shifts=shift,
+        employees=_employees(),
+        intervals=[{"weekday": 0, "start": "08:00", "end": "10:00", "agents_required": 1, "arrivals": 1}],
+    )
+    high = _problem(
+        shifts=shift,
+        employees=_employees(),
+        intervals=[{"weekday": 0, "start": "08:00", "end": "10:00", "agents_required": 1, "arrivals": 999}],
+    )
+    low_result = solve(low, time_limit_s=5)
+    high_result = solve(high, time_limit_s=5)
+    assert len(low_result.assignments) == len(high_result.assignments) == 1
+    assert high_result.violations == []
+
+
 def test_second_interval_covered_by_same_shifts_does_not_add_headcount():
     p = _problem(
         shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 0}],
         employees=_employees(),
         intervals=[
-            {"weekday": 0, "start": "08:00", "end": "10:00", "required": 2},
-            {"weekday": 0, "start": "10:00", "end": "11:00", "required": 1},
+            {"weekday": 0, "start": "08:00", "end": "10:00", "agents_required": 2},
+            {"weekday": 0, "start": "10:00", "end": "11:00", "agents_required": 1},
         ],
         days=1,
     )
@@ -69,7 +88,7 @@ def test_overnight_shift_on_previous_day_covers_next_day_interval():
     p = _problem(
         shifts=[{"id": "night", "start": "22:00", "end": "06:00", "demand": 0}],
         employees=[{"id": "E1", "skills": ["L1"], "hourly_cost": 20, "max_weekly_hours": 40}],
-        intervals=[{"date": "2026-12-08", "start": "00:00", "end": "02:00", "required": 1}],
+        intervals=[{"date": "2026-12-08", "start": "00:00", "end": "02:00", "agents_required": 1}],
         days=2,
     )
     result = solve(p, time_limit_s=5)
@@ -96,7 +115,7 @@ def test_verify_reports_interval_shortage_with_details():
     p = _problem(
         shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 0}],
         employees=_employees(2),
-        intervals=[{"weekday": 0, "start": "08:00", "end": "10:00", "required": 2}],
+        intervals=[{"weekday": 0, "start": "08:00", "end": "10:00", "agents_required": 2}],
         days=1,
     )
     violations = verify_solution(p, [Assignment("E1", date(2026, 12, 7), "day")])
@@ -109,7 +128,7 @@ def test_verify_reports_interval_shortage_with_details():
         "date": "2026-12-07",
         "interval_start": "08:00",
         "interval_end": "10:00",
-        "required": 2,
+        "agents_required": 2,
         "assigned": 1,
     }
 
@@ -118,7 +137,7 @@ def test_verify_accepts_fully_covered_intervals():
     p = _problem(
         shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 0}],
         employees=_employees(2),
-        intervals=[{"weekday": 0, "start": "08:00", "end": "10:00", "required": 2}],
+        intervals=[{"weekday": 0, "start": "08:00", "end": "10:00", "agents_required": 2}],
         days=1,
     )
     assignments = [
@@ -132,7 +151,7 @@ def test_explain_reports_tight_interval_coverage():
     p = _problem(
         shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 0}],
         employees=_employees(2),
-        intervals=[{"weekday": 0, "start": "08:00", "end": "10:00", "required": 2}],
+        intervals=[{"weekday": 0, "start": "08:00", "end": "10:00", "agents_required": 2}],
         days=1,
     )
     result = solve(p, time_limit_s=5)

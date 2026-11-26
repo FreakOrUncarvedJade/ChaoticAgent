@@ -30,7 +30,7 @@ def _add_interval_coverage(ctx: SolveContext) -> None:
     """时间片覆盖：每个 30 分钟区间由完整包含它的班次（含前一天跨零点班次）满足。"""
     for day in ctx.dates:
         for interval in demand_intervals_for(ctx.problem, day):
-            if interval.required <= 0:
+            if interval.agents_required <= 0:
                 continue
             covering = {
                 (assigned_day, shift.id)
@@ -38,7 +38,7 @@ def _add_interval_coverage(ctx: SolveContext) -> None:
             }
             variables = [var for (_eid, d, sid), var in ctx.x.items() if (d, sid) in covering]
             # 空集合时 sum([]) >= required 退化为 Add(False)，即该区间不可覆盖 → 不可行
-            ctx.model.Add(sum(variables) >= interval.required)
+            ctx.model.Add(sum(variables) >= interval.agents_required)
 
 
 def _add_coverage(ctx: SolveContext, c: Constraint) -> None:

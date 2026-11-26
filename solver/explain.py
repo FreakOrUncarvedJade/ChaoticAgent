@@ -64,13 +64,16 @@ def _binding(problem: ScheduleProblem, assignments: list[Assignment]) -> list[st
             continue
         for day in problem.dates():
             for interval in demand_intervals_for(problem, day):
-                if interval.required <= 0:
+                if interval.agents_required <= 0:
                     continue
                 covering = {
                     (assigned_day, shift.id)
                     for shift, assigned_day in covering_shifts(problem, day, interval)
                 }
-                if sum(1 for a in assignments if (a.date, a.shift_id) in covering) == interval.required:
+                if (
+                    sum(1 for a in assignments if (a.date, a.shift_id) in covering)
+                    == interval.agents_required
+                ):
                     interval_tight += 1
     if interval_tight:
         binding.append(f"时间片覆盖处于紧状态：{interval_tight} 个时段正好满足需求，没有冗余人力")

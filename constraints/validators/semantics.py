@@ -40,7 +40,7 @@ def _interval_demand_enabled(problem: ScheduleProblem) -> bool:
 
 def _interval_hours(interval: DemandInterval) -> float:
     start, end = interval_window(interval)
-    return interval.required * (end - start) / 60
+    return interval.agents_required * (end - start) / 60
 
 
 def _demand_hours(problem: ScheduleProblem) -> tuple[float, float]:
@@ -176,9 +176,15 @@ def _interval_coverage(problem: ScheduleProblem) -> list[Issue]:
             continue
         for day in problem.dates():
             for interval in demand_intervals_for(problem, day):
-                if interval.required <= 0 or covering_shifts(problem, day, interval):
+                if interval.agents_required <= 0 or covering_shifts(problem, day, interval):
                     continue
-                key = (interval.weekday, interval.date, interval.start, interval.end, interval.required)
+                key = (
+                    interval.weekday,
+                    interval.date,
+                    interval.start,
+                    interval.end,
+                    interval.agents_required,
+                )
                 if key in reported:
                     continue
                 reported.add(key)

@@ -142,11 +142,14 @@ async def test_demand_intervals_aggregate_by_weekday(client, demand_dir):
     assert body["arrival_scale"] == 1.0
     friday = [item for item in body["intervals"] if item["weekday"] == 4]
     assert {item["start"] for item in friday} == {"08:00", "08:30", "09:00", "09:30"}
-    assert next(item for item in friday if item["start"] == "08:00")["required"] == required_agents(10)
+    first = next(item for item in friday if item["start"] == "08:00")
+    assert first["arrivals"] == 10
+    assert first["agents_required"] == required_agents(10)
     saturday = [item for item in body["intervals"] if item["weekday"] == 5]
     assert [item["start"] for item in saturday] == ["08:00"]
-    assert saturday[0]["required"] == required_agents(5)
-    assert body["peak_required_agents"] == max(item["required"] for item in body["intervals"])
+    assert saturday[0]["arrivals"] == 5
+    assert saturday[0]["agents_required"] == required_agents(5)
+    assert body["peak_required_agents"] == max(item["agents_required"] for item in body["intervals"])
 
 
 async def test_demand_intervals_scale_never_lowers_requirement(client, demand_dir):
@@ -154,11 +157,13 @@ async def test_demand_intervals_scale_never_lowers_requirement(client, demand_di
     scaled = (
         await client.get("/v1/demand/intervals", params={"path": "arrivals.csv", "arrival_scale": 2.0})
     ).json()
-    assert [item["required"] for item in scaled["intervals"]] != [
-        item["required"] for item in base["intervals"]
+    assert [item["agents_required"] for item in scaled["intervals"]] != [
+        item["agents_required"] for item in base["intervals"]
     ]
     for before, after in zip(base["intervals"], scaled["intervals"], strict=True):
-        assert after["required"] >= before["required"]
+        assert after["agents_required"] >= before["agents_required"]
+        # arrivals 是原始到达量（溯源字段），不随缩放改变
+        assert after["arrivals"] == before["arrivals"]
 
 
 async def test_demand_intervals_reject_bad_scale(client, demand_dir):

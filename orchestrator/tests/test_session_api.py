@@ -40,7 +40,7 @@ def test_attach_demand_curve_appends_interval_coverage():
     problem = load_template("call_center")
     updated = service._attach_demand_curve(
         problem,
-        [{"weekday": 0, "start": "00:00", "end": "00:30", "required": 1}],
+        [{"weekday": 0, "start": "00:00", "end": "00:30", "agents_required": 1}],
     )
     assert len(updated.demand_intervals) == 1
     assert len(updated.constraints) == len(problem.constraints) + 1
@@ -50,7 +50,7 @@ def test_attach_demand_curve_appends_interval_coverage():
 async def test_start_session_with_demand_curve_persists_intervals(client, session, monkeypatch):
     async def fake_fetch(arrival_scale: float) -> list[dict]:
         assert arrival_scale == 1.5
-        return [{"weekday": 0, "start": "00:00", "end": "00:30", "required": 2}]
+        return [{"weekday": 0, "start": "00:00", "end": "00:30", "agents_required": 2}]
 
     monkeypatch.setattr(service, "_fetch_demand_intervals", fake_fetch)
     resp = await client.post(
@@ -65,7 +65,7 @@ async def test_start_session_with_demand_curve_persists_intervals(client, sessio
     assert resp.status_code == 202
     record = await session.get(ScheduleSession, resp.json()["session_id"])
     base = record.base_problem
-    assert base["demand_intervals"][0]["required"] == 2
+    assert base["demand_intervals"][0]["agents_required"] == 2
     assert any(c["params"].get("source") == "interval_demand" for c in base["constraints"])
 
 

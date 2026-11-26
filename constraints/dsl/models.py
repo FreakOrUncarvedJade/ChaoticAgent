@@ -82,7 +82,9 @@ class DemandInterval(BaseModel):
     date: datetime.date | None = None
     start: str
     end: str
-    required: int = Field(ge=0)
+    # 求解器只认 agents_required（Erlang C 输出）；arrivals 仅用于溯源与敏感性分析
+    agents_required: int = Field(ge=0)
+    arrivals: float | None = Field(default=None, ge=0)
 
     @field_validator("start", "end")
     @classmethod
