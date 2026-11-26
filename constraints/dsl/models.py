@@ -31,7 +31,7 @@ class Horizon(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     start: date
-    days: int = Field(default=7, ge=1, le=31)
+    days: int = Field(default=7, ge=1, le=56)
 
 
 class Shift(BaseModel):

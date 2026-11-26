@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 from pydantic import ValidationError as PydanticValidationError
 
-from constraints.dsl.models import Constraint, Employee, ScheduleProblem, Shift, shift_hours
+from constraints.dsl.models import Constraint, Employee, Horizon, ScheduleProblem, Shift, shift_hours
 from constraints.dsl.templates import load_template
 from constraints.validators.semantics import validate_problem
 
@@ -23,6 +23,17 @@ def test_overnight_shift_hours_are_positive():
     evening = p.shift_by_id("evening")  # 16:00-00:00，跨零点
     assert evening.end <= evening.start
     assert shift_hours(evening) == 8.0
+
+
+def test_horizon_supports_up_to_eight_weeks():
+    assert Horizon(start=date(2026, 12, 7), days=56).days == 56
+    with pytest.raises(ValueError):
+        Horizon(start=date(2026, 12, 7), days=57)
+
+
+def test_horizon_days_must_be_positive():
+    with pytest.raises(ValueError):
+        Horizon(start=date(2026, 12, 7), days=0)
 
 
 def test_preferences_wanted_fields_default_to_empty():
