@@ -76,7 +76,9 @@ async def _execute(session: AsyncSession, job_id: str, payload: dict) -> None:
     await set_progress(session, job_id, 10, "构建模型")
     problem = ScheduleProblem.model_validate(payload["problem"])
     locked = _parse_locked(payload.get("locked") or [])
+    reference = _parse_locked(payload.get("reference") or [])
     weights = ObjectiveWeights.model_validate(payload["weights"]) if payload.get("weights") else None
+    symmetry_breaking = bool(payload.get("symmetry_breaking") or False)
 
     if await cancel_requested(session, job_id):
         await mark_cancelled(session, job_id)
@@ -95,6 +97,8 @@ async def _execute(session: AsyncSession, job_id: str, payload: dict) -> None:
             locked=locked,
             weights=weights,
             cancel_check=stop.is_set,
+            reference=reference,
+            symmetry_breaking=symmetry_breaking,
         )
     finally:
         stop.set()

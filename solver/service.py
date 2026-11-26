@@ -31,6 +31,8 @@ class SolveRequest(BaseModel):
     # 上一版/已发布排班：作为“尽量少改”的软目标参考表
     reference: list[Assignment] = Field(default_factory=list)
     weights: ObjectiveWeights | None = None
+    # 员工同构时的字典序对称破除；默认关闭，见 solver/symmetry.py 的说明
+    symmetry_breaking: bool = False
 
 
 @asynccontextmanager
@@ -119,5 +121,6 @@ async def solve_now(body: SolveRequest) -> dict:
         locked=body.locked,
         weights=body.weights,
         reference=body.reference,
+        symmetry_breaking=body.symmetry_breaking,
     )
     return result.as_dict()

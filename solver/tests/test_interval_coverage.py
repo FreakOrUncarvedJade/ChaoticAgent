@@ -2,8 +2,9 @@ from collections import Counter
 from datetime import date
 
 from constraints.dsl.models import ScheduleProblem
+from solver.constraints import add_hard_constraints, interval_requirements
 from solver.explain import explain
-from solver.model import Assignment
+from solver.model import Assignment, build_model
 from solver.solve import solve
 from solver.verify import verify_solution
 
@@ -158,3 +159,60 @@ def test_explain_reports_tight_interval_coverage():
     assert result.status in {"optimal", "feasible"}
     exp = explain(p, result)
     assert any("时间片覆盖处于紧状态" in line for line in exp.binding)
+
+
+def test_interval_requirements_merge_intervals_covered_by_same_shifts():
+    p = _problem(
+        shifts=[
+            {"id": "day", "start": "08:00", "end": "16:00", "demand": 0},
+            {"id": "half", "start": "08:00", "end": "12:00", "demand": 0},
+        ],
+        employees=_employees(3),
+        intervals=[
+            {"weekday": 0, "start": "08:00", "end": "08:30", "agents_required": 2},
+            {"weekday": 0, "start": "08:30", "end": "09:00", "agents_required": 3},
+            {"weekday": 0, "start": "12:00", "end": "12:30", "agents_required": 1},
+        ],
+    )
+    merged = interval_requirements(p, date(2026, 12, 7))
+    day = frozenset({(date(2026, 12, 7), "day")})
+    both = frozenset({(date(2026, 12, 7), "day"), (date(2026, 12, 7), "half")})
+    assert merged == {both: 3, day: 1}
+
+
+def test_merged_interval_group_uses_peak_requirement():
+    p = _problem(
+        shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 0}],
+        employees=_employees(5),
+        intervals=[
+            {"weekday": 0, "start": "08:00", "end": "08:30", "agents_required": 1},
+            {"weekday": 0, "start": "08:30", "end": "09:00", "agents_required": 4},
+            {"weekday": 0, "start": "09:00", "end": "09:30", "agents_required": 2},
+        ],
+    )
+    result = solve(p, time_limit_s=5)
+    assert result.status in {"optimal", "feasible"}
+    assert Counter(a.date for a in result.assignments)[date(2026, 12, 7)] == 4
+    assert result.violations == []
+
+
+def test_interval_coverage_adds_one_constraint_per_distinct_covering_group():
+    intervals = [
+        {
+            "weekday": 0,
+            "start": f"{8 + k // 2:02d}:{30 * (k % 2):02d}",
+            "end": f"{8 + (k + 1) // 2:02d}:{30 * ((k + 1) % 2):02d}",
+            "agents_required": 2,
+        }
+        for k in range(16)
+    ]
+    p = _problem(
+        shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 0}],
+        employees=_employees(2),
+        intervals=intervals,
+        days=1,
+    )
+    ctx = build_model(p)
+    before = len(ctx.model.Proto().constraints)
+    add_hard_constraints(ctx)
+    assert len(ctx.model.Proto().constraints) - before == 1

@@ -8,7 +8,8 @@ from pydantic import BaseModel, Field
 from constraints.dsl.models import ConstraintViolation, ScheduleProblem, shift_hours
 from solver.constraints import add_base_constraints, add_hard_constraints, add_locked
 from solver.model import Assignment, SolveContext, build_model, collect_assignments, is_night_shift
-from solver.objective import ObjectiveWeights, add_objective
+from solver.objective import ObjectiveWeights, add_objective, fairness_history
+from solver.symmetry import add_symmetry_breaking, isomorphic_groups
 from solver.verify import verify_solution
 
 SolveStatus = Literal["optimal", "feasible", "infeasible", "timeout", "cancelled"]
@@ -93,11 +94,14 @@ def _apply_result(
     elapsed: float,
     scales: dict[str, float],
     reference: Sequence[Assignment] = (),
+    extra_metrics: dict | None = None,
 ) -> SolveResult:
     violations = verify_solution(problem, assignments) if assignments else []
     metrics = compute_basic_metrics(problem, assignments)
     metrics["hard_violations"] = len(violations)
     metrics["objective_scales"] = scales
+    if extra_metrics:
+        metrics.update(extra_metrics)
     if reference:
         reference_keys = {(a.employee_id, a.date, a.shift_id) for a in reference}
         assigned_keys = {(a.employee_id, a.date, a.shift_id) for a in assignments}
@@ -123,13 +127,17 @@ def solve(
     weights: ObjectiveWeights | None = None,
     cancel_check: Callable[[], bool] | None = None,
     reference: Sequence[Assignment] = (),
+    symmetry_breaking: bool = False,
 ) -> SolveResult:
     """求解入口：建硬约束 + 加权目标，求解后独立复核并汇总指标。
 
     取消语义：在开始搜索前、每次找到新解（回调内）、搜索结束后各轮询一次 ``cancel_check``；
     取消时若已有 incumbent 则回读并复核该部分解，否则返回空排班。
-    无任何 incumbent 时，取消最多要等到 ``time_limit_s`` 才可能返回（CP-SAT 不会在搜索中
+    无任何 incumbent 时，取消最多要等到本次搜索预算用尽才可能返回（CP-SAT 不会在搜索中
     无解地被打断后立即返回），worker 层须据此设计超时。
+
+    时间预算：``time_limit_s`` 是整体上限，建模耗时先从预算中扣除再交给 CP-SAT，
+    避免 500 人规模下建模开销把总耗时顶出调用方超时。
     """
     start = time.perf_counter()
     if cancel_check is not None and cancel_check():
@@ -141,8 +149,16 @@ def solve(
     add_locked(ctx, locked)
     scales = add_objective(ctx, weights or ObjectiveWeights(), reference)
 
+    extra_metrics: dict = {"model_build_s": round(time.perf_counter() - start, 3)}
+    if symmetry_breaking:
+        groups = isomorphic_groups(ctx, fairness_history(ctx), reference, locked)
+        extra_metrics["isomorphic_groups"] = len(groups)
+        extra_metrics["isomorphic_employees"] = sum(len(group) for group in groups)
+        extra_metrics["symmetry_constraints"] = add_symmetry_breaking(ctx, groups)
+
     solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = max(0.1, float(time_limit_s))
+    remaining = float(time_limit_s) - (time.perf_counter() - start)
+    solver.parameters.max_time_in_seconds = max(0.1, remaining)
     solver.parameters.num_search_workers = 4
     solver.parameters.random_seed = 42
     callback = _StopCallback(cancel_check)
@@ -163,7 +179,9 @@ def solve(
     if callback.cancelled:
         assignments = collect_assignments(ctx, solver) if callback.found_solution else []
         objective = solver.ObjectiveValue() if assignments else 0.0
-        return _apply_result(problem, assignments, "cancelled", objective, False, elapsed, scales, reference)
+        return _apply_result(
+            problem, assignments, "cancelled", objective, False, elapsed, scales, reference, extra_metrics
+        )
     if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         assignments = collect_assignments(ctx, solver)
         is_optimal = status == cp_model.OPTIMAL
@@ -176,10 +194,11 @@ def solve(
             elapsed,
             scales,
             reference,
+            extra_metrics,
         )
     if status == cp_model.INFEASIBLE:
-        return _apply_result(problem, [], "infeasible", 0.0, False, elapsed, scales, reference)
-    return _apply_result(problem, [], "timeout", 0.0, False, elapsed, scales, reference)
+        return _apply_result(problem, [], "infeasible", 0.0, False, elapsed, scales, reference, extra_metrics)
+    return _apply_result(problem, [], "timeout", 0.0, False, elapsed, scales, reference, extra_metrics)
 
 
 def is_feasible(problem: ScheduleProblem, time_limit_s: float = 3.0) -> bool:

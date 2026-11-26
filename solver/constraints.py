@@ -1,7 +1,10 @@
+from collections import defaultdict
 from collections.abc import Iterable
+from datetime import date
 
 from constraints.dsl.models import (
     Constraint,
+    ScheduleProblem,
     covering_shifts,
     demand_intervals_for,
     parse_hhmm,
@@ -13,32 +16,47 @@ from solver.model import Assignment, SolveContext
 def add_base_constraints(ctx: SolveContext) -> None:
     """员工不可用日与班次资质已在 build_model 过滤；此处补齐工时与单班约束。"""
     for emp in ctx.problem.employees:
-        terms = [
-            var * round(shift_hours(ctx.shift_by_id[sid]) * 100)
-            for (eid, _d, sid), var in ctx.x.items()
-            if eid == emp.id
-        ]
-        if terms:
-            # 周工时上限（以 0.01 小时为单位避免浮点误差）
-            ctx.model.Add(sum(terms) <= round(emp.max_weekly_hours * 100))
+        entries = ctx.employee_vars(emp.id)
+        if not entries:
+            continue
+        # 周工时上限（以 0.01 小时为单位避免浮点误差）
+        ctx.model.Add(
+            sum(var * round(shift_hours(ctx.shift_by_id[sid]) * 100) for (_d, sid), var in entries.items())
+            <= round(emp.max_weekly_hours * 100)
+        )
         # 每日最多一班（默认硬性，行业模板不会重复声明）
+        by_day: dict[date, list] = defaultdict(list)
+        for (day, _sid), var in entries.items():
+            by_day[day].append(var)
         for day in ctx.dates:
-            ctx.model.Add(sum(v for (eid, d, _s), v in ctx.x.items() if eid == emp.id and d == day) <= 1)
+            day_vars = by_day.get(day)
+            if day_vars:
+                ctx.model.Add(sum(day_vars) <= 1)
+
+
+def interval_requirements(problem: ScheduleProblem, day: date) -> dict[frozenset[tuple[date, str]], int]:
+    """把同一组覆盖班次的时间片合并为一条需求：变量集合相同，取所需人数最大值等价。
+
+    30 分钟粒度下同一班次内部的时间片覆盖集合完全一致，合并后约束条数从
+    “时段数 × 天数”降到“班次覆盖组合数 × 天数”。
+    """
+    required: dict[frozenset[tuple[date, str]], int] = {}
+    for interval in demand_intervals_for(problem, day):
+        if interval.agents_required <= 0:
+            continue
+        covering = frozenset(
+            (assigned_day, shift.id) for shift, assigned_day in covering_shifts(problem, day, interval)
+        )
+        required[covering] = max(required.get(covering, 0), interval.agents_required)
+    return required
 
 
 def _add_interval_coverage(ctx: SolveContext) -> None:
     """时间片覆盖：每个 30 分钟区间由完整包含它的班次（含前一天跨零点班次）满足。"""
     for day in ctx.dates:
-        for interval in demand_intervals_for(ctx.problem, day):
-            if interval.agents_required <= 0:
-                continue
-            covering = {
-                (assigned_day, shift.id)
-                for shift, assigned_day in covering_shifts(ctx.problem, day, interval)
-            }
-            variables = [var for (_eid, d, sid), var in ctx.x.items() if (d, sid) in covering]
+        for covering, required in interval_requirements(ctx.problem, day).items():
             # 空集合时 sum([]) >= required 退化为 Add(False)，即该区间不可覆盖 → 不可行
-            ctx.model.Add(sum(variables) >= interval.agents_required)
+            ctx.model.Add(sum(v for key in covering for v in ctx.shift_vars(*key)) >= required)
 
 
 def _add_coverage(ctx: SolveContext, c: Constraint) -> None:
@@ -49,15 +67,13 @@ def _add_coverage(ctx: SolveContext, c: Constraint) -> None:
     for day in ctx.dates:
         for shift in ctx.problem.shifts:
             demand = ctx.problem.effective_demand(shift, day, minimums)
+            variables = ctx.shift_vars(day, shift.id)
             if demand <= 0:
-                for (eid, d, sid), var in ctx.x.items():
-                    if d == day and sid == shift.id:
-                        ctx.model.Add(var == 0)
+                for var in variables:
+                    ctx.model.Add(var == 0)
                 continue
             # 当天该班次若无任何可用且有资质的变量，sum([]) >= demand 会退化为 Add(False)，即不可行
-            ctx.model.Add(
-                sum(v for (eid, d, sid), v in ctx.x.items() if d == day and sid == shift.id) >= demand
-            )
+            ctx.model.Add(sum(variables) >= demand)
 
 
 def _add_rest(ctx: SolveContext, c: Constraint) -> None:
@@ -94,11 +110,15 @@ def _add_rest(ctx: SolveContext, c: Constraint) -> None:
 def _add_max_consecutive(ctx: SolveContext, c: Constraint) -> None:
     max_days = int(c.params["max_days"])
     for emp in ctx.problem.employees:
+        entries = ctx.employee_vars(emp.id)
+        if not entries:
+            continue
+        by_day: dict[date, list] = defaultdict(list)
+        for (day, _sid), var in entries.items():
+            by_day[day].append(var)
         for start in range(len(ctx.dates) - max_days):
             window = ctx.dates[start : start + max_days + 1]
-            ctx.model.Add(
-                sum(v for (eid, d, _s), v in ctx.x.items() if eid == emp.id and d in window) <= max_days
-            )
+            ctx.model.Add(sum(v for day in window for v in by_day.get(day, ())) <= max_days)
 
 
 def _add_hours_bounds(ctx: SolveContext, c: Constraint) -> None:
@@ -110,15 +130,12 @@ def _add_hours_bounds(ctx: SolveContext, c: Constraint) -> None:
     """
     limit = round(float(c.params["hours"]) * 100)
     for emp in ctx.problem.employees:
-        terms = [
-            var * round(shift_hours(ctx.shift_by_id[sid]) * 100)
-            for (eid, _d, sid), var in ctx.x.items()
-            if eid == emp.id
-        ]
-        if not terms:
+        entries = ctx.employee_vars(emp.id)
+        if not entries:
             if c.type == "min_weekly_hours" and limit > 0:
                 ctx.model.Add(False)
             continue
+        terms = [var * round(shift_hours(ctx.shift_by_id[sid]) * 100) for (_d, sid), var in entries.items()]
         if c.type == "max_weekly_hours":
             ctx.model.Add(sum(terms) <= limit)
         else:

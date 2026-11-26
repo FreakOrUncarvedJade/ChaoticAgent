@@ -1,12 +1,14 @@
 import asyncio
 import json
 import time
+from datetime import date
 
 import httpx
 import pytest
 from httpx import ASGITransport
 
 from constraints.dsl.templates import load_template
+from solver.model import Assignment
 from solver.service import app
 from solver.solve import SolveResult
 from solver.worker import run_once, run_solve_job
@@ -73,6 +75,30 @@ async def test_solve_now_is_synchronous(client):
     resp = await client.post("/v1/solve-now", json={"problem": problem, "time_limit_s": 5})
     assert resp.status_code == 200
     assert resp.json()["status"] in {"optimal", "feasible"}
+
+
+async def test_job_payload_propagates_reference_and_symmetry(client, session, monkeypatch):
+    captured = {}
+
+    def _capture(_problem, **kwargs):
+        captured.update(kwargs)
+        return SolveResult(status="optimal", assignments=[])
+
+    monkeypatch.setattr("solver.worker.solve", _capture)
+    problem = load_template("call_center").model_dump(mode="json")
+    resp = await client.post(
+        "/v1/solve-jobs",
+        json={
+            "problem": problem,
+            "reference": [{"employee_id": "E01", "date": "2026-12-07", "shift_id": "morning"}],
+            "symmetry_breaking": True,
+        },
+    )
+    job_id = resp.json()["job_id"]
+    assert await run_once(session, "solve") is True
+    assert captured["reference"] == [Assignment("E01", date(2026, 12, 7), "morning")]
+    assert captured["symmetry_breaking"] is True
+    assert (await client.get(f"/v1/solve-jobs/{job_id}")).json()["status"] == "succeeded"
 
 
 async def _submit(client) -> str:

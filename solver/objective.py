@@ -60,7 +60,7 @@ def _fairness_metric(ctx: SolveContext) -> str:
     return "night_shift_variance"
 
 
-def _fairness_history(ctx: SolveContext) -> dict[str, int]:
+def fairness_history(ctx: SolveContext) -> dict[str, int]:
     """soft fairness 携带的上一周期累计次数；没有 History 时为空（行为与旧版一致）。"""
     for c in ctx.problem.constraints:
         if c.type == "fairness" and c.level == "soft":
@@ -115,7 +115,7 @@ def add_objective(
                 counts[eid].append(var)
         counts = {eid: vars_ for eid, vars_ in counts.items() if vars_}
         if counts:
-            history = _fairness_history(ctx)
+            history = fairness_history(ctx)
             bound = len(ctx.dates) * len(ctx.problem.shifts) + max(history.values(), default=0)
             upper = ctx.model.NewIntVar(0, bound, "fairness_max")
             lower = ctx.model.NewIntVar(0, bound, "fairness_min")
@@ -151,10 +151,11 @@ def add_objective(
             )
             if target <= 0:
                 continue
+            entries = ctx.employee_vars(emp.id)
+            if not entries:
+                continue
             hours_terms = [
-                var * round(shift_hours(ctx.shift_by_id[sid]) * 100)
-                for (eid, _day, sid), var in ctx.x.items()
-                if eid == emp.id
+                var * round(shift_hours(ctx.shift_by_id[sid]) * 100) for (_d, sid), var in entries.items()
             ]
             if not hours_terms:
                 continue
