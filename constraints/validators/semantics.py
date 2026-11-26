@@ -208,6 +208,25 @@ def _interval_coverage(problem: ScheduleProblem) -> list[Issue]:
     return issues
 
 
+def _interval_skills(problem: ScheduleProblem) -> list[Issue]:
+    """需求区间声明的技能必须至少有一名员工具备，否则该需求永远无法满足。"""
+    issues: list[Issue] = []
+    known = {skill for emp in problem.employees for skill in emp.skills}
+    reported: set[str] = set()
+    for interval in problem.demand_intervals:
+        if interval.skill is None or interval.skill in known or interval.skill in reported:
+            continue
+        reported.add(interval.skill)
+        issues.append(
+            Issue(
+                code="DEMAND_SKILL_UNKNOWN",
+                severity="error",
+                message=f"需求区间引用了不存在的技能：{interval.skill}（没有任何员工拥有该技能）",
+            )
+        )
+    return issues
+
+
 def _fairness_history_refs(problem: ScheduleProblem) -> list[Issue]:
     issues: list[Issue] = []
     employee_ids = {e.id for e in problem.employees}
@@ -274,6 +293,7 @@ def validate_problem(problem: ScheduleProblem) -> ValidationReport:
         + _coverage_level(problem)
         + _coverage_shift_refs(problem)
         + _interval_coverage(problem)
+        + _interval_skills(problem)
         + _fairness_history_refs(problem)
         + _prior_assignments(problem)
     )

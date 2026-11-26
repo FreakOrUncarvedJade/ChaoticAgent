@@ -170,6 +170,46 @@ def test_covering_shifts_covers_interval_ending_at_midnight():
     assert covering_shifts(p, date(2026, 12, 7), interval) == [(p.shift_by_id("evening"), date(2026, 12, 7))]
 
 
+def test_covering_shifts_filters_by_interval_skill():
+    p = _problem(
+        shifts=[
+            {"id": "early-nurse", "start": "07:00", "end": "15:00", "required_skills": ["nurse"]},
+            {"id": "early-doctor", "start": "07:00", "end": "15:00", "required_skills": ["doctor"]},
+            {"id": "early-plain", "start": "07:00", "end": "15:00"},
+        ],
+        days=1,
+    )
+    day = date(2026, 12, 7)
+    nurse = DemandInterval(date=day, start="07:00", end="07:30", agents_required=1, skill="nurse")
+    assert covering_shifts(p, day, nurse) == [(p.shift_by_id("early-nurse"), day)]
+    untyped = DemandInterval(date=day, start="07:00", end="07:30", agents_required=1)
+    assert {s.id for s, _d in covering_shifts(p, day, untyped)} == {
+        "early-nurse",
+        "early-doctor",
+        "early-plain",
+    }
+
+
+def test_interval_skill_unknown_is_error():
+    p = _problem(
+        shifts=[{"id": "early-nurse", "start": "07:00", "end": "15:00", "required_skills": ["nurse"]}],
+        employees=[{"id": "E1", "skills": ["nurse"]}],
+        intervals=[
+            {
+                "date": "2026-12-07",
+                "start": "07:00",
+                "end": "08:00",
+                "agents_required": 1,
+                "skill": "doctor",
+            }
+        ],
+        constraints=[{"type": "coverage", "level": "hard", "params": {"source": "interval_demand"}}],
+    )
+    report = validate_problem(p)
+    errors = [i for i in report.issues if i.code == "DEMAND_SKILL_UNKNOWN"]
+    assert errors and "doctor" in errors[0].message
+
+
 def test_coverage_source_defaults_to_shift_demand():
     c = Constraint(type="coverage", level="hard")
     assert c.params["source"] == "shift_demand"

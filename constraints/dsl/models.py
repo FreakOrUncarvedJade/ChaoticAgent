@@ -87,6 +87,8 @@ class DemandInterval(BaseModel):
     # 该区间当日可排人数上限（含）；缺省表示不设上限，不改变既有行为
     max_agents: int | None = Field(default=None, ge=0)
     arrivals: float | None = Field(default=None, ge=0)
+    # 该需求只统计“要求此技能”的班次；缺省表示不区分技能，不改变既有行为
+    skill: str | None = None
 
     @field_validator("start", "end")
     @classmethod
@@ -242,12 +244,16 @@ def covering_shifts(
 
     当天班次按当天窗口判断；前一天班次若越过 24:00，则判定其覆盖 D+1 的对应区间
     （例如 22:00-06:00 的 D 日班次覆盖 D+1 的 00:00-00:30），且前一天必须在 horizon 内。
+    区间声明 ``skill`` 时只保留班次资质中包含该技能的班次（资质为“全部满足”语义，
+    因此包含该技能即可保证排班人具备它）。
     """
     interval_start, interval_end = interval_window(interval)
     horizon_dates = set(problem.dates())
     previous = day - timedelta(days=1)
     out: list[tuple[Shift, date]] = []
     for shift in problem.shifts:
+        if interval.skill is not None and interval.skill not in shift.required_skills:
+            continue
         shift_start, shift_end = shift_window(shift)
         if shift_start <= interval_start and shift_end >= interval_end:
             out.append((shift, day))

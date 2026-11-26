@@ -98,6 +98,30 @@ def test_overnight_shift_on_previous_day_covers_next_day_interval():
     assert result.violations == []
 
 
+def test_skill_specific_interval_only_counts_qualified_shifts():
+    """技能需求只能由要求该技能的班次满足；无资质员工当日仍可排其他班次。"""
+    p = _problem(
+        shifts=[
+            {
+                "id": "early-nurse",
+                "start": "07:00",
+                "end": "15:00",
+                "demand": 0,
+                "required_skills": ["nurse"],
+            },
+        ],
+        employees=[
+            {"id": "N1", "skills": ["nurse"], "hourly_cost": 20, "max_weekly_hours": 40},
+            {"id": "D1", "skills": ["doctor"], "hourly_cost": 20, "max_weekly_hours": 40},
+        ],
+        intervals=[{"weekday": 0, "start": "07:00", "end": "15:00", "agents_required": 1, "skill": "nurse"}],
+    )
+    result = solve(p, time_limit_s=5)
+    assert result.status in {"optimal", "feasible"}
+    assert result.assignments == [Assignment("N1", date(2026, 12, 7), "early-nurse")]
+    assert result.violations == []
+
+
 def test_default_source_still_enforces_shift_demand():
     p = _problem(
         shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 1}],
