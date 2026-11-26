@@ -112,6 +112,9 @@ class Preferences(BaseModel):
 
     avoid_shifts: list[str] = Field(default_factory=list)
     preferred_days_off: list[int] = Field(default_factory=list)
+    # 正向偏好：希望被排到的班次与日期；缺省时不产生任何目标项
+    wanted_shifts: list[str] = Field(default_factory=list)
+    wanted_dates: list[date] = Field(default_factory=list)
 
 
 class Employee(BaseModel):

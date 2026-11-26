@@ -103,6 +103,15 @@ def _soft_min_hours(ctx: SolveContext) -> float | None:
     return max(values) if values else None
 
 
+def _missing_indicator(ctx: SolveContext, vars_: Sequence, name: str):
+    """一组变量全为 0 时取 1 的布尔变量，用于未满足正向偏好的惩罚项。"""
+    missing = ctx.model.NewBoolVar(name)
+    worked = sum(vars_)
+    ctx.model.Add(worked >= 1).OnlyEnforceIf(missing.Not())
+    ctx.model.Add(worked == 0).OnlyEnforceIf(missing)
+    return missing
+
+
 def add_objective(
     ctx: SolveContext,
     weights: ObjectiveWeights,
@@ -153,7 +162,7 @@ def add_objective(
             terms.append((upper - lower) * _to_int(fairness_weight, "fairness"))
     scales["fairness"] = fairness_weight
 
-    # 偏好：避开员工不想上的班次、尽量满足希望休息的星期
+    # 偏好：避开员工不想上的班次、尽量满足希望休息的星期，并尽量满足正向偏好
     pref_weight = weights.preference * _soft_weight(ctx, "preference_satisfaction", 0.0) * PREFERENCE_SCALE
     if pref_weight > 0:
         pref_terms = [
@@ -162,6 +171,21 @@ def add_objective(
             if sid in ctx.employee_by_id[eid].preferences.avoid_shifts
             or day.weekday() in ctx.employee_by_id[eid].preferences.preferred_days_off
         ]
+        # 正向偏好只对“已建变量”的班次/日期生效：没资质、不可用或不存在时静默跳过
+        for emp in ctx.problem.employees:
+            entries = ctx.employee_vars(emp.id)
+            if not entries:
+                continue
+            for shift_id in dict.fromkeys(emp.preferences.wanted_shifts):
+                vars_ = [var for (_day, sid), var in entries.items() if sid == shift_id]
+                if vars_:
+                    pref_terms.append(_missing_indicator(ctx, vars_, f"wanted_shift_{emp.id}_{shift_id}"))
+            for day in dict.fromkeys(emp.preferences.wanted_dates):
+                vars_ = [var for (entry_day, _sid), var in entries.items() if entry_day == day]
+                if vars_:
+                    pref_terms.append(
+                        _missing_indicator(ctx, vars_, f"wanted_date_{emp.id}_{day.isoformat()}")
+                    )
         if pref_terms:
             terms.append(sum(pref_terms) * _to_int(pref_weight, "preference"))
     scales["preference"] = pref_weight

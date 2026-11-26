@@ -24,6 +24,22 @@ def test_overnight_shift_hours_are_positive():
     assert shift_hours(evening) == 8.0
 
 
+def test_preferences_wanted_fields_default_to_empty():
+    emp = Employee(id="E1", skills=["L1"])
+    assert emp.preferences.wanted_shifts == []
+    assert emp.preferences.wanted_dates == []
+
+
+def test_preferences_accept_wanted_shifts_and_dates():
+    emp = Employee(
+        id="E1",
+        skills=["L1"],
+        preferences={"wanted_shifts": ["night"], "wanted_dates": ["2026-12-08"]},
+    )
+    assert emp.preferences.wanted_shifts == ["night"]
+    assert emp.preferences.wanted_dates == [date(2026, 12, 8)]
+
+
 def test_coverage_params_accept_min_by_shift():
     c = Constraint(type="coverage", level="hard", params={"min_by_shift": {"morning": 4}})
     assert c.params["min_by_shift"] == {"morning": 4}

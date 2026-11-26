@@ -17,6 +17,73 @@ def problem(employees, shifts, constraints, days=4):
     )
 
 
+def test_preference_wanted_shift_guides_assignment():
+    p = problem(
+        employees=[
+            {"id": "A", "skills": ["L1"], "hourly_cost": 20, "preferences": {"wanted_shifts": ["night"]}},
+            {"id": "B", "skills": ["L1"], "hourly_cost": 20},
+        ],
+        shifts=[{"id": "night", "start": "00:00", "end": "08:00", "demand": 1}],
+        constraints=[
+            {"type": "coverage", "level": "hard"},
+            {"type": "preference_satisfaction", "level": "soft", "weight": 1},
+        ],
+        days=2,
+    )
+    result = solve(p, time_limit_s=5)
+    assert [a.employee_id for a in result.assignments] == ["A", "A"]
+
+
+def test_preference_wanted_date_guides_assignment():
+    from datetime import date
+
+    p = problem(
+        employees=[
+            {
+                "id": "A",
+                "skills": ["L1"],
+                "hourly_cost": 20,
+                "max_weekly_hours": 8,
+                "preferences": {"wanted_dates": ["2026-12-08"]},
+            },
+            {"id": "B", "skills": ["L1"], "hourly_cost": 20, "max_weekly_hours": 40},
+        ],
+        shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 1}],
+        constraints=[
+            {"type": "coverage", "level": "hard"},
+            {"type": "preference_satisfaction", "level": "soft", "weight": 1},
+        ],
+        days=3,
+    )
+    result = solve(p, time_limit_s=5)
+    assert [a.date for a in result.assignments if a.employee_id == "A"] == [date(2026, 12, 8)]
+
+
+def test_preference_wanted_targets_without_variables_are_ignored():
+    """想要一个没资质/不存在的班次、或想要一个自己不可用的日期，都不能影响可行性。"""
+    p = problem(
+        employees=[
+            {
+                "id": "A",
+                "skills": ["L1"],
+                "hourly_cost": 20,
+                "unavailable": ["2026-12-08"],
+                "preferences": {"wanted_shifts": ["ghost"], "wanted_dates": ["2026-12-08"]},
+            },
+            {"id": "B", "skills": ["L1"], "hourly_cost": 20},
+        ],
+        shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 1}],
+        constraints=[
+            {"type": "coverage", "level": "hard"},
+            {"type": "preference_satisfaction", "level": "soft", "weight": 1},
+        ],
+        days=2,
+    )
+    result = solve(p, time_limit_s=5)
+    assert result.status in {"optimal", "feasible"}
+    assert result.violations == []
+
+
 def test_cost_prefers_cheaper_employee():
     p = problem(
         employees=[
