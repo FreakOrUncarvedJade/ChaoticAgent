@@ -15,8 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from common.errors import ConflictError
 from common.models import SchedulePeriod, utcnow
 from constraints.dsl.models import ScheduleProblem
-from solver.model import is_night_shift
-from solver.objective import fairness_metric
+from solver.model import Assignment
+from solver.objective import fairness_counts, fairness_metric
 
 
 def period_bounds(problem: ScheduleProblem) -> tuple[date, date]:
@@ -25,19 +25,12 @@ def period_bounds(problem: ScheduleProblem) -> tuple[date, date]:
 
 
 def count_by_metric(problem: ScheduleProblem, assignments: Iterable[dict], metric: str) -> dict[str, int]:
-    """按当前公平口径统计一份排班：night 看班次开始时间，weekend 看排班日期。"""
-    shifts = {s.id: s for s in problem.shifts}
-    counts: dict[str, int] = defaultdict(int)
-    for item in assignments:
-        shift = shifts.get(str(item.get("shift_id")))
-        if shift is None:
-            continue
-        if metric == "weekend_shift_variance":
-            if date.fromisoformat(str(item["date"])).weekday() >= 5:
-                counts[str(item["employee_id"])] += 1
-        elif is_night_shift(shift):
-            counts[str(item["employee_id"])] += 1
-    return dict(counts)
+    """把 JSON 形态的排班转成领域对象后，按与求解器一致的口径统计。"""
+    items = [
+        Assignment(str(item["employee_id"]), date.fromisoformat(str(item["date"])), str(item["shift_id"]))
+        for item in assignments
+    ]
+    return fairness_counts(problem, items, metric)
 
 
 async def previous_history(session: AsyncSession, plan_id: str, before: date) -> tuple[dict[str, int], dict]:

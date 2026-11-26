@@ -11,7 +11,8 @@
 各项最终系数通过 ``metrics["objective_scales"]`` 暴露，供上层解释分项贡献。
 """
 
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
 
 from pydantic import BaseModel, Field
 
@@ -62,6 +63,27 @@ def fairness_metric(problem: ScheduleProblem) -> str:
 
 def _fairness_metric(ctx: SolveContext) -> str:
     return fairness_metric(ctx.problem)
+
+
+def fairness_counts(
+    problem: ScheduleProblem, assignments: Iterable[Assignment], metric: str
+) -> dict[str, int]:
+    """按公平口径统计每位员工的班次数：night 看班次开始时间，weekend 看排班日期。
+
+    求解器、自动累积历史与消融评测共用同一统计口径，避免多处定义漂移。
+    """
+    shifts = {s.id: s for s in problem.shifts}
+    counts: dict[str, int] = defaultdict(int)
+    for a in assignments:
+        shift = shifts.get(a.shift_id)
+        if shift is None:
+            continue
+        if metric == "weekend_shift_variance":
+            if a.date.weekday() >= 5:
+                counts[a.employee_id] += 1
+        elif is_night_shift(shift):
+            counts[a.employee_id] += 1
+    return dict(counts)
 
 
 def fairness_history(ctx: SolveContext) -> dict[str, int]:

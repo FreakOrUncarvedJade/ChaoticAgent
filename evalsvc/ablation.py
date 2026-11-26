@@ -1,9 +1,10 @@
 from collections.abc import Callable
 
+from constraints.dsl.models import ScheduleProblem
 from constraints.policy.citations import attach_citations, verify_citations
 from evalsvc.metrics import compute_metrics
 from evalsvc.scenarios import ScenarioSpec, generate_scenario
-from solver.objective import ObjectiveWeights
+from solver.objective import ObjectiveWeights, fairness_counts, fairness_metric
 from solver.solve import solve
 
 
@@ -81,6 +82,48 @@ def _incremental_pair(spec: ScenarioSpec, time_limit_s: float) -> list[dict]:
     return rows
 
 
+def _with_history(problem: ScheduleProblem, history: dict[str, int]) -> ScheduleProblem:
+    constraints = []
+    for c in problem.constraints:
+        if c.type == "fairness" and c.level == "soft":
+            c = c.model_copy(update={"params": {**c.params, "history": dict(history)}})
+        constraints.append(c)
+    return problem.model_copy(update={"constraints": constraints})
+
+
+def _fairness_pair(spec: ScenarioSpec, time_limit_s: float) -> list[dict]:
+    """把第一期的排班当作“上一周期”，对比是否启用累积公平。
+
+    两个 variant 使用同一问题与同一时间上限，唯一变量是公平目标是否累加历史计数；
+    ``cumulative_spread`` 为历史 + 本期口径下的最忙与最闲之差，越小说明跨周期越均衡。
+    """
+    problem = generate_scenario(spec)
+    base = solve(problem, time_limit_s=time_limit_s)
+    if base.status not in {"optimal", "feasible"} or not base.assignments:
+        raise RuntimeError(f"基线未产出可行解: {base.status}")
+    metric = fairness_metric(problem)
+    history = fairness_counts(problem, base.assignments, metric)
+    off = solve(problem, time_limit_s=time_limit_s)
+    on = solve(_with_history(problem, history), time_limit_s=time_limit_s)
+    rows: list[dict] = []
+    for variant, result in (("fairness_off", off), ("fairness_on", on)):
+        metrics = compute_metrics(problem, result.assignments)
+        current = fairness_counts(problem, result.assignments, metric) if result.assignments else {}
+        cumulative = {eid: history.get(eid, 0) + current.get(eid, 0) for eid in {*history, *current}}
+        rows.append(
+            {
+                "variant": variant,
+                "status": result.status,
+                "hard_violations": metrics["hard_violations"],
+                "cost": metrics["cost"],
+                "cumulative_spread": max(cumulative.values()) - min(cumulative.values()) if cumulative else 0,
+                "displaced_employees": sum(1 for eid, n in history.items() if n and current.get(eid, 0) < n),
+                "solve_time_s": result.solve_time_s,
+            }
+        )
+    return rows
+
+
 def run_ablations(specs: list[ScenarioSpec], *, time_limit_s: float = 5.0) -> list[dict]:
     rows: list[dict] = []
     feasible_specs = [s for s in specs if s.feasible]
@@ -107,6 +150,24 @@ def run_ablations(specs: list[ScenarioSpec], *, time_limit_s: float = 5.0) -> li
                 )
         except Exception as exc:  # noqa: BLE001 - 单场景失败不影响其它消融行
             for variant in ("incremental_off", "incremental_on"):
+                rows.append(
+                    {
+                        "variant": variant,
+                        "scenario_id": spec.scenario_id,
+                        "error": f"{type(exc).__name__}: {exc}"[:300],
+                    }
+                )
+        try:
+            for row in _fairness_pair(spec, time_limit_s):
+                rows.append(
+                    {
+                        "scenario_id": spec.scenario_id,
+                        **row,
+                        "note": "跨周期公平：off=忽略上一周期，on=历史计入；cumulative_spread 越小越均衡",
+                    }
+                )
+        except Exception as exc:  # noqa: BLE001 - 单场景失败不影响其它消融行
+            for variant in ("fairness_off", "fairness_on"):
                 rows.append(
                     {
                         "variant": variant,
