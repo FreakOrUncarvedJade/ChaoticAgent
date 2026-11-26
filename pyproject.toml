@@ -29,6 +29,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 "ssa.constraints.policy" = ["clauses.jsonl"]
 "ssa.constraints.templates" = ["*.json"]
+"ssa.prompts" = ["*.md"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

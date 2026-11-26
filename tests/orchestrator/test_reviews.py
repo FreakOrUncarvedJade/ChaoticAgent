@@ -74,3 +74,18 @@ async def test_audit_versions_are_monotonic_and_immutable(session):
     versions = await repo.list_versions("ses_3")
     assert [v["version"] for v in versions] == [1, 2]
     assert await repo.get_version("ses_3", 1) != await repo.get_version("ses_3", 2)
+
+
+async def test_publish_records_prompt_version(session):
+    repo = AuditRepo(session)
+    problem = load_template("call_center").model_dump(mode="json")
+    version = await repo.publish(
+        "ses_prompt",
+        problem,
+        {"assignments": [], "status": "optimal"},
+        {"summary": "v1"},
+        "admin",
+        prompt_version="ab12cd34",
+    )
+    payload = await repo.get_version("ses_prompt", version)
+    assert payload["prompt_version"] == "ab12cd34"

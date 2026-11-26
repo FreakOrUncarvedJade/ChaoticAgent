@@ -48,6 +48,7 @@ async def parse_node(state: ScheduleState, *, deps: Deps) -> dict:
     return {
         "problem": outcome.problem.model_dump(mode="json"),
         "clarifications": outcome.clarifications,
+        "prompt_version": outcome.prompt_version,
         "stage": "parsed",
     }
 
@@ -181,6 +182,7 @@ async def publish_node(state: ScheduleState, *, deps: Deps) -> dict:
             solution=state["solution"],
             explanation=state["explanation"],
             actor="admin",
+            prompt_version=state.get("prompt_version"),
         )
     return {"published_version": version, "stage": "published"}
 

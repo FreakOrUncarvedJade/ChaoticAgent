@@ -5,8 +5,12 @@ from pydantic import BaseModel, Field
 
 from ssa.constraints.dsl.models import ScheduleProblem
 from ssa.evalsvc.metrics import compute_metrics
+from ssa.prompts import load_prompt
 from ssa.solver.model import Assignment
 from ssa.solver.solve import SolveResult, solve
+
+_ASSIGN_SYSTEM = load_prompt("llm_assign.system")
+_ASSIGN_USER = load_prompt("llm_assign.user")
 
 
 class LlmAssignments(BaseModel):
@@ -46,14 +50,13 @@ def llm_schedule(problem: ScheduleProblem, llm) -> list[Assignment]:
     """同步封装 MockLlm/LlmClient；内部用 asyncio.run，必须在线程中调用（勿在事件循环内）。"""
     import asyncio
 
-    prompt = (
-        f"排班周期 {problem.horizon.start} 起 {problem.horizon.days} 天。"
-        f"员工：{[e.id for e in problem.employees]}；班次：{[s.id for s in problem.shifts]}。"
-        '输出 JSON：{"assignments":[{"employee_id":"","date":"YYYY-MM-DD","shift_id":""}]}'
+    prompt = _ASSIGN_USER.text.format(
+        start=problem.horizon.start,
+        days=problem.horizon.days,
+        employee_ids=[e.id for e in problem.employees],
+        shift_ids=[s.id for s in problem.shifts],
     )
-    payload = asyncio.run(
-        llm.complete_json(system="你是排班器，只输出 JSON", user=prompt, schema=LlmAssignments)
-    )
+    payload = asyncio.run(llm.complete_json(system=_ASSIGN_SYSTEM.text, user=prompt, schema=LlmAssignments))
     valid_employees = {e.id for e in problem.employees}
     valid_shifts = {s.id for s in problem.shifts}
     valid_dates = set(problem.dates())

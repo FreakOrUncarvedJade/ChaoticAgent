@@ -11,6 +11,7 @@ class ScheduleState(TypedDict, total=False):
     problem: dict
     validation: dict
     clarifications: list[str]
+    prompt_version: str
     review: dict | None
     review_comment: str
     revision_round: int

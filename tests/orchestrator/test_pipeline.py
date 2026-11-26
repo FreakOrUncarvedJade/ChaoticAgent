@@ -6,6 +6,7 @@ from ssa.constraints.dsl.templates import load_template
 from ssa.orchestrator.clients import FakeConstraintClient, FakeSolverClient
 from ssa.orchestrator.pipeline import Deps, build_graph
 from ssa.orchestrator.state import initial_state
+from ssa.prompts import load_prompt
 
 
 def _deps() -> Deps:
@@ -20,6 +21,17 @@ def _deps() -> Deps:
 
 async def run_until_gate(graph, state, config):
     return await graph.ainvoke(state, config)
+
+
+async def test_parse_node_records_prompt_version():
+    graph = build_graph(_deps())
+    state = initial_state(
+        session_id="ses_test_pv",
+        requirement_text="下周早班每班至少 3 人",
+        base_problem=load_template("call_center"),
+    )
+    result = await graph.ainvoke(state, {"configurable": {"thread_id": "ses_test_pv"}})
+    assert result["prompt_version"] == load_prompt("parse_requirement.system").version
 
 
 async def test_graph_stops_at_constraint_gate():

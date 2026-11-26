@@ -8,6 +8,10 @@ from ssa.common.errors import LlmParseError
 from ssa.common.llm import LlmClient
 from ssa.constraints.dsl.models import Constraint, Employee, ScheduleProblem, Shift
 from ssa.constraints.dsl.registry import PARAM_MODELS
+from ssa.prompts import load_prompt
+
+_PARSE_SYSTEM = load_prompt("parse_requirement.system")
+_PARSE_USER = load_prompt("parse_requirement.user")
 
 # LLM 经常把参数平铺在约束对象上（{"type":"rest_between_shifts","min":11}），这里做同义词归一。
 _PARAM_ALIASES: dict[str, dict[str, str]] = {
@@ -60,24 +64,10 @@ class ParseOutcome(BaseModel):
     clarifications: list[str] = Field(default_factory=list)
     confidence: float = 0.6
     notes: str = ""
+    prompt_version: str = ""
 
 
-SYSTEM = """你是排班需求解析器。只输出 JSON 对象，结构固定为：
-{"shifts": [...], "employees": [...], "constraints": [...], "notes": "..."}
-规则：
-1. 只输出需要修改的内容；不需要修改的班次/员工不要回显 id。若确实要改，shifts/employees 的元素必须是
-   完整对象（含原 id 与全部必填字段）。
-2. 所有参数放在 params 内，禁止平铺在约束对象上。常用参数：
-   coverage → {}；rest_between_shifts → {"min_hours": 11}；
-   max_weekly_hours / min_weekly_hours → {"hours": 40}；max_consecutive_days → {"max_days": 5}；
-   fairness → {"metric": "night_shift_variance"}；preference_satisfaction → {"penalty_per_violation": 1.0}；
-   required_day_off → {"days": [0, 6]}（0=周一）。
-3. 用户说“尽量/最好/希望/优先/公平/平均”→ level=soft 并给 weight（1-10）；
-   用户说“必须/不能/至少/最多/严禁”→ level=hard。
-4. constraints 只能使用已有类型：coverage, rest_between_shifts, max_weekly_hours, min_weekly_hours,
-   max_consecutive_days, max_one_shift_per_day, skill_match, fairness, preference_satisfaction, required_day_off。
-5. 不要编造员工 id 或班次 id；只能引用输入中已存在的。
-"""
+SYSTEM = _PARSE_SYSTEM.text  # 兼容既有引用；事实源见 src/ssa/prompts/parse_requirement.system.md
 
 HARD_WORDS = ("必须", "不能", "至少", "最多", "严禁", "不得", "一定要")
 SOFT_WORDS = ("尽量", "最好", "希望", "优先", "公平", "平均", "均衡")
@@ -199,7 +189,11 @@ def apply_patch(base: ScheduleProblem, patch: ParsePatch) -> tuple[ScheduleProbl
 
 
 async def parse_requirement(text: str, base: ScheduleProblem, llm: LlmClient) -> ParseOutcome:
-    prompt = f"已有班次：{[s.id for s in base.shifts]}\n已有员工：{[e.id for e in base.employees]}\n用户需求：{text}"
+    prompt = _PARSE_USER.text.format(
+        shift_ids=[s.id for s in base.shifts],
+        employee_ids=[e.id for e in base.employees],
+        requirement=text,
+    )
     fallback_used = False
     try:
         patch = await llm.complete_json(system=SYSTEM, user=prompt, schema=ParsePatch)
@@ -231,4 +225,5 @@ async def parse_requirement(text: str, base: ScheduleProblem, llm: LlmClient) ->
         clarifications=clarifications,
         confidence=confidence,
         notes=patched.notes,
+        prompt_version=_PARSE_SYSTEM.version,
     )

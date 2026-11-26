@@ -1,6 +1,7 @@
 from ssa.common.llm import MockLlm
 from ssa.constraints.dsl.templates import load_template
 from ssa.orchestrator.parse import parse_requirement
+from ssa.prompts import load_prompt
 
 
 async def test_soft_wording_maps_to_soft_constraint():
@@ -36,6 +37,13 @@ async def test_hard_wording_maps_to_hard_constraint():
     outcome = await parse_requirement("每班至少 3 人，夜班后必须休息满 12 小时", base, llm)
     rest = next(c for c in outcome.problem.constraints if c.type == "rest_between_shifts")
     assert rest.level == "hard" and rest.params["min_hours"] == 12
+
+
+async def test_outcome_carries_prompt_version():
+    base = load_template("call_center")
+    llm = MockLlm({"constraints": [{"type": "coverage", "level": "hard"}]})
+    outcome = await parse_requirement("早班至少 3 人", base, llm)
+    assert outcome.prompt_version == load_prompt("parse_requirement.system").version
 
 
 async def test_flat_params_and_id_echo_do_not_trigger_rule_fallback():

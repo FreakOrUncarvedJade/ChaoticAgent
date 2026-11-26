@@ -11,7 +11,13 @@ class AuditRepo:
         self.session = session
 
     async def publish(
-        self, session_id: str, problem: dict, solution: dict, explanation: dict, actor: str
+        self,
+        session_id: str,
+        problem: dict,
+        solution: dict,
+        explanation: dict,
+        actor: str,
+        prompt_version: str | None = None,
     ) -> int:
         current = await self.session.scalar(
             select(func.max(ArtifactVersion.version)).where(
@@ -25,7 +31,12 @@ class AuditRepo:
                 session_id=session_id,
                 version=version,
                 kind="schedule",
-                payload={"problem": problem, "solution": solution, "explanation": explanation},
+                payload={
+                    "problem": problem,
+                    "solution": solution,
+                    "explanation": explanation,
+                    "prompt_version": prompt_version,
+                },
                 actor=actor,
             )
         )
