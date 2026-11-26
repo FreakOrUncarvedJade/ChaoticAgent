@@ -18,6 +18,7 @@ from ssa.common.jobs import (
     requeue_job,
 )
 from ssa.common.models import ScheduleSession
+from ssa.orchestrator.audit import AuditRepo
 from ssa.orchestrator.pipeline import Deps, build_graph
 
 logger = logging.getLogger(__name__)
@@ -57,15 +58,29 @@ async def run_orchestration_job(session: AsyncSession, job_id: str, deps: Deps) 
     # 审计写入依赖 deps.audit（AuditAdapter，每次 publish 新开 session），worker 不再覆盖。
     if deps.graph is None:
         deps.graph = build_graph(deps)
+    initial_state = job.payload.get("state")
+    resume = job.payload.get("resume")
+    session_id = job.payload["session_id"]
+    gate = job.payload.get("gate")
+    if resume is not None and resume.get("review_id"):
+        # 审核意见必须留痕；review_id 为主键，重复提交不会重复写审计。
+        await AuditRepo(session).record_review(
+            session_id=session_id,
+            gate=gate or "",
+            decision=resume.get("decision", ""),
+            comment=resume.get("comment"),
+            actor=resume.get("actor", "admin"),
+            review_id=resume["review_id"],
+        )
     graph = deps.graph
-    config = {"configurable": {"thread_id": job.payload["session_id"]}}
+    config = {"configurable": {"thread_id": session_id}}
     try:
-        if job.payload.get("resume") is not None:
+        if resume is not None:
             from langgraph.types import Command
 
-            result = await graph.ainvoke(Command(resume=job.payload["resume"]), config)
+            result = await graph.ainvoke(Command(resume=resume), config)
         else:
-            result = await graph.ainvoke(job.payload["state"], config)
+            result = await graph.ainvoke(initial_state, config)
     except asyncio.CancelledError:
         # 服务关停：已落终态则不动；用户已请求取消则记为取消；否则退回队列等待重启。
         current = await get_job(session, job_id)

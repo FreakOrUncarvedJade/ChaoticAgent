@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ssa.common.config import get_settings
 from ssa.common.db import get_session
-from ssa.common.errors import ConflictError, NotFoundError, SsaError
+from ssa.common.errors import ConflictError, NotFoundError, SsaError, UpstreamError
 from ssa.common.ids import new_id
 from ssa.common.jobs import TERMINAL, create_job, get_job, request_cancel
 from ssa.common.llm import build_llm
@@ -115,7 +115,11 @@ async def _load_problem(scenario_id: str | None, template: str) -> ScheduleProbl
         resp = await client.get(f"{settings.data_url}/v1/scenarios/{scenario_id}")
     if resp.status_code == 404:
         raise NotFoundError("场景不存在", details={"scenario_id": scenario_id})
-    resp.raise_for_status()
+    if resp.status_code >= 400:
+        raise UpstreamError(
+            "数据服务返回异常",
+            details={"scenario_id": scenario_id, "status": resp.status_code},
+        )
     return ScheduleProblem.model_validate(resp.json()["payload"])
 
 

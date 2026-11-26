@@ -42,6 +42,10 @@ class LlmError(SsaError):
     code, http_status = "llm_error", 502
 
 
+class UpstreamError(SsaError):
+    code, http_status = "upstream_error", 502
+
+
 class LlmParseError(LlmError):
     code = "llm_parse_error"
 

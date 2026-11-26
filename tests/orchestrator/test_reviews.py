@@ -36,6 +36,13 @@ async def test_rejected_result_without_locks_routes_to_parse(session):
     assert job.payload["resume"]["locks"] == []
 
 
+async def test_record_review_is_idempotent(session):
+    repo = AuditRepo(session)
+    first = await repo.record_review("ses_4", "constraints", "approve", None, "admin", "rv_4")
+    second = await repo.record_review("ses_4", "constraints", "approve", None, "admin", "rv_4")
+    assert (first, second) == (True, False)
+
+
 async def test_audit_versions_are_monotonic_and_immutable(session):
     repo = AuditRepo(session)
     problem = load_template("call_center").model_dump(mode="json")
