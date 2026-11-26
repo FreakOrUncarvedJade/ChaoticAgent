@@ -132,6 +132,22 @@ class WeekendParams(BaseModel):
         return _two_weekend_days(v)
 
 
+class SuccessionParams(BaseModel):
+    """H3：相邻两天的禁止班次继任，pairs 每一项为 [前一天班次, 后一天班次]。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    pairs: list[list[str]] = Field(default_factory=list)
+
+    @field_validator("pairs")
+    @classmethod
+    def _two_ids(cls, v: list[list[str]]) -> list[list[str]]:
+        for pair in v:
+            if len(pair) != 2:
+                raise ValueError("pairs 的每一项必须是 [prev, next] 两个班次 id")
+        return v
+
+
 class WeekendMaxParams(BaseModel):
     """S7：工作周末数量上限，history 为上一周期已工作的周末数。"""
 
@@ -175,6 +191,7 @@ PARAM_MODELS: dict[str, type[BaseModel]] = {
     "consecutive_days_off": BandParams,
     "complete_weekend": WeekendParams,
     "max_working_weekends": WeekendMaxParams,
+    "forbidden_successions": SuccessionParams,
 }
 
 

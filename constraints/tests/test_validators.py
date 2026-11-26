@@ -34,6 +34,22 @@ def test_coverage_min_by_shift_unknown_shift_is_error():
     assert any(i.code == "UNKNOWN_COVERAGE_SHIFT" for i in report.issues)
 
 
+def test_forbidden_succession_unknown_shift_is_error():
+    p = _problem(
+        constraints=[
+            Constraint(
+                type="forbidden_successions",
+                level="hard",
+                params={"pairs": [["morning", "ghost"]]},
+            )
+        ]
+    )
+    report = validate_problem(p)
+    assert not report.ok
+    codes = [i.code for i in report.issues]
+    assert "SUCCESSION_UNKNOWN_SHIFT" in codes
+
+
 def test_skill_gap_detected():
     shifts = [Shift(id="icu", start="08:00", end="20:00", demand=1, required_skills=["ICU"])]
     employees = [Employee(id="E1", skills=["RN"], max_weekly_hours=40)]

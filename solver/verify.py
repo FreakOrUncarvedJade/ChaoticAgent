@@ -301,4 +301,39 @@ def verify_solution(problem: ScheduleProblem, assignments: list[Assignment]) -> 
                             details={"employee_id": eid, "consecutive_days": longest, "limit": max_days},
                         )
                     )
+    succession_constraints = [
+        c for c in problem.constraints if c.type == "forbidden_successions" and c.level == "hard"
+    ]
+    if succession_constraints:
+        previous_by_day = {(a.employee_id, a.date + timedelta(days=1)): a.shift_id for a in assignments}
+        last_prior: dict[str, dict] = {}
+        for prior in problem.prior_assignments:
+            current = last_prior.get(prior.employee_id)
+            if current is None or prior.date > current.date:
+                last_prior[prior.employee_id] = prior
+        for c in succession_constraints:
+            pairs = {(prev, nxt) for prev, nxt in (c.params.get("pairs") or [])}
+            for a in assignments:
+                prev_shift = previous_by_day.get((a.employee_id, a.date))
+                if prev_shift is None and a.date == problem.horizon.start:
+                    prior = last_prior.get(a.employee_id)
+                    if prior is not None and prior.date == a.date - timedelta(days=1):
+                        prev_shift = prior.shift_id
+                if prev_shift is not None and (prev_shift, a.shift_id) in pairs:
+                    violations.append(
+                        ConstraintViolation(
+                            constraint_index=_ci(problem, "forbidden_successions"),
+                            constraint_type="forbidden_successions",
+                            message=(
+                                f"{a.employee_id} 在 {a.date} 的 {a.shift_id} "
+                                f"紧接前一天的 {prev_shift}，属于禁止的班次继任"
+                            ),
+                            details={
+                                "employee_id": a.employee_id,
+                                "date": a.date.isoformat(),
+                                "shift_id": a.shift_id,
+                                "previous_shift_id": prev_shift,
+                            },
+                        )
+                    )
     return violations

@@ -167,3 +167,33 @@ def test_out_of_horizon_assignment_is_reported():
     violations = verify_solution(p, [Assignment("E1", date(2026, 12, 9), "day")])
     assert any(v.constraint_type == "reference" for v in violations)
     assert all(v.constraint_index == -1 for v in violations if v.constraint_type == "reference")
+
+
+def test_forbidden_succession_is_reported():
+    p = ScheduleProblem.model_validate(
+        {
+            "template": "call_center",
+            "horizon": {"start": "2026-12-07", "days": 2},
+            "shifts": [
+                {"id": "morning", "start": "08:00", "end": "16:00", "demand": 0},
+                {"id": "evening", "start": "16:00", "end": "00:00", "demand": 0},
+            ],
+            "employees": [{"id": "E1", "skills": ["L1"], "max_weekly_hours": 60}],
+            "constraints": [
+                {"type": "coverage", "level": "hard"},
+                {
+                    "type": "forbidden_successions",
+                    "level": "hard",
+                    "params": {"pairs": [["morning", "evening"]]},
+                },
+            ],
+        }
+    )
+    violations = verify_solution(
+        p,
+        [
+            Assignment("E1", date(2026, 12, 7), "morning"),
+            Assignment("E1", date(2026, 12, 8), "evening"),
+        ],
+    )
+    assert [v.constraint_type for v in violations] == ["forbidden_successions"]

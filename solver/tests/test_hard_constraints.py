@@ -225,6 +225,58 @@ def test_coverage_min_by_shift_raises_daily_headcount():
     assert per_day[date(2026, 12, 8)] == 2
 
 
+def _succession_shifts():
+    return [
+        {"id": "morning", "start": "08:00", "end": "16:00", "demand": 1, "demand_by_weekday": {"1": 0}},
+        {"id": "evening", "start": "16:00", "end": "00:00", "demand": 1, "demand_by_weekday": {"0": 0}},
+    ]
+
+
+def test_forbidden_succession_blocks_adjacent_shifts():
+    allowed = tiny_problem(
+        horizon={"start": "2026-12-07", "days": 2},
+        shifts=_succession_shifts(),
+        employees=[{"id": "E1", "skills": ["L1"], "max_weekly_hours": 60}],
+        constraints=[{"type": "coverage", "level": "hard"}],
+    )
+    assert solve(allowed, time_limit_s=5).status in {"optimal", "feasible"}
+    blocked = tiny_problem(
+        horizon={"start": "2026-12-07", "days": 2},
+        shifts=_succession_shifts(),
+        employees=[{"id": "E1", "skills": ["L1"], "max_weekly_hours": 60}],
+        constraints=[
+            {"type": "coverage", "level": "hard"},
+            {
+                "type": "forbidden_successions",
+                "level": "hard",
+                "params": {"pairs": [["morning", "evening"]]},
+            },
+        ],
+    )
+    assert solve(blocked, time_limit_s=5).status == "infeasible"
+
+
+def test_forbidden_succession_applies_across_horizon_start():
+    p = tiny_problem(
+        horizon={"start": "2026-12-07", "days": 1},
+        shifts=[
+            {"id": "morning", "start": "08:00", "end": "16:00", "demand": 0},
+            {"id": "evening", "start": "16:00", "end": "00:00", "demand": 1},
+        ],
+        employees=[{"id": "E1", "skills": ["L1"], "max_weekly_hours": 60}],
+        constraints=[
+            {"type": "coverage", "level": "hard"},
+            {
+                "type": "forbidden_successions",
+                "level": "hard",
+                "params": {"pairs": [["morning", "evening"]]},
+            },
+        ],
+        prior_assignments=[{"employee_id": "E1", "date": "2026-12-06", "shift_id": "morning"}],
+    )
+    assert solve(p, time_limit_s=5).status == "infeasible"
+
+
 def test_coverage_min_below_template_demand_does_not_lower_it():
     employees = [{"id": f"E{i}", "skills": ["L1"], "max_weekly_hours": 40} for i in range(1, 5)]
     p = tiny_problem(

@@ -1,9 +1,11 @@
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import date, timedelta
+from itertools import pairwise
 
 from constraints.dsl.models import (
     Constraint,
+    PriorAssignment,
     ScheduleProblem,
     covering_shifts,
     demand_intervals_for,
@@ -198,6 +200,33 @@ def _add_hours_bounds(ctx: SolveContext, c: Constraint) -> None:
             ctx.model.Add(sum(terms) >= limit)
 
 
+def _add_forbidden_successions(ctx: SolveContext, c: Constraint) -> None:
+    """相邻两天的班次继任限制；历史最后一天的班次也参与边界判断。"""
+    pairs = [(prev, nxt) for prev, nxt in (c.params.get("pairs") or [])]
+    last_prior: dict[str, PriorAssignment] = {}
+    for prior in ctx.problem.prior_assignments:
+        current = last_prior.get(prior.employee_id)
+        if current is None or prior.date > current.date:
+            last_prior[prior.employee_id] = prior
+    first_day = ctx.dates[0]
+    for prev, nxt in pairs:
+        for emp in ctx.problem.employees:
+            boundary = last_prior.get(emp.id)
+            if (
+                boundary is not None
+                and boundary.date == first_day - timedelta(days=1)
+                and boundary.shift_id == prev
+            ):
+                var = ctx.x.get((emp.id, first_day, nxt))
+                if var is not None:
+                    ctx.model.Add(var == 0)
+            for d1, d2 in pairwise(ctx.dates):
+                v1 = ctx.x.get((emp.id, d1, prev))
+                v2 = ctx.x.get((emp.id, d2, nxt))
+                if v1 is not None and v2 is not None:
+                    ctx.model.Add(v1 + v2 <= 1)
+
+
 def _add_day_off(ctx: SolveContext, c: Constraint) -> None:
     weekdays = set(c.params.get("days", []))
     if not weekdays:
@@ -214,6 +243,7 @@ _HANDLERS = {
     "max_weekly_hours": _add_hours_bounds,
     "min_weekly_hours": _add_hours_bounds,
     "required_day_off": _add_day_off,
+    "forbidden_successions": _add_forbidden_successions,
 }
 
 

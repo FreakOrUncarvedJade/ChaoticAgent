@@ -208,6 +208,25 @@ def _interval_coverage(problem: ScheduleProblem) -> list[Issue]:
     return issues
 
 
+def _succession_refs(problem: ScheduleProblem) -> list[Issue]:
+    shift_ids = {s.id for s in problem.shifts}
+    issues: list[Issue] = []
+    for idx, c in enumerate(problem.constraints):
+        if c.type != "forbidden_successions":
+            continue
+        unknown = sorted({sid for pair in c.params.get("pairs") or [] for sid in pair} - shift_ids)
+        if unknown:
+            issues.append(
+                Issue(
+                    code="SUCCESSION_UNKNOWN_SHIFT",
+                    severity="error",
+                    message=f"班次继任约束引用了不存在的班次：{', '.join(unknown)}",
+                    constraint_index=idx,
+                )
+            )
+    return issues
+
+
 def _interval_skills(problem: ScheduleProblem) -> list[Issue]:
     """需求区间声明的技能必须至少有一名员工具备，否则该需求永远无法满足。"""
     issues: list[Issue] = []
@@ -294,6 +313,7 @@ def validate_problem(problem: ScheduleProblem) -> ValidationReport:
         + _coverage_shift_refs(problem)
         + _interval_coverage(problem)
         + _interval_skills(problem)
+        + _succession_refs(problem)
         + _fairness_history_refs(problem)
         + _prior_assignments(problem)
     )
