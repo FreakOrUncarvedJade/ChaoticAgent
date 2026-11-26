@@ -19,6 +19,24 @@
 | 评测服务 evalsvc | 8004 | 场景生成、三基线、指标与报告 |
 | 前端 frontend | 8080 | 排班表、甘特图、约束 / 对比 / 审计面板 |
 
+## 项目结构
+
+服务即顶层目录（与 AllFusion 的仓库布局一致），无 `src/` 中间层；每个服务自带 `tests/`：
+
+```
+common/          配置、错误、DB、任务状态机、LLM 客户端、提示词（prompts/*.md）
+constraints/     DSL、校验、冲突定位、条款库   + tests/
+solver/          CP-SAT 建模、求解、复核、解释 + tests/
+data_service/    场景与需求曲线                + tests/
+evalsvc/         场景生成、基线、指标、报告     + tests/
+orchestrator/    会话、审核 gate、流水线、审计  + tests/
+frontend/        Vue 3 + Vite
+scripts/         启动 / 冒烟 / 评测脚本
+docs/            Spec 与实现计划
+pytest.ini       测试入口（pythonpath = .）
+conftest.py      共享 DB fixture
+```
+
 ## 快速开始
 
 1. **准备数据库**：独立 PostgreSQL 实例，宿主端口 `55432`，库与用户均为 `ssa`；不要复用其他项目的实例或 DSN。
@@ -46,7 +64,7 @@
 
 ```powershell
 .venv\Scripts\python -m pytest -q -W error
-.venv\Scripts\ruff check src tests scripts
+.venv\Scripts\ruff check common constraints solver data_service evalsvc orchestrator scripts
 Set-Location frontend; npm run test:unit; npm run build; Set-Location ..
 ```
 

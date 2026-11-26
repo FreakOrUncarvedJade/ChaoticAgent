@@ -1,0 +1,62 @@
+from dataclasses import dataclass
+from datetime import date
+
+from ortools.sat.python import cp_model
+
+from constraints.dsl.models import Employee, ScheduleProblem, Shift, parse_hhmm
+
+
+@dataclass
+class Assignment:
+    employee_id: str
+    date: date
+    shift_id: str
+
+
+def is_night_shift(shift: Shift) -> bool:
+    """开始时间 ≥ 20:00 或早于 06:00 视为夜班。"""
+    start = parse_hhmm(shift.start)
+    return start >= 20 * 60 or start < 6 * 60
+
+
+@dataclass
+class SolveContext:
+    problem: ScheduleProblem
+    model: cp_model.CpModel
+    x: dict[tuple[str, date, str], cp_model.IntVar]
+    dates: list[date]
+    employee_by_id: dict[str, Employee]
+    shift_by_id: dict[str, Shift]
+
+    def allowed(self, emp_id: str, day: date, shift_id: str) -> bool:
+        return (emp_id, day, shift_id) in self.x
+
+    def var(self, emp_id: str, day: date, shift_id: str) -> cp_model.IntVar:
+        return self.x[(emp_id, day, shift_id)]
+
+
+def build_model(problem: ScheduleProblem) -> SolveContext:
+    """只为“当天可用且具备班次资质”的员工建变量：两类硬约束在建模阶段即过滤。"""
+    model = cp_model.CpModel()
+    dates = problem.dates()
+    employees = {e.id: e for e in problem.employees}
+    shifts = {s.id: s for s in problem.shifts}
+    x: dict[tuple[str, date, str], cp_model.IntVar] = {}
+    for emp in problem.employees:
+        unavailable = set(emp.unavailable)
+        for day in dates:
+            if day in unavailable:
+                continue
+            for shift in problem.shifts:
+                if shift.required_skills and not set(shift.required_skills).issubset(set(emp.skills)):
+                    continue
+                x[(emp.id, day, shift.id)] = model.NewBoolVar(f"x_{emp.id}_{day.isoformat()}_{shift.id}")
+    return SolveContext(problem, model, x, dates, employees, shifts)
+
+
+def collect_assignments(ctx: SolveContext, solver: cp_model.CpSolver) -> list[Assignment]:
+    out: list[Assignment] = []
+    for (emp_id, day, shift_id), var in ctx.x.items():
+        if solver.Value(var) == 1:
+            out.append(Assignment(emp_id, day, shift_id))
+    return sorted(out, key=lambda a: (a.date, a.shift_id, a.employee_id))

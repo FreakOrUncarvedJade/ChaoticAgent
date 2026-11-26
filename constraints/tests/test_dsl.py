@@ -1,0 +1,91 @@
+from datetime import date
+
+import pytest
+from pydantic import ValidationError as PydanticValidationError
+
+from constraints.dsl.models import Constraint, Employee, ScheduleProblem, Shift, shift_hours
+from constraints.dsl.templates import load_template
+
+
+def test_all_templates_load_and_have_employees_and_constraints():
+    for name in ("call_center", "chain_store", "hospital"):
+        p = load_template(name)
+        assert p.template == name
+        assert len(p.employees) >= 8
+        assert len(p.shifts) >= 2
+        assert any(c.level == "hard" for c in p.constraints)
+        assert any(c.level == "soft" for c in p.constraints)
+
+
+def test_overnight_shift_hours_are_positive():
+    p = load_template("call_center")
+    evening = p.shift_by_id("evening")  # 16:00-00:00，跨零点
+    assert evening.end <= evening.start
+    assert shift_hours(evening) == 8.0
+
+
+def test_demand_by_weekday_overrides_default():
+    p = load_template("call_center")
+    shift = p.shifts[0].model_copy(update={"demand": 3, "demand_by_weekday": {0: 5}})
+    monday = date(2026, 12, 7)  # 周一
+    tuesday = date(2026, 12, 8)
+    assert p.demand_for(shift, monday) == 5
+    assert p.demand_for(shift, tuesday) == 3
+
+
+def test_unknown_constraint_type_rejected():
+    with pytest.raises(PydanticValidationError):
+        ScheduleProblem(
+            template="call_center",
+            horizon={"start": "2026-12-01", "days": 7},
+            shifts=[{"id": "day", "start": "08:00", "end": "16:00"}],
+            employees=[{"id": "E1", "skills": ["L1"]}],
+            constraints=[{"type": "no_such_rule", "level": "hard"}],
+        )
+
+
+def test_duplicate_shift_ids_rejected():
+    with pytest.raises(PydanticValidationError):
+        ScheduleProblem(
+            template="call_center",
+            horizon={"start": "2026-12-01", "days": 7},
+            shifts=[
+                {"id": "day", "start": "08:00", "end": "16:00"},
+                {"id": "day", "start": "16:00", "end": "00:00"},
+            ],
+            employees=[{"id": "E1", "skills": ["L1"]}],
+            constraints=[{"type": "coverage", "level": "hard"}],
+        )
+
+
+def test_out_of_range_or_malformed_times_rejected():
+    for start in ("25:00", "-1:00", "08:75"):
+        with pytest.raises(PydanticValidationError):
+            Shift(id="x", start=start, end="08:00")
+    with pytest.raises(PydanticValidationError):
+        Shift(id="x", start="08:00", end="08:00")
+
+
+def test_unknown_fields_rejected():
+    with pytest.raises(PydanticValidationError):
+        Employee(id="E1", skills=[], unavail_dates=[])
+    with pytest.raises(PydanticValidationError):
+        ScheduleProblem(
+            template="call_center",
+            horizon={"start": "2026-12-01", "days": 7},
+            shifts=[{"id": "day", "start": "08:00", "end": "16:00"}],
+            employees=[{"id": "E1", "skills": ["L1"]}],
+            constraints=[{"type": "coverage", "level": "hard"}],
+            solver="ortools",
+        )
+
+
+def test_negative_weight_rejected():
+    with pytest.raises(PydanticValidationError):
+        Constraint(type="fairness", level="soft", weight=-1)
+
+
+def test_template_cache_not_polluted():
+    p = load_template("call_center")
+    p.shifts[0].demand = 99
+    assert load_template("call_center").shifts[0].demand != 99

@@ -72,6 +72,8 @@ AllFusion 的核心是“问答与问数”（RAG + NL2SQL）。本项目不碰 
 
 **全异步执行**：求解、批量评测、文档解析等长任务一律以任务形式提交，接口立即返回 `job_id`，由后台 worker 消费；前端通过轮询或 SSE 获取进度；任务幂等、可重试、可取消，并设置超时。
 
+**工程结构**：仓库采用"服务即顶层目录"的平铺布局，不使用 `src/` 中间层——`common/`、`constraints/`、`solver/`、`data_service/`、`evalsvc/`、`orchestrator/`，每个目录自带 `tests/`；根级统一 `pytest.ini`、`conftest.py`、启动脚本与 `docs/`、`data/`。数据服务包名使用 `data_service`，以避开仓库内已有的 `data/` 数据目录。提示词等资产随所属包存放（如 `common/prompts/`）。
+
 ## 5. 主链路（7 步）
 
 1. **需求输入**：自然语言 + 可选结构化参数（人数、周期、班次）
@@ -292,3 +294,8 @@ AllFusion 的核心是“问答与问数”（RAG + NL2SQL）。本项目不碰 
 - 3 套模板的默认约束组合与权重（实现阶段按行业公开规则细化）
 - 甘特视图的交互细节（缩放粒度、冲突标记样式）在实现阶段细化
 - RAG 是否作为默认可选模块开启（建议默认关闭，实验中做 with/without 对比）
+
+## 16. 修订记录
+
+- **v2（2026-11-26）**：工程结构由"单个 `ssa` 包 + `src/` 布局"调整为服务即顶层目录（`common/`、`constraints/`、`solver/`、`data_service/`、`evalsvc/`、`orchestrator/`，各自含 `tests/`），与 AllFusion 的仓库布局对齐；pytest 配置移至根级 `pytest.ini`，共享 fixture 移至根级 `conftest.py`；提示词移至 `common/prompts/`。服务边界、端口与接口契约不变。
+- **v1（2026-11-25）**：首次定稿。

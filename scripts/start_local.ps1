@@ -34,15 +34,15 @@ if (-not (Test-Path $python)) {
 }
 
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
-$env:PYTHONPATH = Join-Path $root "src"
+$env:PYTHONPATH = $root
 if (-not $env:SSA_LLM_PROVIDER) { $env:SSA_LLM_PROVIDER = "mock" }
 
 $services = @(
-    @{ Module = "ssa.orchestrator.service:app"; Port = 8000 },
-    @{ Module = "ssa.constraints.service:app"; Port = 8001 },
-    @{ Module = "ssa.solver.service:app"; Port = 8002 },
-    @{ Module = "ssa.data.service:app"; Port = 8003 },
-    @{ Module = "ssa.evalsvc.service:app"; Port = 8004 }
+    @{ Module = "orchestrator.service:app"; Port = 8000 },
+    @{ Module = "constraints.service:app"; Port = 8001 },
+    @{ Module = "solver.service:app"; Port = 8002 },
+    @{ Module = "data_service.service:app"; Port = 8003 },
+    @{ Module = "evalsvc.service:app"; Port = 8004 }
 )
 
 $started = @()
