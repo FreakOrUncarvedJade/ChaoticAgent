@@ -294,6 +294,7 @@ async def test_coverage_soft_only_with_explicit_soft_wording():
     coverage = next(c for c in outcome.problem.constraints if c.type == "coverage")
     assert coverage.level == "soft" and coverage.weight >= 5
 
+
 async def test_weekly_hours_scale_to_multi_week_horizon():
     template = load_template("call_center")
     base = template.model_copy(update={"horizon": template.horizon.model_copy(update={"days": 28})})
