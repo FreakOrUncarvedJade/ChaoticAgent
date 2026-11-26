@@ -105,11 +105,21 @@ def _normalize_levels(constraints: list[Constraint] | list[ConstraintDraft], tex
     """按用户措辞强制校正约束的硬/软级别与默认权重。"""
     has_hard = any(w in text for w in HARD_WORDS)
     has_soft = any(w in text for w in SOFT_WORDS)
+    soft_coverage = re.search(r"(尽量|最好|希望)[^。；\n]{0,8}覆盖", text) is not None
     for c in constraints:
         if c.type in SOFT_TYPES:
             c.level = "soft"
             if c.weight <= 1:
                 c.weight = 5.0
+        elif c.type == "coverage":
+            # 覆盖是服务水平底线：只说“都要有人/都要覆盖”时必须是硬约束，
+            # 否则求解会以“零排班”作为最优解；只有原文明确“尽量覆盖”才降级为软。
+            if soft_coverage:
+                c.level = "soft"
+                if c.weight <= 1:
+                    c.weight = 5.0
+            else:
+                c.level = "hard"
         elif has_hard and not has_soft:
             c.level = "hard"
         elif has_soft and not has_hard:

@@ -214,9 +214,7 @@ async def test_demand_curve_interval_coverage_survives_parse():
     base = load_template("call_center")
     with_curve = base.model_copy(
         update={
-            "demand_intervals": [
-                DemandInterval(weekday=0, start="08:00", end="08:30", agents_required=3)
-            ],
+            "demand_intervals": [DemandInterval(weekday=0, start="08:00", end="08:30", agents_required=3)],
             "constraints": [
                 *base.constraints,
                 Constraint(type="coverage", level="hard", params={"source": "interval_demand"}),
@@ -240,3 +238,27 @@ async def test_unspecified_constraint_types_keep_template_defaults():
     assert base_soft <= kept_soft
     # 提到过的类型仍以 patch 为准（不叠加出重复 coverage）
     assert sum(1 for c in outcome.problem.constraints if c.type == "coverage") == 1
+
+
+async def test_coverage_stays_hard_without_explicit_soft_wording():
+    """“早晚班都要覆盖”这类说法不能把覆盖降级为软约束，否则求解会给出零排班。"""
+    base = load_template("call_center")
+    llm = MockLlm(
+        {
+            "constraints": [
+                {"type": "coverage", "level": "soft", "weight": 3},
+                {"type": "fairness", "level": "soft", "weight": 5},
+            ]
+        }
+    )
+    outcome = await parse_requirement("早班和晚班都要覆盖，夜班尽量平均", base, llm)
+    coverage = next(c for c in outcome.problem.constraints if c.type == "coverage")
+    assert coverage.level == "hard"
+
+
+async def test_coverage_soft_only_with_explicit_soft_wording():
+    base = load_template("call_center")
+    llm = MockLlm({"constraints": [{"type": "coverage", "level": "hard", "weight": 1}]})
+    outcome = await parse_requirement("班次尽量覆盖就行，人手不够可以少排", base, llm)
+    coverage = next(c for c in outcome.problem.constraints if c.type == "coverage")
+    assert coverage.level == "soft" and coverage.weight >= 5
