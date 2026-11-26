@@ -141,6 +141,7 @@ def verify_solution(problem: ScheduleProblem, assignments: list[Assignment]) -> 
     for idx, c in enumerate(problem.constraints):
         if c.type != "coverage" or c.level != "hard" or c.params.get("source") != "interval_demand":
             continue
+        reported_caps: set[tuple] = set()
         for day in problem.dates():
             for interval in demand_intervals_for(problem, day):
                 if interval.agents_required <= 0:
@@ -170,6 +171,29 @@ def verify_solution(problem: ScheduleProblem, assignments: list[Assignment]) -> 
                             },
                         )
                     )
+                if interval.max_agents is None or assigned <= interval.max_agents:
+                    continue
+                cap_key = (day, frozenset(covering), interval.max_agents)
+                if cap_key in reported_caps:
+                    continue
+                reported_caps.add(cap_key)
+                violations.append(
+                    ConstraintViolation(
+                        constraint_index=idx,
+                        constraint_type="coverage",
+                        message=(
+                            f"{day} {interval.start}-{interval.end} "
+                            f"人数超出上限：已排 {assigned} 人，上限 {interval.max_agents} 人"
+                        ),
+                        details={
+                            "date": day.isoformat(),
+                            "interval_start": interval.start,
+                            "interval_end": interval.end,
+                            "max_agents": interval.max_agents,
+                            "assigned": assigned,
+                        },
+                    )
+                )
 
     minutes_by_emp: dict[str, list[tuple[date, int, int]]] = {}
     for a in assignments:

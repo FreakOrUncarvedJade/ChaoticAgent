@@ -84,6 +84,8 @@ class DemandInterval(BaseModel):
     end: str
     # 求解器只认 agents_required（Erlang C 输出）；arrivals 仅用于溯源与敏感性分析
     agents_required: int = Field(ge=0)
+    # 该区间当日可排人数上限（含）；缺省表示不设上限，不改变既有行为
+    max_agents: int | None = Field(default=None, ge=0)
     arrivals: float | None = Field(default=None, ge=0)
 
     @field_validator("start", "end")
@@ -100,6 +102,8 @@ class DemandInterval(BaseModel):
         start, end = interval_window(self)
         if start >= end:
             raise ValueError("需求区间开始时间必须早于结束时间")
+        if self.max_agents is not None and self.max_agents < self.agents_required:
+            raise ValueError("max_agents 不能小于 agents_required")
         return self
 
 

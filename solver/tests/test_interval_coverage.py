@@ -196,6 +196,72 @@ def test_merged_interval_group_uses_peak_requirement():
     assert result.violations == []
 
 
+def test_interval_max_agents_caps_headcount():
+    """无其他目标牵引时求解器会尽量多排；日级上限必须把它压回 max_agents。"""
+    from ortools.sat.python import cp_model
+
+    p = _problem(
+        shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 0}],
+        employees=_employees(4),
+        intervals=[{"weekday": 0, "start": "08:00", "end": "10:00", "agents_required": 1, "max_agents": 2}],
+        days=1,
+    )
+    ctx = build_model(p)
+    add_hard_constraints(ctx)
+    ctx.model.Maximize(sum(ctx.x.values()))
+    solver = cp_model.CpSolver()
+    solver.parameters.num_search_workers = 1
+    assert solver.Solve(ctx.model) == cp_model.OPTIMAL
+    assert sum(solver.Value(var) for var in ctx.x.values()) == 2
+
+
+def test_interval_max_agents_merges_tightest_cap_for_same_shifts():
+    from ortools.sat.python import cp_model
+
+    p = _problem(
+        shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 0}],
+        employees=_employees(4),
+        intervals=[
+            {"weekday": 0, "start": "08:00", "end": "09:00", "agents_required": 1, "max_agents": 3},
+            {"weekday": 0, "start": "09:00", "end": "10:00", "agents_required": 1, "max_agents": 1},
+        ],
+        days=1,
+    )
+    ctx = build_model(p)
+    add_hard_constraints(ctx)
+    ctx.model.Maximize(sum(ctx.x.values()))
+    solver = cp_model.CpSolver()
+    solver.parameters.num_search_workers = 1
+    assert solver.Solve(ctx.model) == cp_model.OPTIMAL
+    assert sum(solver.Value(var) for var in ctx.x.values()) == 1
+
+
+def test_verify_reports_interval_overstaffing():
+    p = _problem(
+        shifts=[{"id": "day", "start": "08:00", "end": "16:00", "demand": 0}],
+        employees=_employees(3),
+        intervals=[{"weekday": 0, "start": "08:00", "end": "10:00", "agents_required": 1, "max_agents": 2}],
+        days=1,
+    )
+    assignments = [
+        Assignment("E1", date(2026, 12, 7), "day"),
+        Assignment("E2", date(2026, 12, 7), "day"),
+        Assignment("E3", date(2026, 12, 7), "day"),
+    ]
+    violations = verify_solution(p, assignments)
+    assert len(violations) == 1
+    violation = violations[0]
+    assert violation.constraint_type == "coverage"
+    assert "超出上限" in violation.message
+    assert violation.details == {
+        "date": "2026-12-07",
+        "interval_start": "08:00",
+        "interval_end": "10:00",
+        "max_agents": 2,
+        "assigned": 3,
+    }
+
+
 def test_interval_coverage_adds_one_constraint_per_distinct_covering_group():
     intervals = [
         {

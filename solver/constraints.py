@@ -51,12 +51,30 @@ def interval_requirements(problem: ScheduleProblem, day: date) -> dict[frozenset
     return required
 
 
+def interval_caps(problem: ScheduleProblem, day: date) -> dict[frozenset[tuple[date, str]], int]:
+    """同一组覆盖班次的日级人数上限：取各区间 max_agents 的最小值（最紧的上限）。"""
+    caps: dict[frozenset[tuple[date, str]], int] = {}
+    for interval in demand_intervals_for(problem, day):
+        if interval.max_agents is None:
+            continue
+        covering = frozenset(
+            (assigned_day, shift.id) for shift, assigned_day in covering_shifts(problem, day, interval)
+        )
+        caps[covering] = min(caps.get(covering, interval.max_agents), interval.max_agents)
+    return caps
+
+
 def _add_interval_coverage(ctx: SolveContext) -> None:
     """时间片覆盖：每个 30 分钟区间由完整包含它的班次（含前一天跨零点班次）满足。"""
     for day in ctx.dates:
+        caps = interval_caps(ctx.problem, day)
         for covering, required in interval_requirements(ctx.problem, day).items():
             # 空集合时 sum([]) >= required 退化为 Add(False)，即该区间不可覆盖 → 不可行
-            ctx.model.Add(sum(v for key in covering for v in ctx.shift_vars(*key)) >= required)
+            variables = [v for key in covering for v in ctx.shift_vars(*key)]
+            ctx.model.Add(sum(variables) >= required)
+            cap = caps.get(covering)
+            if cap is not None:
+                ctx.model.Add(sum(variables) <= cap)
 
 
 def _add_coverage(ctx: SolveContext, c: Constraint) -> None:

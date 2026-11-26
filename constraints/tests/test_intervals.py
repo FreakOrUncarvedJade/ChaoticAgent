@@ -69,6 +69,24 @@ def test_demand_interval_requires_weekday_or_date():
     assert "weekday 或 date" in str(excinfo.value)
 
 
+def test_demand_interval_max_agents_defaults_to_none():
+    interval = DemandInterval(weekday=0, start="08:00", end="10:00", agents_required=2)
+    assert interval.max_agents is None
+
+
+def test_demand_interval_accepts_max_agents_at_or_above_required():
+    interval = DemandInterval(weekday=0, start="08:00", end="10:00", agents_required=2, max_agents=3)
+    assert interval.max_agents == 3
+    exact = DemandInterval(weekday=0, start="08:00", end="10:00", agents_required=2, max_agents=2)
+    assert exact.max_agents == 2
+
+
+def test_demand_interval_rejects_max_agents_below_required():
+    with pytest.raises(PydanticValidationError) as excinfo:
+        DemandInterval(weekday=0, start="08:00", end="10:00", agents_required=3, max_agents=2)
+    assert "max_agents" in str(excinfo.value)
+
+
 def test_demand_interval_arrivals_is_optional_provenance():
     interval = DemandInterval(weekday=0, start="08:00", end="08:30", agents_required=2, arrivals=26)
     assert interval.arrivals == 26
