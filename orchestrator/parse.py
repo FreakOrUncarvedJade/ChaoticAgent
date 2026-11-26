@@ -278,8 +278,30 @@ def apply_patch(base: ScheduleProblem, patch: ParsePatch) -> tuple[ScheduleProbl
     else:
         constraints = _merge_constraints(constraints, base.constraints)
     constraints = _drop_noop_shift_coverage(constraints, base)
+    constraints = _scale_weekly_hours(constraints, base)
     problem = base.model_copy(update={"shifts": shifts, "employees": employees, "constraints": constraints})
     return problem, clarifications
+
+
+_HOUR_TYPES = {"max_weekly_hours", "min_weekly_hours"}
+
+
+def _scale_weekly_hours(constraints: list[Constraint], problem: ScheduleProblem) -> list[Constraint]:
+    """DSL 的工时上下限按整个 horizon 累计，而用户的“每周 N 小时”按自然周表述。
+
+    horizon 超过一周时按周数折算（近似为 whole-horizon 预算），避免 4 周排班把 40 小时
+    当成整段上限导致必然不可行；一周以内保持原值，不改变既有模板行为。
+    """
+    weeks = problem.horizon.days / 7
+    if weeks <= 1:
+        return constraints
+    out: list[Constraint] = []
+    for c in constraints:
+        if c.type in _HOUR_TYPES:
+            hours = round(float(c.params["hours"]) * weeks, 2)
+            c = c.model_copy(update={"params": {**c.params, "hours": hours}})
+        out.append(c)
+    return out
 
 
 def _merge_constraints(patched: list, base: list) -> list:

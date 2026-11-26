@@ -28,7 +28,8 @@ class RestParams(BaseModel):
 class HoursParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    hours: float = Field(default=40, ge=0, le=168)
+    # 按整个 horizon 累计；跨周时解析层会把“每周 N 小时”折算成周数倍数
+    hours: float = Field(default=40, ge=0, le=1344)
 
 
 class ConsecutiveParams(BaseModel):

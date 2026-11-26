@@ -293,3 +293,19 @@ async def test_coverage_soft_only_with_explicit_soft_wording():
     outcome = await parse_requirement("班次尽量覆盖就行，人手不够可以少排", base, llm)
     coverage = next(c for c in outcome.problem.constraints if c.type == "coverage")
     assert coverage.level == "soft" and coverage.weight >= 5
+
+async def test_weekly_hours_scale_to_multi_week_horizon():
+    template = load_template("call_center")
+    base = template.model_copy(update={"horizon": template.horizon.model_copy(update={"days": 28})})
+    llm = MockLlm({"constraints": [{"type": "max_weekly_hours", "level": "hard", "max": 40}]})
+    outcome = await parse_requirement("每人每周最多 40 小时", base, llm)
+    hours = next(c for c in outcome.problem.constraints if c.type == "max_weekly_hours")
+    assert hours.params["hours"] == 160
+
+
+async def test_weekly_hours_unchanged_within_one_week():
+    base = load_template("call_center")
+    llm = MockLlm({"constraints": [{"type": "max_weekly_hours", "level": "hard", "max": 40}]})
+    outcome = await parse_requirement("每人每周最多 40 小时", base, llm)
+    hours = next(c for c in outcome.problem.constraints if c.type == "max_weekly_hours")
+    assert hours.params["hours"] == 40
