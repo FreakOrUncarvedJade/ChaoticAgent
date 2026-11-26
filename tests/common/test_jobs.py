@@ -8,6 +8,7 @@ from ssa.common.jobs import (
     cancel_requested,
     claim_job,
     create_job,
+    fail_job,
     finish_job,
     get_job,
     mark_cancelled,
@@ -22,6 +23,23 @@ async def test_create_job_is_idempotent(session):
     assert created_a is True and created_b is False
     assert a.id == b.id
     assert a.status == JobStatus.PENDING.value
+
+
+async def test_failed_job_releases_idempotency_key_for_retry(session):
+    first, _ = await create_job(session, kind="solve", payload={}, idempotency_key="retry-k")
+    await claim_job(session, first.id)
+    await fail_job(session, first.id, "boom", "求解失败")
+    second, created = await create_job(session, kind="solve", payload={}, idempotency_key="retry-k")
+    assert created is True and second.id != first.id
+    assert (await get_job(session, first.id)).idempotency_key is None
+
+
+async def test_succeeded_job_keeps_idempotency_key(session):
+    first, _ = await create_job(session, kind="solve", payload={}, idempotency_key="done-k")
+    await claim_job(session, first.id)
+    await finish_job(session, first.id, {})
+    again, created = await create_job(session, kind="solve", payload={}, idempotency_key="done-k")
+    assert created is False and again.id == first.id
 
 
 async def test_claim_is_exclusive(session):

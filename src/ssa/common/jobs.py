@@ -26,6 +26,9 @@ class JobStatus(StrEnum):
 
 TERMINAL = {JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.TIMEOUT}
 
+# 这些终态没有可复用的产物，允许同一幂等键重试；成功态必须继续复用原任务。
+RETRYABLE_FAILURES = [JobStatus.FAILED.value, JobStatus.CANCELLED.value, JobStatus.TIMEOUT.value]
+
 
 async def get_job(session: AsyncSession, job_id: str) -> Job:
     # State writers use Core UPDATE, which bypasses the ORM identity map, so a job
@@ -47,6 +50,16 @@ async def create_job(
 ) -> tuple[Job, bool]:
     if idempotency_key:
         existing = await session.scalar(select(Job).where(Job.idempotency_key == idempotency_key))
+        if existing is not None and existing.status in RETRYABLE_FAILURES:
+            # 失败/取消/超时的任务先释放幂等键再新建，旧任务行原样保留作为历史；
+            # 条件 UPDATE 保证并发重试时只有一个请求能拿到释放权。
+            await session.execute(
+                update(Job)
+                .where(Job.idempotency_key == idempotency_key, Job.status.in_(RETRYABLE_FAILURES))
+                .values(idempotency_key=None, updated_at=utcnow())
+            )
+            await session.commit()
+            existing = await session.scalar(select(Job).where(Job.idempotency_key == idempotency_key))
         if existing is not None:
             return existing, False
     job = Job(
