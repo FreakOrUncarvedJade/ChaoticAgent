@@ -16,7 +16,14 @@ class ConstraintClient(Protocol):
 
 
 class SolverClient(Protocol):
-    async def solve(self, problem: ScheduleProblem, *, locked: list, time_limit_s: float) -> dict: ...
+    async def solve(
+        self,
+        problem: ScheduleProblem,
+        *,
+        locked: list,
+        time_limit_s: float,
+        reference: list | None = None,
+    ) -> dict: ...
 
 
 def _parse_locked(items: list[dict]) -> list[Assignment]:
@@ -56,7 +63,14 @@ class FakeSolverClient:
     def __init__(self, force_infeasible: bool = False) -> None:
         self.force_infeasible = force_infeasible
 
-    async def solve(self, problem: ScheduleProblem, *, locked: list, time_limit_s: float) -> dict:
+    async def solve(
+        self,
+        problem: ScheduleProblem,
+        *,
+        locked: list,
+        time_limit_s: float,
+        reference: list | None = None,
+    ) -> dict:
         if self.force_infeasible:
             return {
                 "status": "infeasible",
@@ -70,6 +84,7 @@ class FakeSolverClient:
             problem,
             time_limit_s=time_limit_s,
             locked=_parse_locked(locked),
+            reference=_parse_locked(reference or []),
         )
         return result.as_dict()
 
@@ -103,11 +118,19 @@ class HttpSolverClient:
         self.poll_interval = poll_interval
         self.deadline_grace_s = deadline_grace_s
 
-    async def solve(self, problem: ScheduleProblem, *, locked: list, time_limit_s: float) -> dict:
+    async def solve(
+        self,
+        problem: ScheduleProblem,
+        *,
+        locked: list,
+        time_limit_s: float,
+        reference: list | None = None,
+    ) -> dict:
         # 已知限制：orchestrator 侧的取消不会传播到 solver 任务，这里不提供取消联动。
         payload = {
             "problem": problem.model_dump(mode="json"),
             "locked": locked,
+            "reference": reference or [],
             "time_limit_s": time_limit_s,
         }
         async with httpx.AsyncClient(timeout=30) as client:

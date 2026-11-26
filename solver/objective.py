@@ -11,15 +11,20 @@
 各项最终系数通过 ``metrics["objective_scales"]`` 暴露，供上层解释分项贡献。
 """
 
+from collections.abc import Sequence
+
 from pydantic import BaseModel, Field
 
 from constraints.dsl.models import shift_hours
-from solver.model import SolveContext, is_night_shift
+from solver.model import Assignment, SolveContext, is_night_shift
 
 COST_SCALE = 1
 FAIRNESS_SCALE = 500
 PREFERENCE_SCALE = 100
 MIN_HOURS_SCALE = 200
+# 每改动一个“员工×日期×班次”折算的目标分：约为一个 8 小时班次成本的四分之一，
+# 既能显著减少无谓改动，又不会为了保留旧表而接受明显更贵的排班。
+STABILITY_SCALE = 5000
 
 
 class ObjectiveWeights(BaseModel):
@@ -27,6 +32,7 @@ class ObjectiveWeights(BaseModel):
     fairness: float = Field(default=1.0, ge=0)
     preference: float = Field(default=1.0, ge=0)
     min_hours: float = Field(default=1.0, ge=0)
+    stability: float = Field(default=1.0, ge=0)
 
 
 def _to_int(value: float, label: str) -> int:
@@ -63,7 +69,11 @@ def _soft_min_hours(ctx: SolveContext) -> float | None:
     return max(values) if values else None
 
 
-def add_objective(ctx: SolveContext, weights: ObjectiveWeights) -> dict[str, float]:
+def add_objective(
+    ctx: SolveContext,
+    weights: ObjectiveWeights,
+    reference: Sequence[Assignment] = (),
+) -> dict[str, float]:
     """把加权目标写入模型，返回各惩罚项的最终系数（便于解释与审计）。
 
     返回的 ``scales`` 即目标分项量纲：成本=分、公平/偏好/最低工时=各自整数系数；
@@ -145,6 +155,18 @@ def add_objective(ctx: SolveContext, weights: ObjectiveWeights) -> dict[str, flo
         if deficits:
             terms.append(sum(deficits) * _to_int(min_weight, "min_hours"))
     scales["min_hours"] = min_weight
+
+    # 稳定性：与参考表（上一版/已发布）的汉明距离，越少改动越好
+    stability_weight = _to_int(weights.stability * STABILITY_SCALE, "stability")
+    if stability_weight > 0 and reference:
+        reference_keys = {(a.employee_id, a.date, a.shift_id) for a in reference}
+        stability_terms = [
+            stability_weight * (1 - var) if key in reference_keys else stability_weight * var
+            for key, var in ctx.x.items()
+        ]
+        if stability_terms:
+            terms.append(sum(stability_terms))
+    scales["stability"] = weights.stability * STABILITY_SCALE
 
     if terms:
         ctx.model.Minimize(sum(terms))

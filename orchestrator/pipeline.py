@@ -109,10 +109,13 @@ async def rounds_exceeded_node(state: ScheduleState, *, deps: Deps) -> dict:
 async def solve_node(state: ScheduleState, *, deps: Deps) -> dict:
     problem = _problem(state)
     time_limit_s = float(state.get("time_limit_s") or getattr(deps.settings, "solver_max_time_s", 30.0))
+    # 重排时以本轮上一版排班为参考表，软目标“尽量少改”只在有参考时生效
+    previous = (state.get("solution") or {}).get("assignments") or []
     try:
         payload = await deps.solver.solve(
             problem,
             locked=state.get("locks", []),
+            reference=previous,
             time_limit_s=time_limit_s,
         )
     except InfeasibleError:

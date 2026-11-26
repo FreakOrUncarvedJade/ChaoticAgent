@@ -92,11 +92,17 @@ def _apply_result(
     optimal: bool,
     elapsed: float,
     scales: dict[str, float],
+    reference: Sequence[Assignment] = (),
 ) -> SolveResult:
     violations = verify_solution(problem, assignments) if assignments else []
     metrics = compute_basic_metrics(problem, assignments)
     metrics["hard_violations"] = len(violations)
     metrics["objective_scales"] = scales
+    if reference:
+        reference_keys = {(a.employee_id, a.date, a.shift_id) for a in reference}
+        assigned_keys = {(a.employee_id, a.date, a.shift_id) for a in assignments}
+        metrics["changed_assignments"] = len(reference_keys ^ assigned_keys)
+        metrics["reference_assignments"] = len(reference_keys)
     return SolveResult(
         status=status,
         assignments=assignments,
@@ -116,6 +122,7 @@ def solve(
     locked: Sequence[Assignment] = (),
     weights: ObjectiveWeights | None = None,
     cancel_check: Callable[[], bool] | None = None,
+    reference: Sequence[Assignment] = (),
 ) -> SolveResult:
     """求解入口：建硬约束 + 加权目标，求解后独立复核并汇总指标。
 
@@ -126,13 +133,13 @@ def solve(
     """
     start = time.perf_counter()
     if cancel_check is not None and cancel_check():
-        return _apply_result(problem, [], "cancelled", 0.0, False, time.perf_counter() - start, {})
+        return _apply_result(problem, [], "cancelled", 0.0, False, time.perf_counter() - start, {}, reference)
 
     ctx: SolveContext = build_model(problem)
     add_base_constraints(ctx)
     add_hard_constraints(ctx)
     add_locked(ctx, locked)
-    scales = add_objective(ctx, weights or ObjectiveWeights())
+    scales = add_objective(ctx, weights or ObjectiveWeights(), reference)
 
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = max(0.1, float(time_limit_s))
@@ -156,7 +163,7 @@ def solve(
     if callback.cancelled:
         assignments = collect_assignments(ctx, solver) if callback.found_solution else []
         objective = solver.ObjectiveValue() if assignments else 0.0
-        return _apply_result(problem, assignments, "cancelled", objective, False, elapsed, scales)
+        return _apply_result(problem, assignments, "cancelled", objective, False, elapsed, scales, reference)
     if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         assignments = collect_assignments(ctx, solver)
         is_optimal = status == cp_model.OPTIMAL
@@ -168,10 +175,11 @@ def solve(
             is_optimal,
             elapsed,
             scales,
+            reference,
         )
     if status == cp_model.INFEASIBLE:
-        return _apply_result(problem, [], "infeasible", 0.0, False, elapsed, scales)
-    return _apply_result(problem, [], "timeout", 0.0, False, elapsed, scales)
+        return _apply_result(problem, [], "infeasible", 0.0, False, elapsed, scales, reference)
+    return _apply_result(problem, [], "timeout", 0.0, False, elapsed, scales, reference)
 
 
 def is_feasible(problem: ScheduleProblem, time_limit_s: float = 3.0) -> bool:

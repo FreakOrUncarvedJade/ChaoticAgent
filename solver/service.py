@@ -28,6 +28,8 @@ class SolveRequest(BaseModel):
     problem: ScheduleProblem
     time_limit_s: float | None = Field(default=None, gt=0)
     locked: list[Assignment] = Field(default_factory=list)
+    # 上一版/已发布排班：作为“尽量少改”的软目标参考表
+    reference: list[Assignment] = Field(default_factory=list)
     weights: ObjectiveWeights | None = None
 
 
@@ -116,5 +118,6 @@ async def solve_now(body: SolveRequest) -> dict:
         time_limit_s=time_limit,
         locked=body.locked,
         weights=body.weights,
+        reference=body.reference,
     )
     return result.as_dict()

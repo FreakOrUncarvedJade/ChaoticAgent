@@ -3,6 +3,7 @@ from collections.abc import Callable
 from constraints.policy.citations import attach_citations, verify_citations
 from evalsvc.metrics import compute_metrics
 from evalsvc.scenarios import ScenarioSpec, generate_scenario
+from solver.objective import ObjectiveWeights
 from solver.solve import solve
 
 
@@ -36,6 +37,50 @@ def _detected_infeasible(spec: ScenarioSpec, time_limit_s: float) -> dict:
     }
 
 
+def _assignment_keys(assignments) -> set[tuple[str, object, str]]:
+    return {(a.employee_id, a.date, a.shift_id) for a in assignments}
+
+
+def _incremental_pair(spec: ScenarioSpec, time_limit_s: float) -> list[dict]:
+    """先排一版，再制造一处扰动（基线里第一个被排班的人当天不可用），对比是否启用改动最小化。
+
+    两个 variant 都从同一基线出发，唯一变量是 ``stability`` 软目标，
+    因而是可归因的消融：changed_assignments 越小，说明增量重排越“不折腾”。
+    """
+    problem = generate_scenario(spec)
+    base = solve(problem, time_limit_s=time_limit_s)
+    if base.status not in {"optimal", "feasible"} or not base.assignments:
+        raise RuntimeError(f"基线未产出可行解: {base.status}")
+    # 必须扰动一个真实被排班的人，否则重排无需任何改动，消融会失去意义
+    anchor = base.assignments[0]
+    employees = [
+        (
+            emp.model_copy(update={"unavailable": sorted({*emp.unavailable, anchor.date})})
+            if emp.id == anchor.employee_id
+            else emp
+        )
+        for emp in problem.employees
+    ]
+    perturbed = problem.model_copy(update={"employees": employees})
+    reference = _assignment_keys(base.assignments)
+    off = solve(perturbed, time_limit_s=time_limit_s, weights=ObjectiveWeights(stability=0.0))
+    on = solve(perturbed, time_limit_s=time_limit_s, reference=base.assignments)
+    rows: list[dict] = []
+    for variant, result in (("incremental_off", off), ("incremental_on", on)):
+        metrics = compute_metrics(perturbed, result.assignments)
+        rows.append(
+            {
+                "variant": variant,
+                "status": result.status,
+                "hard_violations": metrics["hard_violations"],
+                "cost": metrics["cost"],
+                "changed_assignments": len(reference ^ _assignment_keys(result.assignments)),
+                "solve_time_s": result.solve_time_s,
+            }
+        )
+    return rows
+
+
 def run_ablations(specs: list[ScenarioSpec], *, time_limit_s: float = 5.0) -> list[dict]:
     rows: list[dict] = []
     feasible_specs = [s for s in specs if s.feasible]
@@ -43,7 +88,6 @@ def run_ablations(specs: list[ScenarioSpec], *, time_limit_s: float = 5.0) -> li
 
     for spec in feasible_specs:
         measured = _row({}, lambda spec=spec: _solve_metrics(spec, time_limit_s))
-        # 本实现没有增量求解路径，两个 variant 共用同一次全量求解的实测值。
         rows.append(
             {
                 "variant": "no_llm_extraction",
@@ -52,14 +96,24 @@ def run_ablations(specs: list[ScenarioSpec], *, time_limit_s: float = 5.0) -> li
                 "note": "直接用标准 DSL 求解，跳过 LLM 需求抽取",
             }
         )
-        rows.append(
-            {
-                "variant": "no_incremental_resolve",
-                "scenario_id": spec.scenario_id,
-                **measured,
-                "note": "每次全量重算，无增量重排路径",
-            }
-        )
+        try:
+            for row in _incremental_pair(spec, time_limit_s):
+                rows.append(
+                    {
+                        "scenario_id": spec.scenario_id,
+                        **row,
+                        "note": "同一扰动重排：off=关闭改动最小化，on=启用；changed_assignments 为与基线表的汉明距离",
+                    }
+                )
+        except Exception as exc:  # noqa: BLE001 - 单场景失败不影响其它消融行
+            for variant in ("incremental_off", "incremental_on"):
+                rows.append(
+                    {
+                        "variant": variant,
+                        "scenario_id": spec.scenario_id,
+                        "error": f"{type(exc).__name__}: {exc}"[:300],
+                    }
+                )
     for spec in infeasible_specs:
         rows.append(
             _row(
