@@ -14,7 +14,9 @@ const issues = computed(() => store.pendingGate?.validation?.issues ?? []);
 const unbound = computed(() => issues.value.filter((issue) => issue.constraint_index == null));
 
 const constraintKey = computed(() =>
-  constraints.value.map((item) => `${item.type}|${item.level}|${JSON.stringify(item.params)}`).join(";"),
+  constraints.value
+    .map((item) => `${item.type}|${item.level}|${item.weight}|${JSON.stringify(item.params)}`)
+    .join(";"),
 );
 
 watch(constraintKey, () => {

@@ -58,9 +58,11 @@ export function subscribeEvents(
   id: string,
   onEvent: (payload: { stage: string; status: string | null; progress: number; message: string | null }) => void,
   onError?: () => void,
+  onOpen?: () => void,
 ): () => void {
   const source = new EventSource(`${BASE}/v1/sessions/${id}/events`);
   source.onmessage = (event) => onEvent(JSON.parse(event.data));
   if (onError) source.onerror = () => onError();
+  if (onOpen) source.onopen = () => onOpen();
   return () => source.close();
 }

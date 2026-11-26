@@ -1,7 +1,14 @@
 import { defineStore } from "pinia";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import * as api from "../api/client";
 import type { Assignment, PendingGate, SessionDetail } from "../types";
+import {
+  applyMove as moveOverrides,
+  cellKey,
+  mergeLocks,
+  overlayAssignments,
+  type Overrides,
+} from "../utils/schedule";
 
 const FINAL_STATUSES = new Set(["succeeded", "failed", "cancelled", "timeout"]);
 
@@ -19,6 +26,8 @@ export const useSessionStore = defineStore("session", () => {
   const progress = ref(0);
   const message = ref<string | null>(null);
   const locks = ref<Assignment[]>([]);
+  const overrides = ref<Overrides>({});
+  const reviewId = ref<string | null>(null);
   const events = ref<SessionEvent[]>([]);
   const error = ref<string | null>(null);
   const streamError = ref<string | null>(null);
@@ -32,6 +41,10 @@ export const useSessionStore = defineStore("session", () => {
   const jobError = computed(() => detail.value?.error ?? null);
   const pendingGate = computed<PendingGate | null>(() => detail.value?.pending_gate ?? null);
   const assignments = computed<Assignment[]>(() => detail.value?.solution?.assignments ?? []);
+  // 服务端结果叠加本地拖拽覆盖层，供排班表与甘特图展示。
+  const effectiveAssignments = computed<Assignment[]>(() =>
+    overlayAssignments(assignments.value, overrides.value),
+  );
   const employeeIds = computed<string[]>(() => {
     if (problem.value) return problem.value.employees.map((employee) => employee.id);
     return [...new Set(assignments.value.map((a) => a.employee_id))];
@@ -50,6 +63,37 @@ export const useSessionStore = defineStore("session", () => {
     return [...new Set(assignments.value.map((a) => a.date))].sort();
   });
 
+  const solutionKey = computed(() => {
+    const solution = detail.value?.solution;
+    if (!solution) return "";
+    const cells = solution.assignments.map((a) => `${cellKey(a)}=${a.shift_id}`).join(",");
+    return `${solution.status}|${solution.objective}|${cells}`;
+  });
+
+  // gate 的内容签名：同一 gate 重试复用 review_id，换 gate 时重新生成，避免重复审核任务。
+  const gateKey = computed(() => {
+    const gate = pendingGate.value;
+    if (!gate) return "";
+    if (gate.gate === "constraints") {
+      return `constraints|${stage.value}|${JSON.stringify(gate.problem?.constraints ?? [])}`;
+    }
+    return `result|${stage.value}|${solutionKey.value}|${gate.explanation?.summary ?? ""}`;
+  });
+
+  watch(
+    gateKey,
+    (key) => {
+      reviewId.value = key ? crypto.randomUUID() : null;
+      overrides.value = {};
+    },
+    { immediate: true },
+  );
+
+  // 每次拿到新的求解结果（或结果被清空）都丢弃上一轮本地拖拽覆盖。
+  watch(solutionKey, () => {
+    overrides.value = {};
+  });
+
   function toMessage(e: unknown): string {
     return e instanceof Error ? e.message : String(e);
   }
@@ -60,6 +104,7 @@ export const useSessionStore = defineStore("session", () => {
       detail.value = await api.getSession(sid.value);
       if (detail.value.pending_gate?.problem) problem.value = detail.value.pending_gate.problem;
       if (!detail.value.pending_gate) submitting.value = false;
+      error.value = null;
     } catch (e) {
       error.value = toMessage(e);
     }
@@ -96,6 +141,10 @@ export const useSessionStore = defineStore("session", () => {
         streamError.value = "状态推送已断开，正在尝试重连…";
         submitting.value = false;
       },
+      () => {
+        // 重连成功后立即撤掉断开提示，避免横幅常驻。
+        streamError.value = null;
+      },
     );
   }
 
@@ -105,6 +154,8 @@ export const useSessionStore = defineStore("session", () => {
     detail.value = null;
     problem.value = null;
     locks.value = [];
+    overrides.value = {};
+    reviewId.value = null;
     events.value = [];
     progress.value = 0;
     message.value = null;
@@ -130,9 +181,10 @@ export const useSessionStore = defineStore("session", () => {
     if (!sid.value || submitting.value) return;
     submitting.value = true;
     error.value = null;
+    if (!reviewId.value) reviewId.value = crypto.randomUUID();
     try {
       await api.submitReview(sid.value, {
-        review_id: crypto.randomUUID(),
+        review_id: reviewId.value,
         gate,
         decision: payload.decision,
         comment: payload.comment,
@@ -162,11 +214,22 @@ export const useSessionStore = defineStore("session", () => {
   }
 
   function toggleLock(value: Assignment): void {
-    const index = locks.value.findIndex(
-      (a) => a.employee_id === value.employee_id && a.date === value.date,
-    );
-    if (index >= 0) locks.value.splice(index, 1);
-    else locks.value.push(value);
+    const key = cellKey(value);
+    if (locks.value.some((a) => cellKey(a) === key)) {
+      locks.value = locks.value.filter((a) => cellKey(a) !== key);
+    } else {
+      locks.value = mergeLocks(locks.value, [value]);
+    }
+  }
+
+  /** 拖拽移动：写入本地覆盖，并把源格与目标格一起锁定，供“驳回”时作为 locks 提交。 */
+  function applyMove(from: Assignment, to: Assignment): void {
+    if (cellKey(from) === cellKey(to)) return;
+    overrides.value = moveOverrides(overrides.value, from, to);
+    locks.value = mergeLocks(locks.value, [
+      { ...from },
+      { employee_id: to.employee_id, date: to.date, shift_id: from.shift_id },
+    ]);
   }
 
   function stop(): void {
@@ -184,6 +247,8 @@ export const useSessionStore = defineStore("session", () => {
     progress,
     message,
     locks,
+    overrides,
+    reviewId,
     events,
     error,
     streamError,
@@ -192,6 +257,7 @@ export const useSessionStore = defineStore("session", () => {
     jobError,
     pendingGate,
     assignments,
+    effectiveAssignments,
     employeeIds,
     dates,
     start,
@@ -200,6 +266,7 @@ export const useSessionStore = defineStore("session", () => {
     review,
     cancel,
     toggleLock,
+    applyMove,
     stop,
   };
 });

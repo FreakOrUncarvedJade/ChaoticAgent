@@ -28,6 +28,10 @@ function onToggleLock(value: Assignment) {
   store.toggleLock(value);
 }
 
+function onMove(value: { from: Assignment; to: Assignment }) {
+  store.applyMove(value.from, value.to);
+}
+
 onBeforeUnmount(() => store.stop());
 </script>
 
@@ -74,9 +78,10 @@ onBeforeUnmount(() => store.stop());
       v-if="employees.length && dates.length"
       :employees="employees"
       :dates="dates"
-      :assignments="store.assignments"
+      :assignments="store.effectiveAssignments"
       :locked="store.locks"
       @toggle-lock="onToggleLock"
+      @move="onMove"
     />
 
     <ReviewBar v-if="gate" :gate="gate" :submitting="store.submitting" @submit="onSubmit" />

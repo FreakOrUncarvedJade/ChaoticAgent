@@ -1,0 +1,59 @@
+# SmartSchedulingAgent（智能排班 Agent）
+
+把自然语言排班需求转成可校验的约束 DSL，经人工审核后由 OR-Tools CP-SAT 求解，再经结果审核、发布与审计留痕；同时提供离线评测与贪心 / CP-SAT / LLM 三基线对比。面向企业生产场景，强调幂等、失败语义、审计与可复现。
+
+## 架构一句话
+
+5 个后端服务通过 HTTP 协作，Vue 3 前端只与编排服务交互，排班与审计数据落独立 PostgreSQL。
+
+## 进程与端口
+
+本期共 6 个进程：5 个后端服务（8000–8004）+ 1 个前端开发服务（8080）。
+
+| 服务 | 端口 | 职责 |
+|---|---|---|
+| 编排服务 orchestrator | 8000 | 会话、审核 gate、流水线编排、SSE 状态推送 |
+| 约束服务 constraints | 8001 | DSL 校验、冲突定位、制度引用 |
+| 求解服务 solver | 8002 | CP-SAT 建模与求解（支持锁定重排） |
+| 数据服务 data | 8003 | 员工、班次、需求曲线、场景数据 |
+| 评测服务 evalsvc | 8004 | 场景生成、三基线、指标与报告 |
+| 前端 frontend | 8080 | 排班表、甘特图、约束 / 对比 / 审计面板 |
+
+## 快速开始
+
+1. **准备数据库**：独立 PostgreSQL 实例，宿主端口 `55432`，库与用户均为 `ssa`；不要复用其他项目的实例或 DSN。
+2. **配置环境**：复制 `.env.example` 为 `.env`，至少设置 `SSA_DATABASE_URL`。默认 `SSA_LLM_PROVIDER=mock`，无需联网即可运行。
+3. **安装依赖**：
+   ```powershell
+   python -m venv .venv
+   .venv\Scripts\python -m pip install -e ".[dev]"
+   Set-Location frontend; npm install; Set-Location ..
+   ```
+4. **一键启动**（5 个后端 + 前端）：
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\start_local.ps1
+   ```
+   常用参数：`-NoFrontend` 只起后端；`-Stop` 停止全部进程。日志写入 `%TEMP%\ssa-local-logs`。
+
+## 验收脚本
+
+```powershell
+.venv\Scripts\python scripts\smoke_e2e.py   # 约束审核 → 求解 → 锁定 → 结果审核 → 发布 → 审计
+.venv\Scripts\python scripts\run_eval.py    # 3 模板 × 多规模 × 三基线，报告写入 artifacts/
+```
+
+## 测试
+
+```powershell
+.venv\Scripts\python -m pytest -q -W error
+.venv\Scripts\ruff check src tests scripts
+Set-Location frontend; npm run test:unit; npm run build; Set-Location ..
+```
+
+## 部署说明
+
+本期验收形态为本地多进程（后端 8000–8004 + 前端 8080）。Docker Compose 容器化**延期**，不在本期交付与验收范围内，待后续确认后再启用。
+
+## 安全提示
+
+模型 Key、数据库口令等凭据只允许通过环境变量注入（如 `DASHSCOPE_API_KEY`），禁止写入代码、仓库、镜像、日志、错误响应或前端产物；`.env` 已被版本控制忽略。

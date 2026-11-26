@@ -13,11 +13,15 @@ const loading = ref(false);
 const versions = computed(() => store.detail?.audit_versions ?? []);
 const versionKey = computed(() => versions.value.map((item) => item.version).join(","));
 
+let requestSeq = 0;
+let autoKey = "";
+
 watch(
   versionKey,
-  () => {
+  (key) => {
     const list = versions.value;
-    if (!list.length) return;
+    if (!list.length || key === autoKey) return;
+    autoKey = key;
     if (to.value == null || !list.some((item) => item.version === to.value)) {
       to.value = list[list.length - 1].version;
     }
@@ -31,15 +35,19 @@ watch(
 
 async function load(): Promise<void> {
   if (!store.sessionId || from.value == null || to.value == null) return;
+  const seq = ++requestSeq;
   loading.value = true;
   error.value = null;
   try {
-    diff.value = await getAuditDiff(store.sessionId, from.value, to.value);
+    const result = await getAuditDiff(store.sessionId, from.value, to.value);
+    if (seq !== requestSeq) return;
+    diff.value = result;
   } catch (e) {
+    if (seq !== requestSeq) return;
     diff.value = null;
     error.value = e instanceof Error ? e.message : String(e);
   } finally {
-    loading.value = false;
+    if (seq === requestSeq) loading.value = false;
   }
 }
 
