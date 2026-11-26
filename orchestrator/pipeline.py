@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
+import httpx
 from langchain_core._api.deprecation import LangChainPendingDeprecationWarning
 
 with warnings.catch_warnings():
@@ -122,7 +123,12 @@ async def solve_node(state: ScheduleState, *, deps: Deps) -> dict:
         # HTTP 客户端直接上抛不可行；仍需本地化冲突约束后再返回给调用方。
         payload = {"status": "infeasible"}
     if payload["status"] == "infeasible":
-        localized = await deps.constraints.localize(problem)
+        # 冲突定位是“尽力而为”的辅助信息：大模型规模下快速解释不可行可能超时，
+        # 不能让定位失败掩盖“求解器已判定不可行”这一确定结论。
+        try:
+            localized = await deps.constraints.localize(problem)
+        except (httpx.HTTPError, ValueError):
+            localized = {}
         raise InfeasibleError(
             "约束不可行，无法生成排班",
             details={
