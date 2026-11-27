@@ -31,6 +31,7 @@ from orchestrator.llm_runtime import DbLlm
 from orchestrator.pipeline import Deps
 from orchestrator.state import initial_state
 from orchestrator.worker import worker_loop
+from orchestrator.workforce_client import publish_publication, result_hash
 
 setup_logging()
 
@@ -436,6 +437,36 @@ async def cancel_session(session_id: str, session: SessionDep) -> dict:
     # 终态任务由 request_cancel 抛 409，保留该语义给调用方区分。
     await request_cancel(session, record.latest_job_id)
     return {"cancelled": True}
+
+
+@app.post("/v1/sessions/{session_id}/publish")
+async def publish_session(session_id: str, session: SessionDep) -> dict:
+    record = await session.get(ScheduleSession, session_id)
+    if record is None:
+        raise NotFoundError("会话不存在", details={"session_id": session_id})
+    if record.team_id is None:
+        raise ValidationError("该会话不是团队排班，不能发布")
+    if record.stage != "published":
+        raise ConflictError("排班尚未完成或未通过审核")
+    job = await get_job(session, record.latest_job_id) if record.latest_job_id else None
+    version = (job.result or {}).get("version") if job else None
+    if not isinstance(version, int):
+        raise ConflictError("缺少可发布的排班版本")
+    payload = await AuditRepo(session).get_version(session_id, version)
+    problem = payload.get("problem") or record.base_problem
+    solution = payload.get("solution") or {}
+    horizon = problem.get("horizon") or record.base_problem["horizon"]
+    body = {
+        "team_id": record.team_id,
+        "session_id": session_id,
+        "period_start": horizon["start"],
+        "days": int(horizon["days"]),
+        "problem": problem,
+        "solution": solution,
+        "result_hash": result_hash(session_id, solution),
+        "published_by": "ssa",
+    }
+    return await publish_publication(body)
 
 
 async def _event_stream(session_id: str, request: Request) -> AsyncIterator[str]:

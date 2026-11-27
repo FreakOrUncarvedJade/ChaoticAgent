@@ -1,3 +1,5 @@
+import hashlib
+import json
 from datetime import date
 
 import httpx
@@ -34,3 +36,27 @@ async def fetch_snapshot(team_id: str, start: date, days: int) -> dict:
     if not data.get("employees"):
         raise ValidationError("团队没有可排班员工", details={"team_id": team_id})
     return data
+
+
+def result_hash(session_id: str, solution: dict) -> str:
+    raw = json.dumps({"session_id": session_id, "solution": solution}, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+async def publish_publication(payload: dict) -> dict:
+    settings = get_settings()
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(
+                f"{settings.workforce_url}/internal/publications",
+                json=payload,
+                headers={"X-SSA-Service-Token": settings.service_token},
+            )
+    except httpx.HTTPError as exc:
+        raise WorkforceUnavailable("workforce 服务不可用") from exc
+    if resp.status_code >= 400:
+        raise UpstreamError(
+            "workforce 发布失败",
+            details={"code": "workforce_publish_failed", "status": resp.status_code},
+        )
+    return resp.json()
