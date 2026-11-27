@@ -59,8 +59,14 @@ async def validate_node(state: ScheduleState, *, deps: Deps) -> dict:
     return {"validation": report, "stage": "validated"}
 
 
+def _route_after_intake(state: ScheduleState) -> str:
+    return "validate" if state.get("problem_confirmed") else "parse"
+
+
 def _route_after_validate(state: ScheduleState) -> str:
-    return "gate_constraints" if state["validation"].get("ok") else "validation_failed"
+    if not state["validation"].get("ok"):
+        return "validation_failed"
+    return "solve" if state.get("problem_confirmed") else "gate_constraints"
 
 
 def _max_rounds(deps: Deps) -> int:
@@ -233,12 +239,18 @@ def build_graph(deps: Deps) -> _InterruptAwareGraph:
     graph.add_node("publish", partial(publish_node, deps=deps))
 
     graph.set_entry_point("intake")
-    graph.add_edge("intake", "parse")
+    graph.add_conditional_edges(
+        "intake", _route_after_intake, {"parse": "parse", "validate": "validate"}
+    )
     graph.add_edge("parse", "validate")
     graph.add_conditional_edges(
         "validate",
         _route_after_validate,
-        {"gate_constraints": "gate_constraints", "validation_failed": "validation_failed"},
+        {
+            "gate_constraints": "gate_constraints",
+            "validation_failed": "validation_failed",
+            "solve": "solve",
+        },
     )
     graph.add_conditional_edges(
         "gate_constraints",

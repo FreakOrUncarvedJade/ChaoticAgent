@@ -54,6 +54,9 @@ class StartIn(BaseModel):
     # 排班计划标识：同 plan_id + 同一周期视为同一计划相邻周期，自动取上一周期已发布排班
     plan_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
     auto_fairness_history: bool = True
+    # 用户在模板向导中确认过的完整排班问题：提供时跳过解析与约束人工 gate，直接校验后排班
+    problem: dict | None = None
+    problem_confirmed: bool = False
 
 
 class ReviewIn(BaseModel):
@@ -241,14 +244,33 @@ async def start_session(body: StartIn, session: SessionDep) -> dict:
         raise ValidationError("template_id 与 scenario_id 不能同时使用")
     if body.template_id and "template" in body.model_fields_set:
         raise ValidationError("使用自定义模板时不能再传 template")
-    preload = await _resolve_preload(session, body)
-    base = await _load_problem(
-        body.scenario_id,
-        body.template,
-        demand_curve=body.demand_curve,
-        arrival_scale=body.arrival_scale,
-        preload=preload,
-    )
+    if body.problem_confirmed and body.problem is None:
+        raise ValidationError("problem_confirmed=true 时必须提供 problem")
+    if body.problem is not None and not body.problem_confirmed:
+        raise ValidationError("提供 problem 时必须同时设置 problem_confirmed=true")
+    if body.problem is not None:
+        if body.template_id or body.scenario_id or "template" in body.model_fields_set:
+            raise ValidationError("problem 不能与 template_id/scenario_id/template 同时使用")
+        if body.demand_curve:
+            raise ValidationError("已确认模板不能同时启用 demand_curve")
+    if body.problem is not None:
+        try:
+            base = ScheduleProblem.model_validate(body.problem)
+        except PydanticValidationError as exc:
+            raise ValidationError(
+                "已确认模板不是合法的排班问题",
+                details={"errors": exc.errors(include_url=False)},
+            ) from exc
+        preload = None
+    else:
+        preload = await _resolve_preload(session, body)
+        base = await _load_problem(
+            body.scenario_id,
+            body.template,
+            demand_curve=body.demand_curve,
+            arrival_scale=body.arrival_scale,
+            preload=preload,
+        )
     history, history_source = await _resolve_fairness_history(session, body, base)
     if history:
         base = _attach_fairness_history(base, history)
@@ -291,6 +313,7 @@ async def start_session(body: StartIn, session: SessionDep) -> dict:
                 requirement_text=body.requirement_text,
                 base_problem=base,
                 time_limit_s=body.time_limit_s,
+                problem_confirmed=body.problem_confirmed,
             ),
         },
         session_id=session_id,

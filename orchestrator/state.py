@@ -23,6 +23,7 @@ class ScheduleState(TypedDict, total=False):
     stage: str
     time_limit_s: float | None
     error: dict | None
+    problem_confirmed: bool
 
 
 def initial_state(
@@ -31,6 +32,7 @@ def initial_state(
     requirement_text: str,
     base_problem: ScheduleProblem,
     time_limit_s: float | None = None,
+    problem_confirmed: bool = False,
 ) -> ScheduleState:
     return {
         "session_id": session_id,
@@ -49,4 +51,5 @@ def initial_state(
         "published_version": None,
         "stage": "created",
         "time_limit_s": time_limit_s,
+        "problem_confirmed": problem_confirmed,
     }
