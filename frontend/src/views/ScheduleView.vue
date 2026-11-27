@@ -90,13 +90,13 @@ onBeforeUnmount(() => store.stop());
 
 <style scoped>
 .schedule-view { display: flex; flex-direction: column; gap: 12px; }
-.start-form { display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; font-size: 13px; }
+.start-form { display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 13px; }
 .start-form label { display: flex; flex-direction: column; gap: 4px; }
-.start-form textarea, .start-form select { padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 6px; font: inherit; }
+.start-form textarea, .start-form select { padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; font: inherit; }
 .actions { display: flex; gap: 8px; }
-button { padding: 6px 16px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; cursor: pointer; }
+button { padding: 6px 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: 0.5; }
-.status { display: flex; flex-wrap: wrap; gap: 12px; font-size: 13px; color: #475569; }
+.status { display: flex; flex-wrap: wrap; gap: 12px; font-size: 13px; color: var(--muted); }
 .error { color: #b91c1c; }
 .warn { color: #b45309; }
 </style>

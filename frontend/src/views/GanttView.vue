@@ -47,9 +47,9 @@ const hasAssignments = computed(() => store.effectiveAssignments.length > 0);
 
 <style scoped>
 .gantt-view { display: flex; flex-direction: column; gap: 12px; }
-.toolbar { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #475569; }
+.toolbar { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .divider { margin-left: 12px; }
-button { padding: 4px 10px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; cursor: pointer; font-size: 12px; }
-button.active { border-color: #2563eb; color: #2563eb; }
-.empty { font-size: 13px; color: #64748b; }
+button { padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); cursor: pointer; font-size: 12px; }
+button.active { border-color: var(--primary); color: var(--primary); }
+.empty { font-size: 13px; color: var(--muted); }
 </style>

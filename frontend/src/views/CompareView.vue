@@ -146,15 +146,15 @@ const shiftRows = computed(() => {
 
 <style scoped>
 .compare-view { display: flex; flex-direction: column; gap: 12px; font-size: 13px; }
-.empty, .hint { color: #64748b; }
+.empty, .hint { color: var(--muted); }
 .toolbar { display: flex; align-items: center; gap: 12px; }
-select { margin-left: 4px; padding: 4px 8px; border: 1px solid #d1d5db; border-radius: 6px; }
-button { padding: 6px 16px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; cursor: pointer; }
+select { margin-left: 4px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; }
+button { padding: 6px 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: 0.5; }
 .error { color: #b91c1c; }
 .compare-table { width: 100%; border-collapse: collapse; }
-.compare-table th, .compare-table td { border: 1px solid #e5e7eb; padding: 6px 10px; text-align: left; }
-.compare-table th { background: #f8fafc; }
+.compare-table th, .compare-table td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
+.compare-table th { background: var(--surface-alt); }
 .compare-table td.up { color: #b91c1c; }
 .compare-table td.down { color: #15803d; }
 </style>

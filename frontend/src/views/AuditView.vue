@@ -128,13 +128,13 @@ const changesText = computed(() => {
 <style scoped>
 .audit-view { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
 .audit-view h3 { margin: 8px 0 4px; font-size: 14px; }
-.empty, .hint { color: #64748b; }
+.empty, .hint { color: var(--muted); }
 .version-table { width: 100%; border-collapse: collapse; }
-.version-table th, .version-table td { border: 1px solid #e5e7eb; padding: 6px 10px; text-align: left; }
-.version-table th { background: #f8fafc; }
+.version-table th, .version-table td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
+.version-table th { background: var(--surface-alt); }
 .toolbar { display: flex; align-items: center; gap: 12px; }
-select { margin-left: 4px; padding: 4px 8px; border: 1px solid #d1d5db; border-radius: 6px; }
-button { padding: 6px 16px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; cursor: pointer; }
+select { margin-left: 4px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; }
+button { padding: 6px 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: 0.5; }
 .error { color: #b91c1c; }
 .changed-keys { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; }

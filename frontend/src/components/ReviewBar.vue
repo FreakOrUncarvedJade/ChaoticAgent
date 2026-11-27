@@ -81,9 +81,9 @@ function reject() {
 .review-bar {
   margin-top: 16px;
   padding: 16px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: #fff;
+  background: var(--surface);
   font-size: 13px;
 }
 .review-bar h3 { margin: 0 0 12px; font-size: 15px; }
@@ -94,10 +94,10 @@ function reject() {
 .sev { font-weight: 600; margin-right: 6px; }
 .ok { color: #15803d; }
 .conflict { color: #b91c1c; }
-textarea { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px; border: 1px solid #d1d5db; border-radius: 6px; font: inherit; }
+textarea { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; font: inherit; }
 .actions { display: flex; gap: 8px; margin-top: 8px; }
-button { padding: 6px 16px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; cursor: pointer; }
+button { padding: 6px 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: 0.5; }
 button.reject { border-color: #fca5a5; color: #b91c1c; }
-.hint { color: #6b7280; }
+.hint { color: var(--muted); }
 </style>

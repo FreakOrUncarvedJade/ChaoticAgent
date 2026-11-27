@@ -86,16 +86,16 @@ function paramsText(params: Record<string, unknown>): string {
 <style scoped>
 .constraints-view { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
 .constraints-view h3 { margin: 8px 0 4px; font-size: 14px; }
-.empty { color: #64748b; }
+.empty { color: var(--muted); }
 .constraint-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.constraint-list > li { padding: 8px 10px; border: 1px solid #e5e7eb; border-radius: 6px; background: #fff; cursor: pointer; }
+.constraint-list > li { padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); cursor: pointer; }
 .constraint-list > li.flagged { border-color: #fca5a5; }
 .constraint-list > li.selected { box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.25); }
 .tag { display: inline-block; min-width: 40px; margin-right: 8px; padding: 1px 6px; border-radius: 4px; font-size: 11px; text-align: center; }
 .tag.hard { background: #fee2e2; color: #b91c1c; }
 .tag.soft { background: #fef3c7; color: #b45309; }
-code { margin-left: 8px; color: #475569; }
-.weight { margin-left: 8px; color: #64748b; }
+code { margin-left: 8px; color: var(--muted); }
+.weight { margin-left: 8px; color: var(--muted); }
 .badge { margin-left: 8px; color: #b91c1c; }
 .issue-list { margin: 6px 0 0; padding-left: 18px; }
 .issue-list li.error { color: #b91c1c; }

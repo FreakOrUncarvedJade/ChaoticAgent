@@ -115,7 +115,7 @@ function onDrop(event: DragEvent, employeeId: string, date: string) {
 
 <style scoped>
 .schedule-grid { width: 100%; border-collapse: collapse; font-size: 13px; }
-.schedule-grid th, .schedule-grid td { border: 1px solid #e5e7eb; padding: 6px 8px; text-align: center; }
+.schedule-grid th, .schedule-grid td { border: 1px solid var(--border); padding: 6px 8px; text-align: center; }
 .schedule-grid td { cursor: pointer; }
 .schedule-grid td[draggable="true"] { cursor: grab; }
 .schedule-grid td.locked { background: #eff6ff; }

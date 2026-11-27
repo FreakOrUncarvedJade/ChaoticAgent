@@ -259,8 +259,8 @@ function barFill(bar: ChartBar): string {
   padding-right: 4px;
   text-align: right;
   font-size: 12px;
-  color: #475569;
+  color: var(--muted);
   line-height: 24px;
 }
-svg { display: block; background: #fff; border: 1px solid #e5e7eb; border-radius: 4px; }
+svg { display: block; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; }
 </style>
