@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import KeyValueEditor from "../components/KeyValueEditor.vue";
+import { useDraftHandoffStore } from "../stores/draftHandoff";
 import { useTemplatesStore } from "../stores/templates";
 import { useToastStore } from "../stores/toast";
 import type {
@@ -103,6 +104,7 @@ const TEMPLATE_LABELS: Record<string, string> = {
 
 const store = useTemplatesStore();
 const toast = useToastStore();
+const handoff = useDraftHandoffStore();
 
 const mode = ref<"list" | "edit">("list");
 const editingId = ref<string | null>(null);
@@ -526,8 +528,16 @@ function statText(item: TemplateItem): string {
   return `${item.stats.shifts} 班 / ${item.stats.employees} 人 / ${item.stats.constraints} 约束${special}`;
 }
 
-onMounted(() => {
-  void store.load().catch((e: unknown) => toast.push("error", message(e)));
+onMounted(async () => {
+  await store.load().catch((e: unknown) => toast.push("error", message(e)));
+  const pending = handoff.take();
+  if (!pending) return;
+  draft.value = clonePayload(pending.payload);
+  name.value = pending.name;
+  editingId.value = null;
+  resetEditorState();
+  notice.value = "已载入 AI 草稿，请确认名称与内容后保存。";
+  mode.value = "edit";
 });
 </script>
 
