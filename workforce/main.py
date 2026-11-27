@@ -11,6 +11,7 @@ from workforce import (
     internal_api,
     me_api,
     notifications_api,
+    operations_api,
     publications_api,
     teams_api,
 )
@@ -36,6 +37,7 @@ app.include_router(internal_api.router)
 app.include_router(publications_api.router)
 app.include_router(me_api.router)
 app.include_router(notifications_api.router)
+app.include_router(operations_api.router)
 
 
 @app.exception_handler(SsaError)
