@@ -68,6 +68,16 @@ conftest.py      共享 DB fixture
 Set-Location frontend; npm run test:unit; npm run build; Set-Location ..
 ```
 
+### AI 模板向导测试
+
+离线套件默认跳过真实模型：
+
+    python -m pytest -q -m "not llm"
+
+发布前使用 .env 中的 DashScope/OpenAI 配置运行真实 LLM 用例：
+
+    python -m pytest orchestrator/tests/test_assistant_real_llm.py -v -m llm
+
 ## Docker Compose（容器化运行）
 
 7 个容器：独立 PostgreSQL（`ssa-postgres`，宿主端口 `55432`）+ 5 个后端 + 前端 nginx（`8080`，`/api/` 反代编排服务）。两种运行形态等价，可按需选择。
