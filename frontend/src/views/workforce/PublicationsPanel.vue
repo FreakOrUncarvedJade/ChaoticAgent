@@ -33,6 +33,37 @@ function message(e: unknown): string {
   return e instanceof Error ? e.message : "加载失败";
 }
 
+const counts = computed(() => {
+  const base = { pending: 0, confirmed: 0, declined: 0 };
+  for (const row of detail.value?.confirmations ?? []) {
+    if (row.status in base) base[row.status] += 1;
+  }
+  return base;
+});
+const reminding = ref(false);
+const reminderMessage = ref("");
+const skippedNoAccount = ref(0);
+
+async function remind(): Promise<void> {
+  if (!detail.value || reminding.value || !counts.value.pending) return;
+  if (!window.confirm(`给 ${counts.value.pending} 位未确认员工发送站内提醒？`)) return;
+  reminding.value = true;
+  reminderMessage.value = "";
+  try {
+    const data = await api.sendReminders(detail.value.id);
+    reminderMessage.value = data.message;
+    skippedNoAccount.value = data.skipped_no_account;
+  } catch (e) {
+    error.value = message(e);
+  } finally {
+    reminding.value = false;
+  }
+}
+
+async function copyReminder(): Promise<void> {
+  await navigator.clipboard.writeText(reminderMessage.value);
+}
+
 async function loadDetail(publicationId: string): Promise<void> {
   const token = ++detailToken;
   if (!publicationId) {
@@ -118,6 +149,21 @@ watch(
         {{ detail.assignments.length }} 个班次，状态：
         {{ detail.status === "superseded" ? "已替换" : "已发布" }}
       </p>
+      <p class="hint">
+        待确认 {{ counts.pending }} · 已确认 {{ counts.confirmed }} · 已拒绝 {{ counts.declined }}
+      </p>
+      <div class="actions">
+        <button type="button" class="btn" :disabled="reminding || !counts.pending" @click="remind">
+          {{ reminding ? "发送中…" : `提醒未确认 (${counts.pending})` }}
+        </button>
+      </div>
+      <div v-if="reminderMessage" class="reminder-box">
+        <textarea class="input" rows="3" readonly :value="reminderMessage" />
+        <button type="button" class="btn" @click="copyReminder">复制文案</button>
+        <p v-if="skippedNoAccount" class="hint">
+          另有 {{ skippedNoAccount }} 人未开通账号，未发送站内提醒。
+        </p>
+      </div>
       <div class="table-wrap">
         <table>
           <thead>
@@ -193,4 +239,6 @@ th { color: var(--muted); font-weight: 600; }
 .badge.declined { color: #b91c1c; background: #fee2e2; }
 .badge.pending { color: #b45309; background: #fef3c7; }
 .removed ul { margin: 6px 0 0; padding-left: 20px; font-size: 13px; line-height: 1.8; }
+.actions { display: flex; gap: 8px; }
+.reminder-box { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px dashed var(--border); border-radius: 8px; }
 </style>

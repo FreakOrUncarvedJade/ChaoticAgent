@@ -239,3 +239,24 @@ export function respondConfirmation(publicationId: string, action: "confirm" | "
     { method: "POST", body: JSON.stringify({ action, reason }) },
   );
 }
+
+export interface OperationsSummaryItem {
+  team_id: string;
+  team_name: string;
+  publication: Publication | null;
+  counts: { pending: number; confirmed: number; declined: number; total: number };
+}
+
+export function getOperationsSummary() {
+  return request<{ items: OperationsSummaryItem[] }>("/operations/summary");
+}
+
+export function sendReminders(publicationId: string, employeeIds?: string[]) {
+  return request<{ reminded: number; skipped_no_account: number; message: string }>(
+    `/publications/${encodeURIComponent(publicationId)}/reminders`,
+    {
+      method: "POST",
+      body: JSON.stringify(employeeIds ? { employee_ids: employeeIds } : {}),
+    },
+  );
+}

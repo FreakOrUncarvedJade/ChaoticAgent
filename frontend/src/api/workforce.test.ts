@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { getPublication, markNotificationRead, respondConfirmation } from "./workforce";
+import {
+  getOperationsSummary,
+  getPublication,
+  markNotificationRead,
+  respondConfirmation,
+  sendReminders,
+} from "./workforce";
 
 describe("respondConfirmation", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -58,5 +64,36 @@ describe("workforce manager endpoints", () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("/workforce-api/notifications/ntf_1/read");
     expect(init?.method).toBe("POST");
+  });
+});
+
+describe("workforce operations endpoints", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function stub(payload: unknown) {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("loads the operations summary", async () => {
+    const fetchMock = stub({ items: [] });
+    await getOperationsSummary();
+    expect(fetchMock.mock.calls[0][0]).toBe("/workforce-api/operations/summary");
+  });
+
+  it("sends reminders with explicit ids", async () => {
+    const fetchMock = stub({ reminded: 1, skipped_no_account: 0, message: "x" });
+    await sendReminders("pub_1", ["emp_1"]);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/workforce-api/publications/pub_1/reminders");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({ employee_ids: ["emp_1"] });
   });
 });

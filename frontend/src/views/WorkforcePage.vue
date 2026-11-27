@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { useRoute } from "vue-router";
 import * as api from "../api/workforce";
 import { useWorkforceStore } from "../stores/workforce";
 import AvailabilityPanel from "./workforce/AvailabilityPanel.vue";
@@ -10,6 +11,7 @@ import TeamsPanel from "./workforce/TeamsPanel.vue";
 type Tab = "teams" | "employees" | "availability" | "publications";
 
 const store = useWorkforceStore();
+const route = useRoute();
 const tab = ref<Tab>("teams");
 const teams = ref<api.Team[]>([]);
 const activeTeamId = ref("");
@@ -88,7 +90,20 @@ async function onTeamChange(event: Event): Promise<void> {
   await refreshEmployees();
 }
 
-onMounted(refreshTeams);
+const VALID_TABS: Tab[] = ["teams", "employees", "availability", "publications"];
+
+async function init(): Promise<void> {
+  await refreshTeams();
+  const team = typeof route.query.team === "string" ? route.query.team : "";
+  if (team && teams.value.some((row) => row.id === team)) {
+    activeTeamId.value = team;
+    await refreshEmployees();
+  }
+  const requested = typeof route.query.tab === "string" ? route.query.tab : "";
+  if (VALID_TABS.includes(requested as Tab)) tab.value = requested as Tab;
+}
+
+onMounted(init);
 </script>
 
 <template>
