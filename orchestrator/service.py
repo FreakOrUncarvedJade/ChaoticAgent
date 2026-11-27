@@ -455,7 +455,9 @@ async def publish_session(session_id: str, session: SessionDep) -> dict:
     payload = await AuditRepo(session).get_version(session_id, version)
     problem = payload.get("problem") or record.base_problem
     solution = payload.get("solution") or {}
-    horizon = problem.get("horizon") or record.base_problem["horizon"]
+    horizon = problem.get("horizon") or record.base_problem.get("horizon")
+    if not horizon:
+        raise ValidationError("排班数据缺少时间范围")
     body = {
         "team_id": record.team_id,
         "session_id": session_id,

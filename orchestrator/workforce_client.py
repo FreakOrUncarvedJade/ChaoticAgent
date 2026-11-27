@@ -12,6 +12,10 @@ class WorkforceUnavailable(UpstreamError):
     code, http_status = "workforce_unavailable", 503
 
 
+class WorkforcePublishFailed(UpstreamError):
+    code, http_status = "workforce_publish_failed", 502
+
+
 async def fetch_snapshot(team_id: str, start: date, days: int) -> dict:
     """Fetch the team roster snapshot from the workforce service."""
     settings = get_settings()
@@ -45,6 +49,10 @@ def result_hash(session_id: str, solution: dict) -> str:
 
 async def publish_publication(payload: dict) -> dict:
     settings = get_settings()
+    if not settings.workforce_url:
+        raise WorkforceUnavailable(
+            "workforce 服务未配置", details={"code": "workforce_not_configured"}
+        )
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.post(
@@ -55,7 +63,7 @@ async def publish_publication(payload: dict) -> dict:
     except httpx.HTTPError as exc:
         raise WorkforceUnavailable("workforce 服务不可用") from exc
     if resp.status_code >= 400:
-        raise UpstreamError(
+        raise WorkforcePublishFailed(
             "workforce 发布失败",
             details={"code": "workforce_publish_failed", "status": resp.status_code},
         )

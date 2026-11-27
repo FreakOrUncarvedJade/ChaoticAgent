@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import pytest
 import respx
@@ -8,7 +10,10 @@ from common.db import get_session as db_dep
 from common.models import ArtifactVersion, Job, ScheduleSession
 from orchestrator.service import app
 
-PROBLEM = {"horizon": {"start": "2026-12-07", "days": 7}, "shifts": [{"id": "morning"}]}
+PROBLEM = {
+    "horizon": {"start": "2026-12-07", "days": 7},
+    "shifts": [{"id": "morning", "start": "08:00", "end": "16:00"}],
+}
 SOLUTION = {"assignments": [{"employee_id": "emp_1", "date": "2026-12-07", "shift_id": "morning"}]}
 
 
@@ -63,6 +68,81 @@ async def test_publish_requires_team_session(client, session):
     assert resp.json()["code"] == "validation_error"
 
 
+async def test_publish_unknown_session(client):
+    resp = await client.post("/v1/sessions/ses_missing/publish")
+    assert resp.status_code == 404
+    assert resp.json()["code"] == "not_found"
+
+
+async def test_publish_rejects_unpublished_stage(client, session):
+    session.add(
+        ScheduleSession(
+            id="ses_1", requirement_text="x", stage="awaiting_review", team_id="t1"
+        )
+    )
+    await session.commit()
+    resp = await client.post("/v1/sessions/ses_1/publish")
+    assert resp.status_code == 409
+    assert resp.json()["code"] == "conflict"
+
+
+async def test_publish_rejects_job_without_version(client, session):
+    session.add(
+        ScheduleSession(
+            id="ses_1", requirement_text="x", stage="published", team_id="t1", latest_job_id="job_1"
+        )
+    )
+    session.add(
+        Job(
+            id="job_1",
+            kind="orchestrate",
+            status="succeeded",
+            session_id="ses_1",
+            result={},
+        )
+    )
+    await session.commit()
+    resp = await client.post("/v1/sessions/ses_1/publish")
+    assert resp.status_code == 409
+    assert resp.json()["code"] == "conflict"
+
+
+async def test_publish_rejects_missing_horizon(client, session, monkeypatch):
+    session.add(
+        ScheduleSession(
+            id="ses_1",
+            requirement_text="x",
+            stage="published",
+            team_id="t1",
+            base_problem={"shifts": []},
+            latest_job_id="job_1",
+        )
+    )
+    session.add(
+        Job(
+            id="job_1",
+            kind="orchestrate",
+            status="succeeded",
+            session_id="ses_1",
+            result={"version": 1},
+        )
+    )
+    session.add(
+        ArtifactVersion(
+            id="ver_1",
+            session_id="ses_1",
+            version=1,
+            kind="schedule",
+            payload={"problem": {"shifts": []}, "solution": SOLUTION, "explanation": {}},
+        )
+    )
+    await session.commit()
+    monkeypatch.setattr(get_settings(), "workforce_url", "http://wf")
+    resp = await client.post("/v1/sessions/ses_1/publish")
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "validation_error"
+
+
 async def test_publish_forwards_to_workforce(client, session, monkeypatch):
     await _published_session(session)
     monkeypatch.setattr(get_settings(), "workforce_url", "http://wf")
@@ -75,6 +155,47 @@ async def test_publish_forwards_to_workforce(client, session, monkeypatch):
     assert resp.status_code == 200
     assert resp.json()["publication_id"] == "pub_1"
     assert route.called
-    posted = route.calls[0].request.content.decode()
+    request = route.calls[0].request
+    posted = request.content.decode()
     assert "2026-12-07" in posted
     assert "emp_1" in posted
+    assert request.headers["X-SSA-Service-Token"] == "tok"
+    body = json.loads(posted)
+    assert body["team_id"] == "t1"
+    assert body["session_id"] == "ses_1"
+    assert body["period_start"] == "2026-12-07"
+    assert body["days"] == 7
+    assert len(body["result_hash"]) == 64
+    assert body["published_by"] == "ssa"
+
+
+async def test_publish_upstream_failure_is_502(client, session, monkeypatch):
+    await _published_session(session)
+    monkeypatch.setattr(get_settings(), "workforce_url", "http://wf")
+    monkeypatch.setattr(get_settings(), "service_token", "tok")
+    with respx.mock:
+        respx.post("http://wf/internal/publications").mock(
+            return_value=httpx.Response(500, json={"detail": "boom"})
+        )
+        resp = await client.post("/v1/sessions/ses_1/publish")
+    assert resp.status_code == 502
+    assert resp.json()["code"] == "workforce_publish_failed"
+
+
+async def test_publish_workforce_down_is_503(client, session, monkeypatch):
+    await _published_session(session)
+    monkeypatch.setattr(get_settings(), "workforce_url", "http://wf")
+    monkeypatch.setattr(get_settings(), "service_token", "tok")
+    with respx.mock:
+        respx.post("http://wf/internal/publications").mock(side_effect=httpx.ConnectError("down"))
+        resp = await client.post("/v1/sessions/ses_1/publish")
+    assert resp.status_code == 503
+    assert resp.json()["code"] == "workforce_unavailable"
+
+
+async def test_publish_without_workforce_url_is_503(client, session, monkeypatch):
+    await _published_session(session)
+    monkeypatch.setattr(get_settings(), "workforce_url", "")
+    resp = await client.post("/v1/sessions/ses_1/publish")
+    assert resp.status_code == 503
+    assert resp.json()["code"] == "workforce_unavailable"
