@@ -1,7 +1,7 @@
 """端到端冒烟：会话 → 约束审核 → 求解 → 结果审核（带锁定）→ 发布。
 
-前置：orchestrator(8000) / constraints(8001) / solver(8002) / data(8003) 已启动，
-LLM 走 mock，不访问外网。Docker Compose 已延期，不参与本脚本验收。
+前置：orchestrator(8000) / constraints(8001) / solver(8002) / data(8003) 已启动
+（本地多进程或 docker compose 均可），LLM 走 mock，不访问外网。
 """
 
 import sys

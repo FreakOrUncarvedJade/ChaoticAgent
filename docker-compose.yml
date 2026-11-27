@@ -1,0 +1,178 @@
+# SSA docker compose stack: isolated PostgreSQL + five backend services + frontend.
+# Credentials are injected via environment variables (.env); nothing is baked into images.
+name: ssa
+
+x-backend-env: &backend-env
+  SSA_ENV: ${SSA_ENV:-dev}
+  SSA_DATABASE_URL: postgresql+asyncpg://ssa:${POSTGRES_PASSWORD:-ssa}@postgres:5432/ssa
+  SSA_ORCHESTRATOR_URL: http://orchestrator:8000
+  SSA_CONSTRAINT_URL: http://constraints:8001
+  SSA_SOLVER_URL: http://solver:8002
+  SSA_DATA_URL: http://data:8003
+  SSA_EVAL_URL: http://eval:8004
+  SSA_LLM_PROVIDER: ${SSA_LLM_PROVIDER:-mock}
+  SSA_LLM_BASE_URL: ${SSA_LLM_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
+  SSA_LLM_MODEL: ${SSA_LLM_MODEL:-qwen3.7-flash}
+  DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+  SSA_SOLVER_MAX_TIME_S: ${SSA_SOLVER_MAX_TIME_S:-30}
+  SSA_HITL_ENABLED: ${SSA_HITL_ENABLED:-true}
+  SSA_RAG_ENABLED: ${SSA_RAG_ENABLED:-false}
+  SSA_ARTIFACTS_DIR: /app/artifacts
+
+x-backend-base: &backend-base
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: ssa-backend:local
+  restart: unless-stopped
+  environment: *backend-env
+  volumes:
+    - ssa_artifacts:/app/artifacts
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ssa-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ssa
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ssa}
+      POSTGRES_DB: ssa
+    ports:
+      # Host port stays 55432 so local tooling and AllFusion stay isolated.
+      - "55432:5432"
+    volumes:
+      - ssa_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ssa -d ssa"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  data:
+    <<: *backend-base
+    container_name: ssa-data
+    command: ["python", "-m", "uvicorn", "data_service.service:app", "--host", "0.0.0.0", "--port", "8003"]
+    ports:
+      - "8003:8003"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8003/healthz', timeout=2).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  constraints:
+    <<: *backend-base
+    container_name: ssa-constraints
+    command: ["python", "-m", "uvicorn", "constraints.service:app", "--host", "0.0.0.0", "--port", "8001"]
+    ports:
+      - "8001:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8001/healthz', timeout=2).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  solver:
+    <<: *backend-base
+    container_name: ssa-solver
+    command: ["python", "-m", "uvicorn", "solver.service:app", "--host", "0.0.0.0", "--port", "8002"]
+    ports:
+      - "8002:8002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8002/healthz', timeout=2).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  eval:
+    <<: *backend-base
+    container_name: ssa-eval
+    command: ["python", "-m", "uvicorn", "evalsvc.service:app", "--host", "0.0.0.0", "--port", "8004"]
+    ports:
+      - "8004:8004"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8004/healthz', timeout=2).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  orchestrator:
+    <<: *backend-base
+    container_name: ssa-orchestrator
+    command: ["python", "-m", "uvicorn", "orchestrator.service:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      data:
+        condition: service_started
+      constraints:
+        condition: service_started
+      solver:
+        condition: service_started
+      eval:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: ssa-frontend:local
+    container_name: ssa-frontend
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    depends_on:
+      orchestrator:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  ssa_pgdata:
+    name: ssa_pgdata
+  ssa_artifacts:
+    name: ssa_artifacts

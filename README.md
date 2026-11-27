@@ -68,9 +68,36 @@ conftest.py      共享 DB fixture
 Set-Location frontend; npm run test:unit; npm run build; Set-Location ..
 ```
 
+## Docker Compose（容器化运行）
+
+7 个容器：独立 PostgreSQL（`ssa-postgres`，宿主端口 `55432`）+ 5 个后端 + 前端 nginx（`8080`，`/api/` 反代编排服务）。两种运行形态等价，可按需选择。
+
+```powershell
+# 1) 准备环境变量：真实 Key 只写在 .env（已被忽略），不进入镜像
+Copy-Item .env.docker.example .env   # 若已有本地 .env 可跳过；默认 SSA_LLM_PROVIDER=mock
+
+# 2) 构建并启动
+docker compose up -d --build
+
+# 3) 查看状态 / 健康
+docker compose ps
+curl http://localhost:8000/healthz
+
+# 4) 停止（保留数据卷）或连同数据一起清理
+docker compose down
+docker compose down -v
+```
+
+说明：
+
+- 后端镜像只有一个（`ssa-backend:local`），5 个服务通过 `command` 指定入口；前端为 `node:20-alpine` 构建 + `nginx:alpine` 托管。
+- 服务间用容器名互连（`SSA_*_URL=http://<service>:<port>`），数据库 DSN 指向 `postgres:5432`。
+- 国内网络构建慢时可换 PyPI 镜像：`docker compose build --build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple`。
+- 表结构沿用 `init_db` + `create_all` 自动创建，无迁移脚本。
+
 ## 部署说明
 
-本期验收形态为本地多进程（后端 8000–8004 + 前端 8080）。Docker Compose 容器化**延期**，不在本期交付与验收范围内，待后续确认后再启用。
+本期验收形态有两种，均纳入验收：① 本地多进程（`scripts/start_local.ps1`，后端 8000–8004 + 前端 8080）；② Docker Compose（`docker compose up -d --build`，7 个容器）。
 
 ## 安全提示
 
