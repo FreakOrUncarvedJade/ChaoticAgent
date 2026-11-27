@@ -94,7 +94,7 @@ async def _seed_schedule(session):
     session.add(Assignment(id="a2", publication_id="pub_v2", employee_id="e1",
                            date=date(2026, 12, 7), shift_id="morning", start_time="08:00", end_time="16:00"))
     session.add(Assignment(id="a3", publication_id="pub_v2", employee_id="e2",
-                           date=date(2026, 12, 7), shift_id="morning", start_time="08:00", end_time="16:00"))
+                           date=date(2026, 12, 7), shift_id="afternoon", start_time="12:00", end_time="20:00"))
     await session.commit()
 
 
@@ -110,7 +110,9 @@ async def test_feed_returns_only_own_latest_published(client, session, as_identi
     assert resp.headers["cache-control"] == "no-cache"
     assert "SUMMARY:班次 morning" in resp.text
     assert "SUMMARY:班次 old" not in resp.text
-    assert "李四" not in resp.text
+    assert "SUMMARY:班次 afternoon" not in resp.text
+    assert resp.text.count("BEGIN:VEVENT") == 1
+    assert "e2-2026-12-07" not in resp.text
 
 
 async def test_feed_invalid_token_is_404(client):
