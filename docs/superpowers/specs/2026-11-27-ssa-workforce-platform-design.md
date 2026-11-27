@@ -38,7 +38,7 @@
 ### 4.1 拓扑
 
 ```
-浏览器 ── /api/ ─────────────► orchestrator:8000 ── internal ──► workforce:8001
+浏览器 ── /api/ ─────────────► orchestrator:8000 ── internal ──► workforce:8005
    │                                  │                              │
    └── /workforce-api/ ───────────────┼──────────────────────────────┘
                                       │                              │
@@ -46,7 +46,7 @@
 ```
 
 - 新增服务 `workforce`（Python/FastAPI），独立容器与独立 PostgreSQL 容器 `ssa-workforce-db`（宿主端口 55433，容器内 5432）。
-- 新增 nginx 路由 `/workforce-api/` → `workforce:8001`，使用 `proxy_pass http://workforce:8001/workforce/api/;` 保留后端路径；员工端与主管端仍在同一个 Vue 应用内，路径 `/me`、`/workforce`。
+- 新增 nginx 路由 `/workforce-api/` → `workforce:8005`，使用 `proxy_pass http://workforce:8005/workforce/api/;` 保留后端路径；员工端与主管端仍在同一个 Vue 应用内，路径 `/me`、`/workforce`。
 - workforce 不连接 orchestrator 数据库；可复用仓库内 `constraints` 包做规则校验，但不得 import orchestrator 的 ORM 模型。
 - 服务间调用使用 `X-SSA-Service-Token`（环境变量 `SSA_SERVICE_TOKEN`，两端必须一致）。未配置令牌时内部接口一律拒绝（401/503），不静默放行；生产 compose 必须显式配置。
 
@@ -73,7 +73,7 @@ workforce 不保存模型配置。所有 LLM 调用走 orchestrator 内部接口
 
 | 服务 | 变量 |
 |---|---|
-| orchestrator | `SSA_WORKFORCE_URL`（如 `http://workforce:8001`）、`SSA_SERVICE_TOKEN` |
+| orchestrator | `SSA_WORKFORCE_URL`（如 `http://workforce:8005`）、`SSA_SERVICE_TOKEN` |
 | workforce | `SSA_ORCHESTRATOR_URL`（如 `http://orchestrator:8000`）、`SSA_SERVICE_TOKEN`、`SSA_WORKFORCE_DATABASE_URL` |
 
 缺少 `SSA_WORKFORCE_URL` 时 orchestrator 的团队排班/发布接口返回 503 `workforce_not_configured`；缺少 `SSA_ORCHESTRATOR_URL` 时 workforce 拒绝启动。
