@@ -22,9 +22,9 @@ async def client(session):
 
 async def test_team_snapshot_replaces_employees(client, session, monkeypatch):
     monkeypatch.setattr(get_settings(), "workforce_url", "http://wf")
-    monkeypatch.setattr(get_settings(), "service_token", "tok")
+    monkeypatch.setattr(get_settings(), "service_token", "test-token")
     with respx.mock:
-        respx.get("http://wf/internal/snapshot").mock(
+        route = respx.get("http://wf/internal/snapshot").mock(
             return_value=httpx.Response(
                 200,
                 json={
@@ -47,6 +47,11 @@ async def test_team_snapshot_replaces_employees(client, session, monkeypatch):
             json={"requirement_text": "按团队排班", "team_id": "t1", "template": "call_center"},
         )
     assert resp.status_code == 202
+    request = route.calls.last.request
+    assert request.headers["X-SSA-Service-Token"] == "test-token"
+    assert request.url.params["team_id"] == "t1"
+    assert request.url.params["start"] == "2026-12-07"
+    assert request.url.params["days"] == "7"
     record = await session.get(ScheduleSession, resp.json()["session_id"])
     assert record is not None
     employees = record.base_problem["employees"]
@@ -56,11 +61,37 @@ async def test_team_snapshot_replaces_employees(client, session, monkeypatch):
     assert employees[0]["preferences"]["wanted_dates"] == ["2026-12-09"]
 
 
-async def test_team_without_template_identity_is_rejected(client):
+async def test_team_without_template_identity_is_rejected(client, monkeypatch):
+    # 校验回归时不得静默回退到真实 workforce：配好地址让任何越界调用直接失败
+    monkeypatch.setattr(get_settings(), "workforce_url", "http://wf")
     resp = await client.post(
         "/v1/sessions",
         json={"requirement_text": "按团队排班", "team_id": "t1"},
     )
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "validation_error"
+
+
+async def test_empty_team_id_is_rejected(client):
+    resp = await client.post(
+        "/v1/sessions",
+        json={"requirement_text": "按团队排班", "team_id": "", "template": "call_center"},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "validation_error"
+
+
+async def test_empty_snapshot_roster_is_rejected(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "workforce_url", "http://wf")
+    monkeypatch.setattr(get_settings(), "service_token", "test-token")
+    with respx.mock:
+        respx.get("http://wf/internal/snapshot").mock(
+            return_value=httpx.Response(200, json={"employees": []})
+        )
+        resp = await client.post(
+            "/v1/sessions",
+            json={"requirement_text": "按团队排班", "team_id": "t1", "template": "call_center"},
+        )
     assert resp.status_code == 422
     assert resp.json()["code"] == "validation_error"
 

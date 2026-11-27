@@ -1,3 +1,4 @@
+import logging
 from datetime import date, timedelta
 from typing import Annotated
 
@@ -11,6 +12,7 @@ from workforce.models import Availability, Employee
 
 router = APIRouter(prefix="/internal", tags=["workforce-internal"])
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
+logger = logging.getLogger(__name__)
 
 
 async def require_service_token(
@@ -40,6 +42,7 @@ async def snapshot(
         )
     ).all()
     items = []
+    ignored_time_windowed = 0
     for employee in employees:
         rows = (
             await session.scalars(
@@ -54,11 +57,16 @@ async def snapshot(
         unavailable: list[str] = []
         wanted_dates: list[str] = []
         for row in rows:
-            current = row.start_date
-            while current <= row.end_date:
-                if row.kind == "unavailable" and row.start_time is None:
+            # Phase 1 只支持整日不可用/偏好；带时间窗的行忽略并显式告警，不静默丢弃。
+            if row.start_time is not None:
+                ignored_time_windowed += 1
+                continue
+            current = max(row.start_date, start)
+            last = min(row.end_date, end)
+            while current <= last:
+                if row.kind == "unavailable":
                     unavailable.append(current.isoformat())
-                elif row.kind == "preferred" and row.start_time is None:
+                elif row.kind == "preferred":
                     wanted_dates.append(current.isoformat())
                 current += timedelta(days=1)
         items.append(
@@ -72,4 +80,6 @@ async def snapshot(
                 "preferences": {"wanted_dates": sorted(set(wanted_dates))},
             }
         )
+    if ignored_time_windowed:
+        logger.warning("ignoring time-windowed availability rows count=%s", ignored_time_windowed)
     return {"team_id": team_id, "employees": items}

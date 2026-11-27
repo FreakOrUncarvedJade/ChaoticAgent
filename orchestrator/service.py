@@ -45,7 +45,7 @@ class StartIn(BaseModel):
     scenario_id: str | None = None
     template: str = "call_center"
     template_id: str | None = None
-    team_id: str | None = Field(default=None, max_length=40)
+    team_id: str | None = Field(default=None, min_length=1, max_length=40)
     time_limit_s: float | None = Field(default=None, gt=0)
     # 启用后从数据服务拉取 Erlang C 需求区间，并按 30 分钟时间片覆盖求解
     demand_curve: bool = False
