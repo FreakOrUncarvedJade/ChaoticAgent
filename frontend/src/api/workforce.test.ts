@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  downloadPublicationCsv,
   getOperationsSummary,
   getPublication,
   humanizeWorkforceError,
@@ -118,6 +119,44 @@ describe("workforce operations endpoints", () => {
     );
 
     await expect(sendReminders("pub_1")).rejects.toThrow("该版本已被替换，无法提醒");
+  });
+});
+
+describe("publication CSV export", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("downloads the CSV blob through the request layer", async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response("\ufeff员工工号,员工姓名\r\n", {
+          status: 200,
+          headers: { "Content-Type": "text/csv; charset=utf-8" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const blob = await downloadPublicationCsv("pub_1");
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/workforce-api/publications/pub_1/export.csv");
+    expect(init?.credentials).toBe("include");
+    expect(blob).toBeInstanceOf(Blob);
+    expect(await blob.text()).toContain("员工工号");
+  });
+
+  it("surfaces a Chinese error instead of saving the error body", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ detail: "not_found" }), {
+            status: 404,
+            headers: { "Content-Type": "application/json" },
+          }),
+      ),
+    );
+
+    await expect(downloadPublicationCsv("pub_1")).rejects.toThrow("资源不存在或无权访问");
   });
 });
 

@@ -80,6 +80,25 @@ async function copyReminder(): Promise<void> {
 
 const grid = computed(() => (detail.value ? buildPrintGrid(detail.value) : null));
 
+async function exportCsv(): Promise<void> {
+  const current = detail.value;
+  if (!current) return;
+  error.value = "";
+  try {
+    const blob = await api.downloadPublicationCsv(current.id);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `schedule-${current.id}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  } catch (e) {
+    error.value = message(e);
+  }
+}
+
 function printPage(): void {
   window.print();
 }
@@ -184,7 +203,7 @@ watch(
         >
           {{ reminding ? "发送中…" : `提醒未确认 (${counts.pending})` }}
         </button>
-        <a class="btn" :href="api.publicationCsvUrl(detail.id)" download>导出 CSV</a>
+        <button type="button" class="btn" @click="exportCsv">导出 CSV</button>
         <button type="button" class="btn" @click="printPage">打印</button>
       </div>
       <p v-if="detail.status !== 'published'" class="hint">该版本已被替换，仅可查看，无法提醒。</p>
@@ -293,7 +312,6 @@ th { color: var(--muted); font-weight: 600; }
 .badge.pending { color: #b45309; background: #fef3c7; }
 .removed ul { margin: 6px 0 0; padding-left: 20px; font-size: 13px; line-height: 1.8; }
 .actions { display: flex; gap: 8px; }
-.actions a.btn { text-decoration: none; }
 .reminder-box { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px dashed var(--border); border-radius: 8px; }
 .print-area { display: none; }
 @media print {

@@ -198,8 +198,17 @@ export function getPublication(publicationId: string) {
   return request<PublicationDetail>(`/publications/${encodeURIComponent(publicationId)}`);
 }
 
-export function publicationCsvUrl(publicationId: string) {
-  return `${BASE}/publications/${encodeURIComponent(publicationId)}/export.csv`;
+export async function downloadPublicationCsv(publicationId: string): Promise<Blob> {
+  const resp = await fetch(
+    `${BASE}/publications/${encodeURIComponent(publicationId)}/export.csv`,
+    { credentials: "include" },
+  );
+  if (!resp.ok) {
+    if (resp.status === 401) notifyUnauthorized();
+    const body = await resp.json().catch(() => null);
+    throw new WorkforceApiError(resp.status, humanizeWorkforceError(body?.detail));
+  }
+  return resp.blob();
 }
 
 export interface NotificationItem {
