@@ -1,7 +1,7 @@
 from datetime import date
+from zoneinfo import ZoneInfoNotFoundError
 
 import pytest
-from zoneinfo import ZoneInfoNotFoundError
 
 from workforce.ics import build_calendar, escape_ics, fold_line
 
