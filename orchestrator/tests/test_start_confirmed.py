@@ -165,7 +165,7 @@ def test_result_gate_rejection_keeps_confirmed_problem_out_of_parse():
 
     deps = Deps(llm=None, constraints=None, solver=None, audit=None, settings=None)
     confirmed = {"review": {"decision": "reject"}, "problem_confirmed": True, "revision_round": 0}
-    assert _route_after_result_gate(confirmed, deps=deps) == "validate"
+    assert _route_after_result_gate(confirmed, deps=deps) == "confirmed_rejection"
     unconfirmed = {"review": {"decision": "reject"}, "revision_round": 0}
     assert _route_after_result_gate(unconfirmed, deps=deps) == "parse"
     locked = {
@@ -174,3 +174,37 @@ def test_result_gate_rejection_keeps_confirmed_problem_out_of_parse():
         "revision_round": 0,
     }
     assert _route_after_result_gate(locked, deps=deps) == "solve"
+
+
+async def test_confirmed_result_rejection_fails_fast_with_actionable_message():
+    from langgraph.types import Command
+
+    from common.errors import ReviewRoundsExceeded
+    from common.llm import MockLlm
+    from constraints.dsl.templates import load_template
+    from orchestrator.clients import FakeConstraintClient, FakeSolverClient
+    from orchestrator.pipeline import Deps, build_graph
+    from orchestrator.state import initial_state
+
+    deps = Deps(
+        llm=MockLlm({"note": "unused"}),
+        constraints=FakeConstraintClient(),
+        solver=FakeSolverClient(),
+        audit=None,
+        settings=None,
+    )
+    graph = build_graph(deps)
+    config = {"configurable": {"thread_id": "ses_confirmed_reject"}}
+    state = initial_state(
+        session_id="ses_confirmed_reject",
+        requirement_text="AI 生成模板",
+        base_problem=load_template("call_center"),
+        problem_confirmed=True,
+    )
+    result = await graph.ainvoke(state, config)
+    assert result["__interrupt__"][0].value["gate"] == "result"
+    with pytest.raises(ReviewRoundsExceeded) as excinfo:
+        await graph.ainvoke(Command(resume={"decision": "reject"}), config)
+    # 已确认模板没有解析回退路径：必须立即失败并提示用户回到 AI 面板/手动编辑改模板
+    assert "AI 助手" in excinfo.value.message
+    assert "手动编辑" in excinfo.value.message

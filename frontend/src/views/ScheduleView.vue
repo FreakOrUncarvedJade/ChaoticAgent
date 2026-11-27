@@ -50,7 +50,11 @@ function onMove(value: { from: Assignment; to: Assignment }) {
   store.applyMove(value.from, value.to);
 }
 
-onBeforeUnmount(() => store.stop());
+onBeforeUnmount(() => {
+  store.stop();
+  // 离开工作台（含 SPA 登出）时清空对话与草稿，避免同一标签页换用户后看到上一位用户的会话。
+  assist.reset();
+});
 
 onMounted(() => {
   void templates.load().catch(() => {
@@ -62,10 +66,9 @@ onMounted(() => {
 <template>
   <section class="schedule-view">
     <form class="start-form" @submit.prevent="onStart">
-      <label>
+      <label v-if="selected !== 'ai'">
         排班需求
         <textarea
-          v-if="selected !== 'ai'"
           v-model="requirement"
           rows="3"
           placeholder="例如：客服中心下周每天需要早中晚三班，每人每周不超过 5 天，尽量均衡……"

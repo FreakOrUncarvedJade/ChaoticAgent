@@ -1,10 +1,10 @@
 import json
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 from pydantic import ValidationError as PydanticValidationError
 
-from common.errors import ValidationError
+from common.errors import AssistantDraftError, AssistantUpstreamError, LlmError, ValidationError
 from common.llm import LlmClient
 from common.prompts import load_prompt
 from constraints.dsl.models import ScheduleProblem
@@ -13,7 +13,11 @@ from constraints.validators.semantics import validate_problem
 
 _SYSTEM = load_prompt("template_assistant.system")
 _MAX_QUESTIONS = 3
+_MAX_QUESTION_ID = 40
+_MAX_QUESTION_PROMPT = 200
+_MAX_REPLY = 1000
 _MAX_DRAFT_BYTES = 64 * 1024
+_EMPTY_REPLY_FALLBACK = "请继续补充排班信息，我会据此生成模板。"
 
 
 class ChatMessage(BaseModel):
@@ -41,8 +45,10 @@ class AssistantGap(BaseModel):
 
 
 class AssistantTurn(BaseModel):
-    reply: str = Field(min_length=1, max_length=1000)
-    questions: list[AssistantQuestion] = Field(default_factory=list)
+    """LLM 输出模型：字段尽量宽松，脏数据由服务端收敛，避免单条脏问题拖垮整轮。"""
+
+    reply: str = ""
+    questions: list[Any] = Field(default_factory=list)
     draft: dict | None = None
     assumptions: list[str] = Field(default_factory=list)
 
@@ -103,7 +109,7 @@ def _draft_report(draft: dict | None) -> tuple[dict | None, ScheduleProblem | No
     if draft is None:
         return None, None
     if len(json.dumps(draft, ensure_ascii=False).encode("utf-8")) > _MAX_DRAFT_BYTES:
-        raise ValidationError("模板草稿超过 64KB，请精简后重试")
+        raise AssistantDraftError("模板草稿超过 64KB，请精简后重试")
     try:
         problem = ScheduleProblem.model_validate(draft)
     except PydanticValidationError as exc:
@@ -114,7 +120,9 @@ def _draft_report(draft: dict | None) -> tuple[dict | None, ScheduleProblem | No
                     {
                         "code": "invalid_schema",
                         "message": "模板结构不合法",
-                        "errors": exc.errors(include_url=False),
+                        # include_context=False：自定义校验器会把 ValueError 放进 ctx，
+                        # 直接 json.dumps 会抛 TypeError（表现为 500），这里必须保持可序列化。
+                        "errors": exc.errors(include_url=False, include_context=False),
                     }
                 ],
             },
@@ -150,21 +158,33 @@ def _prompt(request: AssistantRequest, gaps: list[AssistantGap], report: dict | 
     return "\n".join(lines)
 
 
-def _limit_questions(questions: list[AssistantQuestion]) -> list[AssistantQuestion]:
+def _clean_text(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _limit_questions(questions: list[Any]) -> list[AssistantQuestion]:
     seen: set[str] = set()
     result: list[AssistantQuestion] = []
-    for question in questions:
-        key = question.id.strip().lower()
-        if not key or key in seen:
+    for raw in questions:
+        if not isinstance(raw, dict):
+            continue
+        key = _clean_text(raw.get("id"))[:_MAX_QUESTION_ID].lower()
+        prompt = _clean_text(raw.get("prompt"))[:_MAX_QUESTION_PROMPT]
+        if not key or not prompt or key in seen:
             continue
         seen.add(key)
-        options = [option for option in question.options if option.strip()][:4]
+        raw_options = raw.get("options")
+        options = [
+            option.strip()
+            for option in (raw_options if isinstance(raw_options, list) else [])
+            if isinstance(option, str) and option.strip()
+        ][:4]
         result.append(
             AssistantQuestion(
                 id=key,
-                prompt=question.prompt,
+                prompt=prompt,
                 options=options,
-                allow_free_text=question.allow_free_text or not options,
+                allow_free_text=bool(raw.get("allow_free_text", True)) or not options,
             )
         )
         if len(result) == _MAX_QUESTIONS:
@@ -172,15 +192,34 @@ def _limit_questions(questions: list[AssistantQuestion]) -> list[AssistantQuesti
     return result
 
 
+def _reply_text(turn: AssistantTurn) -> str:
+    text = turn.reply.strip()[:_MAX_REPLY] if isinstance(turn.reply, str) else ""
+    return text or _EMPTY_REPLY_FALLBACK
+
+
+async def _complete_turn(llm: LlmClient, user: str, temperature: float) -> AssistantTurn:
+    try:
+        return await llm.complete_json(
+            system=_SYSTEM.text, user=user, schema=AssistantTurn, temperature=temperature
+        )
+    except LlmError as exc:
+        raise AssistantUpstreamError(
+            "AI 助手暂时不可用，请稍后重试", details={"cause": exc.code}
+        ) from exc
+
+
 async def run_assistant(request: AssistantRequest, llm: LlmClient) -> AssistantResponse:
+    if request.base_template is not None and request.base_template not in TEMPLATE_NAMES:
+        raise ValidationError(
+            f"未知基准模板：{request.base_template}",
+            details={"base_template": request.base_template, "allowed": list(TEMPLATE_NAMES)},
+        )
     report, problem = _draft_report(request.draft)
     if request.draft is not None and report is not None and not report["ok"] and problem is None:
-        raise ValidationError("模板草稿结构不合法", details=report)
+        raise AssistantDraftError("模板草稿结构不合法", details=report)
     gaps = detect_gaps(problem, report)
     user = _prompt(request, gaps, report)
-    turn = await llm.complete_json(
-        system=_SYSTEM.text, user=user, schema=AssistantTurn, temperature=0.2
-    )
+    turn = await _complete_turn(llm, user, 0.2)
     turn_draft = turn.draft
     draft = turn_draft if turn_draft is not None else request.draft
     report, problem = _draft_report(draft)
@@ -190,13 +229,11 @@ async def run_assistant(request: AssistantRequest, llm: LlmClient) -> AssistantR
             f"你上一次的输出未通过校验，请修复后重新输出完整 JSON。\n"
             f"校验错误：{json.dumps(report, ensure_ascii=False)}"
         )
-        turn = await llm.complete_json(
-            system=_SYSTEM.text, user=repair, schema=AssistantTurn, temperature=0
-        )
+        turn = await _complete_turn(llm, repair, 0)
         draft = turn.draft if turn.draft is not None else draft
         report, problem = _draft_report(draft)
         if draft is None or report is None or not report["ok"]:
-            raise ValidationError("AI 生成的模板仍不合法，请改为手动编辑", details=report)
+            raise AssistantDraftError("AI 生成的模板仍不合法，请改为手动编辑", details=report)
     gaps = detect_gaps(problem, report)
     ready = (
         problem is not None
@@ -205,7 +242,7 @@ async def run_assistant(request: AssistantRequest, llm: LlmClient) -> AssistantR
         and not any(gap.blocking for gap in gaps)
     )
     return AssistantResponse(
-        reply=turn.reply,
+        reply=_reply_text(turn),
         questions=_limit_questions(turn.questions),
         draft=draft,
         gaps=gaps,

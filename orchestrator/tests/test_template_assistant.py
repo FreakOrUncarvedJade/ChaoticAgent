@@ -1,5 +1,9 @@
+import asyncio
+import json
+
 import pytest
 
+from common.errors import AssistantDraftError, ValidationError
 from common.llm import MockLlm
 from constraints.dsl.templates import load_template
 from orchestrator.template_assistant import (
@@ -142,3 +146,114 @@ def test_detect_gaps_uses_report_stats_for_capacity():
 
     capacity = [gap for gap in gaps if gap.field == "capacity"]
     assert capacity and capacity[0].blocking is False
+
+
+def _turn(questions, reply="请补充信息", draft=None):
+    return {"reply": reply, "questions": questions, "draft": draft, "assumptions": []}
+
+
+def _run(llm: MockLlm, content: str = "帮我排班"):
+    request = AssistantRequest(messages=[ChatMessage(role="user", content=content)])
+    return asyncio.run(run_assistant(request, llm))
+
+
+def test_question_with_empty_prompt_is_dropped():
+    llm = MockLlm(
+        _turn(
+            [
+                {"id": "shifts", "prompt": "   ", "options": ["两班"]},
+                {"id": "people", "prompt": "几人？", "options": ["5", "8"]},
+            ]
+        )
+    )
+    response = _run(llm)
+    assert [q.id for q in response.questions] == ["people"]
+
+
+def test_oversized_question_id_and_prompt_are_truncated():
+    llm = MockLlm(_turn([{"id": "x" * 60, "prompt": "p" * 300, "options": ["A"]}]))
+    response = _run(llm)
+    assert len(response.questions) == 1
+    assert len(response.questions[0].id) == 40
+    assert len(response.questions[0].prompt) == 200
+
+
+def test_non_string_and_blank_options_are_filtered():
+    llm = MockLlm(
+        _turn([{"id": "shifts", "prompt": "几班？", "options": ["两班", 8, None, "", "  ", "三班"]}])
+    )
+    response = _run(llm)
+    assert response.questions[0].options == ["两班", "三班"]
+
+
+def test_duplicate_question_ids_are_deduped_after_normalization():
+    llm = MockLlm(
+        _turn(
+            [
+                {"id": "Shifts ", "prompt": "几班？", "options": ["两班"]},
+                {"id": "shifts", "prompt": "重复", "options": ["三班"]},
+                {"id": "people", "prompt": "几人？", "options": ["5"]},
+            ]
+        )
+    )
+    response = _run(llm)
+    assert [q.id for q in response.questions] == ["shifts", "people"]
+
+
+def test_empty_reply_falls_back_to_default_copy():
+    llm = MockLlm(_turn([], reply=""))
+    response = _run(llm)
+    assert response.reply.strip()
+
+
+def _broken_draft(kind: str) -> dict:
+    broken = load_template("call_center").model_dump(mode="json")
+    if kind == "grid":
+        broken["shifts"][0]["start"] = "09:15"
+    else:
+        broken["shifts"][1]["id"] = broken["shifts"][0]["id"]
+    return broken
+
+
+@pytest.mark.parametrize("kind", ["grid", "duplicate"])
+def test_invalid_draft_repair_path_is_json_safe(kind):
+    broken = _broken_draft(kind)
+    good = load_template("call_center").model_dump(mode="json")
+    llm = MockLlm(
+        [
+            _turn([], reply="先给草稿", draft=broken),
+            _turn([], reply="已修复", draft=good),
+        ]
+    )
+    response = _run(llm)
+    assert len(llm.calls) == 2
+    assert "你上一次的草稿" in llm.calls[1][1]
+    assert response.validation is not None and response.validation["ok"] is True
+
+
+@pytest.mark.parametrize("kind", ["grid", "duplicate"])
+def test_invalid_draft_twice_raises_json_safe_validation_error(kind):
+    broken = _broken_draft(kind)
+    llm = MockLlm([_turn([], reply="坏草稿", draft=broken), _turn([], reply="还是坏", draft=broken)])
+    with pytest.raises(ValidationError) as excinfo:
+        _run(llm)
+    assert excinfo.value.code == "assistant_draft_invalid"
+    # 旧实现对 errors() 直接 json.dumps 会因 ctx 里的 ValueError 抛 TypeError（500）
+    json.dumps(excinfo.value.details, ensure_ascii=False)
+    assert len(llm.calls) == 2
+
+
+def test_unknown_base_template_fails_loud():
+    llm = MockLlm(_turn([]))
+    request = AssistantRequest(
+        messages=[ChatMessage(role="user", content="排班")], base_template="not_a_template"
+    )
+    with pytest.raises(ValidationError) as excinfo:
+        asyncio.run(run_assistant(request, llm))
+    assert "not_a_template" in excinfo.value.message
+    assert llm.calls == []
+
+
+def test_assistant_draft_error_is_validation_subclass():
+    assert issubclass(AssistantDraftError, ValidationError)
+

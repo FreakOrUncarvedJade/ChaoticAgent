@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { useAssistantStore } from "./assistant";
 import * as api from "../api/client";
-import type { AssistantResponse, ScheduleProblemPayload } from "../types";
+import type { AssistantMessage, AssistantResponse, ScheduleProblemPayload } from "../types";
 
 vi.mock("../api/client", () => ({
   assistantNext: vi.fn(),
@@ -118,5 +118,25 @@ describe("assistant store", () => {
     expect(store.messages).toHaveLength(0);
     expect(store.error).toBe("网络错误");
     expect(store.loading).toBe(false);
+  });
+
+  it("caps the outgoing history at 20 messages while keeping the first user description", async () => {
+    vi.mocked(api.assistantNext).mockResolvedValue(response());
+    const store = useAssistantStore();
+    const history: AssistantMessage[] = [{ role: "user", content: "第一条描述" }];
+    for (let i = 0; i < 24; i += 1) {
+      history.push({ role: i % 2 === 0 ? "assistant" : "user", content: `历史 ${i}` });
+    }
+    store.messages = history;
+
+    await store.send("最新修改");
+
+    const sent = vi.mocked(api.assistantNext).mock.calls[0][0].messages;
+    expect(sent.length).toBeLessThanOrEqual(20);
+    expect(sent[0].content).toBe("第一条描述");
+    expect(sent[sent.length - 1].content).toBe("最新修改");
+    // 顺序保持与本地消息一致（同一子序列，不重排）
+    const positions = sent.map((message) => store.messages.indexOf(message));
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
   });
 });

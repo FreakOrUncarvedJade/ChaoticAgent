@@ -3,6 +3,7 @@ import pytest
 from httpx import ASGITransport
 
 from common.db import get_session as db_dep
+from common.errors import LlmError
 from common.ids import new_id
 from common.llm import MockLlm
 from common.models import User
@@ -82,9 +83,37 @@ async def test_assistant_rejects_oversized_draft(client):
         "draft": {"big": "x" * 70000},
     }
     resp = await client.post("/v1/templates/assistant/next", json=payload)
-    # common.errors.ValidationError.http_status == 422（项目统一语义），不改错误码。
+    # 草稿非法统一使用规格错误码 assistant_draft_invalid（422）。
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "assistant_draft_invalid"
+
+
+async def test_assistant_rejects_unknown_base_template(client):
+    resp = await client.post(
+        "/v1/templates/assistant/next",
+        json={"messages": [{"role": "user", "content": "排班"}], "base_template": "not_a_template"},
+    )
     assert resp.status_code == 422
     assert resp.json()["code"] == "validation_error"
+
+
+class _FailingLlm:
+    async def complete_json(self, **_kwargs):
+        raise LlmError("上游不可用")
+
+
+async def test_assistant_maps_llm_failure_to_upstream_error(client):
+    original = app.state.deps.llm
+    app.state.deps.llm = _FailingLlm()
+    try:
+        resp = await client.post(
+            "/v1/templates/assistant/next",
+            json={"messages": [{"role": "user", "content": "排班"}], "draft": None},
+        )
+    finally:
+        app.state.deps.llm = original
+    assert resp.status_code == 502
+    assert resp.json()["code"] == "assistant_upstream_error"
 
 
 async def test_assistant_rate_limits_per_user(client):

@@ -18,6 +18,10 @@ class ValidationError(SsaError):
     code, http_status = "validation_error", 422
 
 
+class AssistantDraftError(ValidationError):
+    code = "assistant_draft_invalid"
+
+
 class NotFoundError(SsaError):
     code, http_status = "not_found", 404
 
@@ -48,6 +52,10 @@ class UpstreamError(SsaError):
 
 class LlmParseError(LlmError):
     code = "llm_parse_error"
+
+
+class AssistantUpstreamError(LlmError):
+    code = "assistant_upstream_error"
 
 
 class ReviewRoundsExceeded(SsaError):

@@ -21,7 +21,8 @@ const freeAnswers = ref<Record<string, string>>({});
 const defaultName = computed(() => {
   const now = new Date();
   const mmdd = `${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
-  return `AI生成-${assistant.draft?.template || "custom"}-${mmdd}`;
+  const hhmm = `${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}`;
+  return `AI生成-${assistant.draft?.template || "custom"}-${mmdd}-${hhmm}`;
 });
 
 function answerMessage(prompt: string, value: string): string {
@@ -45,8 +46,8 @@ async function onAnswer(questionId: string, prompt: string, value: string): Prom
 
 async function onConfirm(): Promise<void> {
   if (!assistant.draft || !assistant.canConfirm) return;
-  const firstUser = assistant.messages.find((m) => m.role === "user");
-  await session.start(firstUser?.content || "AI 生成模板", {
+  const lastUser = [...assistant.messages].reverse().find((m) => m.role === "user");
+  await session.start(lastUser?.content || "AI 生成模板", {
     problem: assistant.draft,
     problem_confirmed: true,
   });

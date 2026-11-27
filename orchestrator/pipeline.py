@@ -179,6 +179,12 @@ async def gate_result_node(state: ScheduleState, *, deps: Deps) -> dict:
     }
 
 
+async def confirmed_rejection_node(state: ScheduleState, *, deps: Deps) -> dict:
+    raise ReviewRoundsExceeded(
+        "已确认的模板无法在当前流程内自动修复：请返回 AI 助手面板或手动编辑修改模板后重新排班"
+    )
+
+
 def _route_after_result_gate(state: ScheduleState, *, deps: Deps) -> str:
     decision = state["review"]
     if decision.get("decision") == "approve":
@@ -187,8 +193,10 @@ def _route_after_result_gate(state: ScheduleState, *, deps: Deps) -> str:
         return "rounds_exceeded"
     if decision.get("locks"):
         return "solve"
-    # 已确认的问题不得回到 parse 重新解析，否则会覆盖用户确认的模板；改为重新校验后重排。
-    return "validate" if state.get("problem_confirmed") else "parse"
+    # 已确认的问题没有解析回退路径：无锁驳回直接失败，不能静默重排同一份模板。
+    if state.get("problem_confirmed"):
+        return "confirmed_rejection"
+    return "parse"
 
 
 async def publish_node(state: ScheduleState, *, deps: Deps) -> dict:
@@ -236,6 +244,7 @@ def build_graph(deps: Deps) -> _InterruptAwareGraph:
     graph.add_node("validation_failed", partial(validation_failed_node, deps=deps))
     graph.add_node("gate_constraints", partial(gate_constraints_node, deps=deps))
     graph.add_node("rounds_exceeded", partial(rounds_exceeded_node, deps=deps))
+    graph.add_node("confirmed_rejection", partial(confirmed_rejection_node, deps=deps))
     graph.add_node("solve", partial(solve_node, deps=deps))
     graph.add_node("explain", partial(explain_node, deps=deps))
     graph.add_node("gate_result", partial(gate_result_node, deps=deps))
@@ -274,13 +283,14 @@ def build_graph(deps: Deps) -> _InterruptAwareGraph:
             "publish": "publish",
             "solve": "solve",
             "parse": "parse",
-            "validate": "validate",
             "rounds_exceeded": "rounds_exceeded",
+            "confirmed_rejection": "confirmed_rejection",
         },
     )
     graph.add_edge("publish", END)
     graph.add_edge("validation_failed", END)
     graph.add_edge("rounds_exceeded", END)
+    graph.add_edge("confirmed_rejection", END)
     if deps.checkpointer is None:
         from langgraph.checkpoint.memory import MemorySaver
 

@@ -12,6 +12,20 @@ function toMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+const MAX_MESSAGES = 20;
+const RECENT_MESSAGES = 18;
+
+// 后端 messages 上限 20 条：保留第一条用户描述 + 最近 18 条，保持原有先后顺序。
+function outboundMessages(all: AssistantMessage[]): AssistantMessage[] {
+  if (all.length <= MAX_MESSAGES) return all;
+  const firstUserIndex = all.findIndex((message) => message.role === "user");
+  const recentStart = all.length - RECENT_MESSAGES;
+  if (firstUserIndex >= 0 && firstUserIndex < recentStart) {
+    return [all[firstUserIndex], ...all.slice(recentStart)];
+  }
+  return all.slice(-MAX_MESSAGES);
+}
+
 export const useAssistantStore = defineStore("assistant", () => {
   const messages = ref<AssistantMessage[]>([]);
   const questions = ref<AssistantQuestion[]>([]);
@@ -39,7 +53,7 @@ export const useAssistantStore = defineStore("assistant", () => {
     error.value = "";
     try {
       const resp = await api.assistantNext({
-        messages: messages.value,
+        messages: outboundMessages(messages.value),
         draft: draft.value,
       });
       if (current !== generation.value) return;
