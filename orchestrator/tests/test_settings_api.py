@@ -103,7 +103,7 @@ async def test_put_without_key_preserves_stored_key(client, session):
 
 
 async def test_save_fails_loud_without_settings_key(client, monkeypatch):
-    monkeypatch.delenv("SSA_SETTINGS_KEY")
+    monkeypatch.setenv("SSA_SETTINGS_KEY", "")
     get_settings.cache_clear()
     resp = await client.put(
         "/v1/settings/llm",
