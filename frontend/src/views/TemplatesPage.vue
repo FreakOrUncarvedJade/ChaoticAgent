@@ -474,10 +474,11 @@ async function onImport(event: Event): Promise<void> {
   try {
     const payload = parsePayloadJson(await file.text());
     draft.value = payload;
-    name.value =
+    const baseName =
       payload.template && payload.template !== "custom"
         ? payload.template
         : file.name.replace(/\.json$/i, "");
+    name.value = uniqueDraftName(baseName);
     editingId.value = null;
     resetEditorState();
     notice.value = "已载入导入文件，请确认名称与内容后保存。";
