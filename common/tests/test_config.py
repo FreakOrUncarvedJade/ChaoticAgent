@@ -15,3 +15,11 @@ def test_defaults_are_local_and_safe():
 def test_env_prefix_override(monkeypatch):
     monkeypatch.setenv("SSA_SOLVER_MAX_TIME_S", "5")
     assert Settings(_env_file=None).solver_max_time_s == 5.0
+
+
+def test_auth_settings_defaults():
+    s = Settings(_env_file=None)
+    assert s.admin_username == "admin"
+    assert s.admin_password
+    assert s.settings_key == ""
+    assert s.cookie_secure is False

@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     llm_model: str = "qwen3.7-flash"
     llm_timeout_s: float = 30.0
 
+    admin_username: str = "admin"
+    admin_password: str = "ssa-admin-dev"
+    settings_key: str = ""
+    cookie_secure: bool = False
+
     solver_max_time_s: float = 30.0
     solver_workers: int = 2
     hitl_enabled: bool = True
