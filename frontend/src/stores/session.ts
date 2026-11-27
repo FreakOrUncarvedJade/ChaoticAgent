@@ -155,6 +155,7 @@ export const useSessionStore = defineStore("session", () => {
       template_id?: string;
       problem?: ScheduleProblemPayload;
       problem_confirmed?: boolean;
+      team_id?: string;
     } = { template: "call_center" },
   ): Promise<void> {
     stop();

@@ -8,15 +8,26 @@ import { useAssistantStore } from "../stores/assistant";
 import { useSessionStore } from "../stores/session";
 import { useTemplatesStore } from "../stores/templates";
 import { useToastStore } from "../stores/toast";
+import { useWorkforceStore } from "../stores/workforce";
 import type { Assignment } from "../types";
 
 const store = useSessionStore();
 const templates = useTemplatesStore();
 const toast = useToastStore();
 const assist = useAssistantStore();
+const wf = useWorkforceStore();
 const requirement = ref("");
 const selected = ref("builtin:call_center");
+const teamId = ref("");
 const publishing = ref(false);
+
+// 管理员 / 主管排的是某个团队的班表，必须显式选择团队（员工端不在此页发起排班）。
+const needsTeam = computed(() => wf.role === "admin" || wf.role === "manager");
+const currentTeamName = computed(() => {
+  const id = store.detail?.team_id;
+  if (!id) return "";
+  return wf.teams.find((team) => team.id === id)?.name ?? id;
+});
 
 watch(selected, () => {
   if (selected.value !== "ai") assist.reset();
@@ -38,10 +49,15 @@ const rejectLabel = computed(() =>
 
 async function onStart() {
   if (!requirement.value.trim() || store.starting) return;
+  if (needsTeam.value && !teamId.value) {
+    toast.push("error", "请先选择团队");
+    return;
+  }
+  const team = needsTeam.value ? { team_id: teamId.value } : {};
   const [kind, value] = selected.value.split(":", 2);
   await store.start(
     requirement.value.trim(),
-    kind === "custom" ? { template_id: value } : { template: value },
+    kind === "custom" ? { template_id: value, ...team } : { template: value, ...team },
   );
 }
 
@@ -111,6 +127,16 @@ onMounted(() => {
           placeholder="例如：客服中心下周每天需要早中晚三班，每人每周不超过 5 天，尽量均衡……"
         />
       </label>
+      <label v-if="needsTeam">
+        团队
+        <select v-model="teamId">
+          <option value="" disabled>请选择团队</option>
+          <option v-for="team in wf.teams" :key="team.id" :value="team.id">
+            {{ team.name }}
+          </option>
+        </select>
+        <span v-if="!wf.teams.length" class="hint">暂无团队，请先在「团队排班」创建</span>
+      </label>
       <label>
         模板
         <select v-model="selected">
@@ -136,7 +162,7 @@ onMounted(() => {
           v-if="selected !== 'ai'"
           type="submit"
           class="btn-start"
-          :disabled="store.starting || !requirement.trim()"
+          :disabled="store.starting || !requirement.trim() || (needsTeam && !teamId)"
         >
           {{ store.starting ? "排班中…" : "开始排班" }}
         </button>
@@ -156,6 +182,7 @@ onMounted(() => {
 
     <div v-if="store.sessionId" class="status">
       <span>会话：{{ store.sessionId }}</span>
+      <span v-if="store.detail?.team_id">团队：{{ currentTeamName }}</span>
       <span>阶段：{{ store.stage || "—" }}</span>
       <span>状态：{{ store.status ?? "—" }}</span>
       <span>进度：{{ store.progress }}%</span>
@@ -200,6 +227,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .btn-cancel { border-color: var(--danger); background: transparent; color: var(--danger); }
 .btn-cancel:hover:not(:disabled) { background: var(--danger); color: var(--primary-contrast); }
 .manage-link { font-size: 12px; color: var(--primary); text-decoration: none; align-self: flex-start; }
+.hint { font-size: 12px; color: var(--muted); }
 .manage-link:hover { text-decoration: underline; }
 .status { display: flex; flex-wrap: wrap; gap: 12px; font-size: 13px; color: var(--muted); }
 .publish-bar { display: flex; justify-content: flex-end; }

@@ -66,6 +66,7 @@ export function startSession(body: {
   template_id?: string;
   problem?: ScheduleProblemPayload;
   problem_confirmed?: boolean;
+  team_id?: string;
 }) {
   return request<{ session_id: string; job_id: string }>("/v1/sessions", {
     method: "POST",

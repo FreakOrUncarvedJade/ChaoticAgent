@@ -23,11 +23,10 @@ async def get_identity(request: Request) -> Identity:
         raise HTTPException(status_code=401, detail="not authenticated")
     settings = get_workforce_settings()
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.get(
-                f"{settings.orchestrator_url}/v1/auth/me",
-                cookies={"ssa_session": token},
-            )
+        async with httpx.AsyncClient(
+            timeout=5.0, cookies={"ssa_session": token}
+        ) as client:
+            resp = await client.get(f"{settings.orchestrator_url}/v1/auth/me")
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=503, detail="auth_unavailable") from exc
     if resp.status_code == 401:
