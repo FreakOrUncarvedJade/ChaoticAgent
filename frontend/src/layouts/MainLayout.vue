@@ -1,0 +1,80 @@
+<script setup lang="ts">
+import { useRoute, useRouter } from "vue-router";
+import { useAuthStore } from "../stores/auth";
+import { useThemeStore } from "../stores/theme";
+
+const route = useRoute();
+const router = useRouter();
+const auth = useAuthStore();
+const theme = useThemeStore();
+
+async function onLogout(): Promise<void> {
+  await auth.logout();
+  await router.replace({ name: "login" });
+}
+</script>
+
+<template>
+  <div class="shell">
+    <header class="topbar">
+      <router-link class="brand" to="/">智能排班</router-link>
+      <nav class="nav">
+        <router-link to="/" class="nav-item" :class="{ active: route.name === 'workspace' }">
+          工作台
+        </router-link>
+        <router-link
+          to="/settings/api"
+          class="nav-item"
+          :class="{ active: route.name === 'settings-api' }"
+        >
+          API 配置
+        </router-link>
+        <router-link
+          to="/settings/profile"
+          class="nav-item"
+          :class="{ active: route.name === 'settings-profile' }"
+        >
+          个人中心
+        </router-link>
+      </nav>
+      <div class="tools">
+        <button type="button" class="btn" @click="theme.cycle()">主题：{{ theme.label }}</button>
+        <span class="user">{{ auth.user?.username }}</span>
+        <button type="button" class="btn" @click="onLogout">退出</button>
+      </div>
+    </header>
+    <main class="content"><router-view /></main>
+  </div>
+</template>
+
+<style scoped>
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 24px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.brand { font-weight: 700; color: var(--text); text-decoration: none; }
+.nav { display: flex; gap: 4px; flex: 1; }
+.nav-item {
+  padding: 6px 12px;
+  border-radius: 8px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 14px;
+}
+.nav-item.active { background: var(--primary-weak); color: var(--primary); }
+.tools { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.user { color: var(--muted); }
+.content { max-width: 1200px; margin: 0 auto; padding: 20px 24px 40px; }
+@media (max-width: 720px) {
+  .topbar { flex-wrap: wrap; padding: 10px 16px; }
+  .nav { order: 3; width: 100%; overflow-x: auto; }
+  .content { padding: 16px; }
+}
+</style>
