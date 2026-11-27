@@ -55,8 +55,12 @@ onBeforeUnmount(() => store.stop());
         </select>
       </label>
       <div class="actions">
-        <button type="submit" :disabled="store.starting || !requirement.trim()">开始排班</button>
-        <button type="button" :disabled="!store.sessionId" @click="store.cancel()">取消</button>
+        <button type="submit" class="btn-start" :disabled="store.starting || !requirement.trim()">
+          {{ store.starting ? "排班中…" : "开始排班" }}
+        </button>
+        <button type="button" class="btn-cancel" :disabled="!store.sessionId" @click="store.cancel()">
+          取消
+        </button>
       </div>
     </form>
 
@@ -93,9 +97,14 @@ onBeforeUnmount(() => store.stop());
 .start-form { display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 13px; }
 .start-form label { display: flex; flex-direction: column; gap: 4px; }
 .start-form textarea, .start-form select { padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; font: inherit; }
-.actions { display: flex; gap: 8px; }
+.actions { display: flex; gap: 10px; margin-top: 4px; }
 button { padding: 6px 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: 0.5; }
+.actions button { padding: 10px 26px; border-radius: 8px; font-size: 14px; font-weight: 600; letter-spacing: 0.5px; transition: filter 0.15s, background 0.15s; }
+.btn-start { border-color: var(--primary); background: var(--primary); color: var(--primary-contrast); box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25); }
+.btn-start:hover:not(:disabled) { filter: brightness(1.08); }
+.btn-cancel { border-color: var(--danger); background: transparent; color: var(--danger); }
+.btn-cancel:hover:not(:disabled) { background: var(--danger); color: var(--primary-contrast); }
 .status { display: flex; flex-wrap: wrap; gap: 12px; font-size: 13px; color: var(--muted); }
 .error { color: #b91c1c; }
 .warn { color: #b45309; }
