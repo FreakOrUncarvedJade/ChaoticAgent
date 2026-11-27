@@ -53,12 +53,30 @@ def _problem(name: str, payload: dict) -> ScheduleProblem:
     return problem.model_copy(update={"template": name})
 
 
+def _special_count(problem: ScheduleProblem) -> int:
+    count = 0
+    for employee in problem.employees:
+        prefs = employee.preferences
+        if (
+            employee.unavailable
+            or prefs.avoid_shifts
+            or prefs.preferred_days_off
+            or prefs.wanted_shifts
+            or prefs.wanted_dates
+            or prefs.avoid_dates
+            or prefs.avoid_date_shifts
+        ):
+            count += 1
+    return count
+
+
 def _stats(problem: ScheduleProblem) -> dict:
     return {
         "shifts": len(problem.shifts),
         "employees": len(problem.employees),
         "constraints": len(problem.constraints),
         "days": problem.horizon.days,
+        "special": _special_count(problem),
     }
 
 

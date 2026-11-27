@@ -58,6 +58,7 @@ async def test_list_includes_builtins_as_read_only(client):
         assert item["read_only"] is True
         assert item["stats"]["shifts"] > 0
         assert item["stats"]["employees"] > 0
+    assert builtins["call_center"]["stats"]["special"] == 3
 
 
 async def test_builtin_detail_returns_payload(client):

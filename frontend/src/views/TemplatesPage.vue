@@ -319,15 +319,17 @@ function setList(target: Shift | Employee, key: "required_skills" | "skills" | "
   );
 }
 
-function avoidShifts(employee: Employee): string {
-  return listValue(employee.preferences?.avoid_shifts);
+function prefList(employee: Employee, key: string): string {
+  const value = employee.preferences?.[key];
+  return Array.isArray(value) ? value.join(", ") : "";
 }
 
-function setAvoidShifts(employee: Employee, event: Event): void {
-  employee.preferences = {
-    ...(employee.preferences ?? {}),
-    avoid_shifts: splitList((event.target as HTMLInputElement).value),
-  };
+function setPrefList(employee: Employee, key: string, event: Event, numeric = false): void {
+  const raw = splitList((event.target as HTMLInputElement).value);
+  const value = numeric
+    ? raw.map(Number).filter((item) => Number.isInteger(item) && item >= 0 && item <= 6)
+    : raw;
+  employee.preferences = { ...(employee.preferences ?? {}), [key]: value };
 }
 
 function weekdayDemand(shift: Shift, day: number): string {
@@ -492,7 +494,8 @@ async function onImport(event: Event): Promise<void> {
 
 function statText(item: TemplateItem): string {
   if (!item.stats) return "—";
-  return `${item.stats.shifts} 班 / ${item.stats.employees} 人 / ${item.stats.constraints} 约束`;
+  const special = item.stats.special ? ` · 特殊 ${item.stats.special}` : "";
+  return `${item.stats.shifts} 班 / ${item.stats.employees} 人 / ${item.stats.constraints} 约束${special}`;
 }
 
 onMounted(() => {
@@ -705,8 +708,6 @@ onMounted(() => {
                   <th>时薪</th>
                   <th>工时上限</th>
                   <th>工时下限</th>
-                  <th>不可用日期</th>
-                  <th>避开班次</th>
                   <th></th>
                 </tr>
               </thead>
@@ -741,6 +742,41 @@ onMounted(() => {
                     />
                   </td>
                   <td>
+                    <button type="button" class="btn btn-sm danger-text" @click="removeEmployee(index)">
+                      删除
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <h3>特殊数据</h3>
+          </div>
+          <p class="hint">
+            员工请假与偏好：不可用日期是硬约束；避开班次、偏好休息日、希望/避开日期由「满足员工偏好」软约束处理。
+            指定日期避开某班次（avoid_date_shifts）请在 JSON 页签配置。
+          </p>
+          <div class="table-wrap">
+            <table class="edit-table">
+              <thead>
+                <tr>
+                  <th>员工</th>
+                  <th>不可用日期（请假）</th>
+                  <th>避开班次</th>
+                  <th>偏好休息日</th>
+                  <th>避开日期</th>
+                  <th>希望班次</th>
+                  <th>希望日期</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="employee in draft.employees" :key="employee.id">
+                  <td>{{ employee.id }}</td>
+                  <td>
                     <input
                       :value="listValue(employee.unavailable)"
                       class="input input-sm"
@@ -750,16 +786,43 @@ onMounted(() => {
                   </td>
                   <td>
                     <input
-                      :value="avoidShifts(employee)"
+                      :value="prefList(employee, 'avoid_shifts')"
                       class="input input-sm"
                       placeholder="逗号分隔"
-                      @input="setAvoidShifts(employee, $event)"
+                      @input="setPrefList(employee, 'avoid_shifts', $event)"
                     />
                   </td>
                   <td>
-                    <button type="button" class="btn btn-sm danger-text" @click="removeEmployee(index)">
-                      删除
-                    </button>
+                    <input
+                      :value="prefList(employee, 'preferred_days_off')"
+                      class="input input-sm"
+                      placeholder="0=周一，逗号分隔"
+                      @input="setPrefList(employee, 'preferred_days_off', $event, true)"
+                    />
+                  </td>
+                  <td>
+                    <input
+                      :value="prefList(employee, 'avoid_dates')"
+                      class="input input-sm"
+                      placeholder="YYYY-MM-DD"
+                      @input="setPrefList(employee, 'avoid_dates', $event)"
+                    />
+                  </td>
+                  <td>
+                    <input
+                      :value="prefList(employee, 'wanted_shifts')"
+                      class="input input-sm"
+                      placeholder="逗号分隔"
+                      @input="setPrefList(employee, 'wanted_shifts', $event)"
+                    />
+                  </td>
+                  <td>
+                    <input
+                      :value="prefList(employee, 'wanted_dates')"
+                      class="input input-sm"
+                      placeholder="YYYY-MM-DD"
+                      @input="setPrefList(employee, 'wanted_dates', $event)"
+                    />
                   </td>
                 </tr>
               </tbody>

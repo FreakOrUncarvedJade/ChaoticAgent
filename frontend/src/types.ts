@@ -51,6 +51,7 @@ export interface TemplateStats {
   employees: number;
   constraints: number;
   days: number;
+  special: number;
 }
 
 export interface TemplateItem {
