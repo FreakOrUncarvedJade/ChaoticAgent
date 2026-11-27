@@ -5,7 +5,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
 from common.errors import SsaError
-from workforce import availability_api, employees_api, teams_api
+from workforce import availability_api, employees_api, internal_api, teams_api
 from workforce.db import init_db, make_engine
 
 
@@ -21,6 +21,7 @@ app = FastAPI(title="SSA Workforce", version="0.1.0", lifespan=lifespan)
 app.include_router(teams_api.router)
 app.include_router(employees_api.router)
 app.include_router(availability_api.router)
+app.include_router(internal_api.router)
 
 
 @app.exception_handler(SsaError)

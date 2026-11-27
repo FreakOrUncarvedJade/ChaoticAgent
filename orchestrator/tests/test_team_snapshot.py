@@ -1,0 +1,61 @@
+import httpx
+import pytest
+import respx
+from httpx import ASGITransport
+
+from common.config import get_settings
+from common.db import get_session as db_dep
+from orchestrator.service import app
+
+
+@pytest.fixture
+async def client(session):
+    async def dep():
+        yield session
+
+    app.dependency_overrides[db_dep] = dep
+    async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        yield c
+    app.dependency_overrides.clear()
+
+
+async def test_team_snapshot_replaces_employees(client, session, monkeypatch):
+    monkeypatch.setattr(get_settings(), "workforce_url", "http://wf")
+    monkeypatch.setattr(get_settings(), "service_token", "tok")
+    with respx.mock:
+        respx.get("http://wf/internal/snapshot").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "employees": [
+                        {
+                            "id": "emp_1",
+                            "skills": ["cashier"],
+                            "attributes": {},
+                            "hourly_cost": 20,
+                            "max_weekly_hours": 40,
+                            "unavailable": ["2026-12-08"],
+                            "preferences": {"wanted_dates": []},
+                        }
+                    ]
+                },
+            )
+        )
+        resp = await client.post(
+            "/v1/sessions",
+            json={"requirement_text": "按团队排班", "team_id": "t1", "template": "call_center"},
+        )
+    assert resp.status_code == 202
+
+
+async def test_workforce_down_returns_503(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "workforce_url", "http://wf")
+    monkeypatch.setattr(get_settings(), "service_token", "tok")
+    with respx.mock:
+        respx.get("http://wf/internal/snapshot").mock(side_effect=httpx.ConnectError("down"))
+        resp = await client.post(
+            "/v1/sessions",
+            json={"requirement_text": "按团队排班", "team_id": "t1", "template": "call_center"},
+        )
+    assert resp.status_code == 503
+    assert resp.json()["code"] == "workforce_unavailable"

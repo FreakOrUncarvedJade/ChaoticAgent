@@ -45,6 +45,7 @@ class StartIn(BaseModel):
     scenario_id: str | None = None
     template: str = "call_center"
     template_id: str | None = None
+    team_id: str | None = Field(default=None, max_length=40)
     time_limit_s: float | None = Field(default=None, gt=0)
     # 启用后从数据服务拉取 Erlang C 需求区间，并按 30 分钟时间片覆盖求解
     demand_curve: bool = False
@@ -247,6 +248,10 @@ async def start_session(body: StartIn, session: SessionDep) -> dict:
         raise ValidationError("使用自定义模板时不能再传 template")
     if body.problem_confirmed and body.problem is None:
         raise ValidationError("problem_confirmed=true 时必须提供 problem")
+    if body.team_id and not (
+        body.template_id or body.problem or "template" in body.model_fields_set
+    ):
+        raise ValidationError("team_id 需要同时提供 template_id、problem 或 template")
     if body.problem is not None and not body.problem_confirmed:
         raise ValidationError("提供 problem 时必须同时设置 problem_confirmed=true")
     if body.problem is not None:
@@ -272,6 +277,14 @@ async def start_session(body: StartIn, session: SessionDep) -> dict:
             arrival_scale=body.arrival_scale,
             preload=preload,
         )
+    if body.team_id:
+        from constraints.dsl.models import Employee
+        from orchestrator.workforce_client import fetch_snapshot
+
+        start, _end = periods.period_bounds(base)
+        snapshot = await fetch_snapshot(body.team_id, start, base.horizon.days)
+        employees = [Employee.model_validate(item) for item in snapshot["employees"]]
+        base = base.model_copy(update={"employees": employees})
     history, history_source = await _resolve_fairness_history(session, body, base)
     if history:
         base = _attach_fairness_history(base, history)
@@ -280,6 +293,7 @@ async def start_session(body: StartIn, session: SessionDep) -> dict:
         id=session_id,
         requirement_text=body.requirement_text,
         scenario_id=body.scenario_id,
+        team_id=body.team_id,
         base_problem=base.model_dump(mode="json"),
         stage="created",
     )
@@ -369,6 +383,7 @@ async def session_detail(session_id: str, session: SessionDep) -> dict:
     period = await session.scalar(select(SchedulePeriod).where(SchedulePeriod.session_id == session_id))
     return {
         "session_id": session_id,
+        "team_id": record.team_id,
         "stage": record.stage,
         "status": job.status if job else None,
         "pending_gate": gate,
