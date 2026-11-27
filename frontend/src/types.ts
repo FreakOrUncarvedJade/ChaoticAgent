@@ -126,6 +126,35 @@ export interface PendingGate {
   locks?: Assignment[];
 }
 
+export interface AssistantMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface AssistantQuestion {
+  id: string;
+  prompt: string;
+  options: string[];
+  allow_free_text: boolean;
+}
+
+export interface AssistantGap {
+  field: string;
+  label: string;
+  blocking: boolean;
+}
+
+export interface AssistantResponse {
+  reply: string;
+  questions: AssistantQuestion[];
+  draft: ScheduleProblemPayload | null;
+  gaps: AssistantGap[];
+  assumptions: string[];
+  ready: boolean;
+  validation: ValidationReport | null;
+  assistant_version: string;
+}
+
 export interface SessionDetail {
   session_id: string;
   stage: string;

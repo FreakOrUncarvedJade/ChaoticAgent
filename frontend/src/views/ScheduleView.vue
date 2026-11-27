@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import AiTemplatePanel from "../components/AiTemplatePanel.vue";
 import ReviewBar from "../components/ReviewBar.vue";
 import ScheduleGrid from "../components/ScheduleGrid.vue";
+import { useAssistantStore } from "../stores/assistant";
 import { useSessionStore } from "../stores/session";
 import { useTemplatesStore } from "../stores/templates";
 import { useToastStore } from "../stores/toast";
@@ -10,8 +12,13 @@ import type { Assignment } from "../types";
 const store = useSessionStore();
 const templates = useTemplatesStore();
 const toast = useToastStore();
+const assist = useAssistantStore();
 const requirement = ref("");
 const selected = ref("builtin:call_center");
+
+watch(selected, () => {
+  if (selected.value !== "ai") assist.reset();
+});
 
 const employees = computed(() => store.employeeIds);
 const dates = computed(() => store.dates);
@@ -58,6 +65,7 @@ onMounted(() => {
       <label>
         排班需求
         <textarea
+          v-if="selected !== 'ai'"
           v-model="requirement"
           rows="3"
           placeholder="例如：客服中心下周每天需要早中晚三班，每人每周不超过 5 天，尽量均衡……"
@@ -71,6 +79,9 @@ onMounted(() => {
             <option value="builtin:hospital">医院</option>
             <option value="builtin:chain_store">连锁门店</option>
           </optgroup>
+          <optgroup label="AI">
+            <option value="ai">AI 对话生成</option>
+          </optgroup>
           <optgroup label="自定义模板">
             <option v-if="!customTemplates.length" disabled value="">暂无自定义模板</option>
             <option v-for="item in customTemplates" :key="item.id" :value="`custom:${item.id}`">
@@ -81,7 +92,12 @@ onMounted(() => {
         <router-link to="/templates" class="manage-link">管理模板 →</router-link>
       </label>
       <div class="actions">
-        <button type="submit" class="btn-start" :disabled="store.starting || !requirement.trim()">
+        <button
+          v-if="selected !== 'ai'"
+          type="submit"
+          class="btn-start"
+          :disabled="store.starting || !requirement.trim()"
+        >
           {{ store.starting ? "排班中…" : "开始排班" }}
         </button>
         <button type="button" class="btn-cancel" :disabled="!store.sessionId" @click="store.cancel()">
@@ -89,6 +105,8 @@ onMounted(() => {
         </button>
       </div>
     </form>
+
+    <AiTemplatePanel v-if="selected === 'ai'" />
 
     <p v-if="store.error" class="error">{{ store.error }}</p>
     <p v-if="store.streamError" class="warn">{{ store.streamError }}</p>

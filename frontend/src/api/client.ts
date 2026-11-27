@@ -1,5 +1,6 @@
 import type {
   Assignment,
+  AssistantResponse,
   ScheduleProblemPayload,
   SessionDetail,
   TemplateDetail,
@@ -59,6 +60,8 @@ export function startSession(body: {
   scenario_id?: string;
   template?: string;
   template_id?: string;
+  problem?: ScheduleProblemPayload;
+  problem_confirmed?: boolean;
 }) {
   return request<{ session_id: string; job_id: string }>("/v1/sessions", {
     method: "POST",
@@ -196,5 +199,16 @@ export function validateTemplate(payload: ScheduleProblemPayload) {
   return request<ValidationReport>("/v1/templates/validate", {
     method: "POST",
     body: JSON.stringify({ payload }),
+  });
+}
+
+export function assistantNext(body: {
+  messages: { role: "user" | "assistant"; content: string }[];
+  draft: ScheduleProblemPayload | null;
+  base_template?: string;
+}) {
+  return request<AssistantResponse>("/v1/templates/assistant/next", {
+    method: "POST",
+    body: JSON.stringify(body),
   });
 }

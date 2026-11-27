@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
 import * as api from "../api/client";
-import type { Assignment, PendingGate, SessionDetail } from "../types";
+import type { Assignment, PendingGate, ScheduleProblemPayload, SessionDetail } from "../types";
 import {
   applyMove as moveOverrides,
   cellKey,
@@ -150,7 +150,12 @@ export const useSessionStore = defineStore("session", () => {
 
   async function start(
     requirementText: string,
-    opts: { template?: string; template_id?: string } = { template: "call_center" },
+    opts: {
+      template?: string;
+      template_id?: string;
+      problem?: ScheduleProblemPayload;
+      problem_confirmed?: boolean;
+    } = { template: "call_center" },
   ): Promise<void> {
     stop();
     sid.value = null;
