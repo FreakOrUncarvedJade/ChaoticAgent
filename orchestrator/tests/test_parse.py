@@ -310,3 +310,69 @@ async def test_weekly_hours_unchanged_within_one_week():
     outcome = await parse_requirement("每人每周最多 40 小时", base, llm)
     hours = next(c for c in outcome.problem.constraints if c.type == "max_weekly_hours")
     assert hours.params["hours"] == 40
+
+
+async def test_prompt_includes_dimension_key_values():
+    base = load_template("call_center")
+    base = base.model_copy(
+        update={
+            "shifts": [
+                shift.model_copy(update={"requirements": {"门店": "A"}})
+                if shift.id == "morning"
+                else shift
+                for shift in base.shifts
+            ],
+            "employees": [
+                employee.model_copy(update={"attributes": {"门店": "A"}})
+                if employee.id == "E01"
+                else employee
+                for employee in base.employees
+            ],
+        }
+    )
+    llm = MockLlm({"constraints": [{"type": "coverage", "level": "hard"}]})
+    await parse_requirement("只排门店 A 的人", base, llm)
+    system, user = llm.calls[0]
+    assert "attribute_match" in system
+    assert "班次维度要求：morning: 门店=A" in user
+    assert "员工维度属性：E01: 门店=A" in user
+
+
+async def test_prompt_marks_missing_dimensions_as_none():
+    base = load_template("call_center")
+    llm = MockLlm({"constraints": [{"type": "coverage", "level": "hard"}]})
+    await parse_requirement("正常排班", base, llm)
+    user = llm.calls[0][1]
+    assert "班次维度要求：无" in user
+    assert "员工维度属性：无" in user
+
+
+async def test_attribute_match_constraint_from_llm_is_kept():
+    base = load_template("call_center")
+    llm = MockLlm(
+        {
+            "constraints": [
+                {"type": "coverage", "level": "hard"},
+                {"type": "attribute_match", "level": "hard", "params": {}},
+            ]
+        }
+    )
+    outcome = await parse_requirement("只安排门店 A 的人", base, llm)
+    attribute = next(c for c in outcome.problem.constraints if c.type == "attribute_match")
+    assert attribute.level == "hard"
+
+
+async def test_attribute_match_soft_wording_becomes_soft():
+    base = load_template("call_center")
+    llm = MockLlm(
+        {
+            "constraints": [
+                {"type": "coverage", "level": "hard"},
+                {"type": "attribute_match", "level": "hard", "params": {}, "weight": 1},
+            ]
+        }
+    )
+    outcome = await parse_requirement("尽量安排门店 A 的人", base, llm)
+    attribute = next(c for c in outcome.problem.constraints if c.type == "attribute_match")
+    assert attribute.level == "soft"
+    assert attribute.weight >= 5

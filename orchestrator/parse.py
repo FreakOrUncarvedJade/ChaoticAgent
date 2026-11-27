@@ -321,10 +321,35 @@ def _merge_constraints(patched: list, base: list) -> list:
     return [*kept, *patched, *injected]
 
 
+def _dimension_context(problem: ScheduleProblem) -> tuple[str, str]:
+    """把班次维度要求与员工维度属性压成提示词可读的一行摘要。"""
+    shift_requirements = (
+        "；".join(
+            f"{shift.id}: " + ", ".join(f"{key}={value}" for key, value in shift.requirements.items())
+            for shift in problem.shifts
+            if shift.requirements
+        )
+        or "无"
+    )
+    employee_attributes = (
+        "；".join(
+            f"{employee.id}: "
+            + ", ".join(f"{key}={value}" for key, value in employee.attributes.items())
+            for employee in problem.employees
+            if employee.attributes
+        )
+        or "无"
+    )
+    return shift_requirements, employee_attributes
+
+
 async def parse_requirement(text: str, base: ScheduleProblem, llm: LlmClient) -> ParseOutcome:
+    shift_requirements, employee_attributes = _dimension_context(base)
     prompt = _PARSE_USER.text.format(
         shift_ids=[s.id for s in base.shifts],
         employee_ids=[e.id for e in base.employees],
+        shift_requirements=shift_requirements,
+        employee_attributes=employee_attributes,
         requirement=text,
     )
     fallback_used = False
