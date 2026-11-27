@@ -67,6 +67,7 @@ async function onSubmit(payload: { decision: "approve" | "reject"; comment?: str
 
 async function onPublish(): Promise<void> {
   if (!store.sessionId || publishing.value) return;
+  if (!window.confirm("发布后将通知员工，确认发布？")) return;
   publishing.value = true;
   try {
     await publishSession(store.sessionId);

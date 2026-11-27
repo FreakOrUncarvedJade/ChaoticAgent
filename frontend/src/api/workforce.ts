@@ -21,6 +21,7 @@ const WORKFORCE_ERROR_MESSAGES: Record<string, string> = {
   invalid_time: "时间格式或时段无效",
   employee_not_in_team: "员工不属于该团队",
   empty_schedule: "班表为空，无法发布",
+  decline_reason_required: "拒绝原因至少 4 个字",
 };
 
 const WORKFORCE_VALIDATION_MESSAGE = "输入有误，请检查表单";

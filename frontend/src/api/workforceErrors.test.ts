@@ -16,6 +16,7 @@ describe("humanizeWorkforceError", () => {
     expect(humanizeWorkforceError("invalid_time")).toBe("时间格式或时段无效");
     expect(humanizeWorkforceError("employee_not_in_team")).toBe("员工不属于该团队");
     expect(humanizeWorkforceError("empty_schedule")).toBe("班表为空，无法发布");
+    expect(humanizeWorkforceError("decline_reason_required")).toBe("拒绝原因至少 4 个字");
   });
 
   it("maps a FastAPI 422 array detail to a form hint", () => {
