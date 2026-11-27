@@ -5,6 +5,7 @@ from httpx import ASGITransport
 
 from common.config import get_settings
 from common.db import get_session as db_dep
+from common.models import ScheduleSession
 from orchestrator.service import app
 
 
@@ -35,7 +36,7 @@ async def test_team_snapshot_replaces_employees(client, session, monkeypatch):
                             "hourly_cost": 20,
                             "max_weekly_hours": 40,
                             "unavailable": ["2026-12-08"],
-                            "preferences": {"wanted_dates": []},
+                            "preferences": {"wanted_dates": ["2026-12-09"]},
                         }
                     ]
                 },
@@ -46,6 +47,22 @@ async def test_team_snapshot_replaces_employees(client, session, monkeypatch):
             json={"requirement_text": "按团队排班", "team_id": "t1", "template": "call_center"},
         )
     assert resp.status_code == 202
+    record = await session.get(ScheduleSession, resp.json()["session_id"])
+    assert record is not None
+    employees = record.base_problem["employees"]
+    # 模板 roster 已被团队快照整体替换：只剩 mock 返回的一名员工
+    assert [item["id"] for item in employees] == ["emp_1"]
+    assert employees[0]["unavailable"] == ["2026-12-08"]
+    assert employees[0]["preferences"]["wanted_dates"] == ["2026-12-09"]
+
+
+async def test_team_without_template_identity_is_rejected(client):
+    resp = await client.post(
+        "/v1/sessions",
+        json={"requirement_text": "按团队排班", "team_id": "t1"},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "validation_error"
 
 
 async def test_workforce_down_returns_503(client, monkeypatch):
