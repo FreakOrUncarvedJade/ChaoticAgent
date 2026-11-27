@@ -64,7 +64,14 @@ def _covers(employee, shift) -> bool:
     return all(employee.attributes.get(key) == value for key, value in shift.requirements.items())
 
 
-def detect_gaps(problem: ScheduleProblem | None) -> list[AssistantGap]:
+def _capacity_stats(problem: ScheduleProblem, report: dict | None) -> tuple[float, float]:
+    stats = (report or {}).get("stats")
+    if not stats:
+        stats = validate_problem(problem).model_dump(mode="json").get("stats") or {}
+    return float(stats.get("total_demand_hours", 0)), float(stats.get("total_capacity_hours", 0))
+
+
+def detect_gaps(problem: ScheduleProblem | None, report: dict | None = None) -> list[AssistantGap]:
     if problem is None:
         return [
             AssistantGap(field="horizon", label="排班周期", blocking=True),
@@ -86,12 +93,7 @@ def detect_gaps(problem: ScheduleProblem | None) -> list[AssistantGap]:
             gaps.append(
                 AssistantGap(field=f"coverage:{shift.id}", label=f"班次 {shift.id} 无人满足技能/维度", blocking=True)
             )
-    demand_hours = sum(
-        problem.hours_of(shift.id) * problem.demand_for(shift, day)
-        for shift in problem.shifts
-        for day in problem.dates()
-    )
-    capacity = sum(employee.max_weekly_hours for employee in problem.employees)
+    demand_hours, capacity = _capacity_stats(problem, report)
     if problem.employees and demand_hours > capacity:
         gaps.append(AssistantGap(field="capacity", label="总工时超过人员容量", blocking=False))
     return gaps
@@ -174,16 +176,18 @@ async def run_assistant(request: AssistantRequest, llm: LlmClient) -> AssistantR
     report, problem = _draft_report(request.draft)
     if request.draft is not None and report is not None and not report["ok"] and problem is None:
         raise ValidationError("模板草稿结构不合法", details=report)
-    gaps = detect_gaps(problem)
+    gaps = detect_gaps(problem, report)
     user = _prompt(request, gaps, report)
     turn = await llm.complete_json(
         system=_SYSTEM.text, user=user, schema=AssistantTurn, temperature=0.2
     )
-    draft = turn.draft if turn.draft is not None else request.draft
+    turn_draft = turn.draft
+    draft = turn_draft if turn_draft is not None else request.draft
     report, problem = _draft_report(draft)
-    if draft is not None and report is not None and not report["ok"]:
+    if turn_draft is not None and report is not None and not report["ok"]:
         repair = (
-            f"{user}\n\n你上一次的输出未通过校验，请修复后重新输出完整 JSON。\n"
+            f"{user}\n\n你上一次的草稿：{json.dumps(turn_draft, ensure_ascii=False)}\n"
+            f"你上一次的输出未通过校验，请修复后重新输出完整 JSON。\n"
             f"校验错误：{json.dumps(report, ensure_ascii=False)}"
         )
         turn = await llm.complete_json(
@@ -193,7 +197,7 @@ async def run_assistant(request: AssistantRequest, llm: LlmClient) -> AssistantR
         report, problem = _draft_report(draft)
         if draft is None or report is None or not report["ok"]:
             raise ValidationError("AI 生成的模板仍不合法，请改为手动编辑", details=report)
-    gaps = detect_gaps(problem)
+    gaps = detect_gaps(problem, report)
     ready = (
         problem is not None
         and report is not None
