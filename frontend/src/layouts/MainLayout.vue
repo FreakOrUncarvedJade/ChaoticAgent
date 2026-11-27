@@ -66,7 +66,7 @@ async function onLogout(): Promise<void> {
         </router-link>
       </nav>
       <div class="tools">
-        <NotificationBell v-if="wf.role === 'employee'" />
+        <NotificationBell />
         <button type="button" class="btn" @click="theme.cycle()">主题：{{ theme.label }}</button>
         <span class="user">{{ auth.user?.username }}</span>
         <button type="button" class="btn" @click="onLogout">退出</button>

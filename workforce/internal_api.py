@@ -1,3 +1,4 @@
+import hmac
 import logging
 from datetime import date, timedelta
 from typing import Annotated
@@ -8,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from workforce.config import get_workforce_settings
 from workforce.db import get_session
-from workforce.models import Availability, Employee
+from workforce.models import Availability, Employee, Team
 
 router = APIRouter(prefix="/internal", tags=["workforce-internal"])
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
@@ -21,7 +22,7 @@ async def require_service_token(
     expected = get_workforce_settings().service_token
     if not expected:
         raise HTTPException(status_code=503, detail="service_token_not_configured")
-    if token != expected:
+    if not hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8")):
         raise HTTPException(status_code=401, detail="service_token_invalid")
 
 
@@ -33,6 +34,11 @@ async def snapshot(
     days: int = Query(default=7, ge=1, le=56),
 ) -> dict:
     """Serve the scheduling roster snapshot: employees plus absence/preference dates."""
+    team = await session.get(Team, team_id)
+    if team is not None and not team.active:
+        # 停用团队不参与排班：返回空名单，由 orchestrator 以 422 显式暴露。
+        logger.warning("snapshot requested for inactive team team_id=%s", team_id)
+        return {"team_id": team_id, "employees": []}
     end = start + timedelta(days=days - 1)
     employees = (
         await session.scalars(

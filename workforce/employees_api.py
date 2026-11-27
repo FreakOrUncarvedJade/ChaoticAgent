@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.ids import new_id
+from workforce.audit import record_audit
 from workforce.auth import Identity, get_identity, require_team_manager
 from workforce.clients import create_user
 from workforce.db import get_session
@@ -123,6 +124,18 @@ async def invite_employee(
         raise HTTPException(status_code=409, detail="account_exists")
     account = await create_user(row.employee_no)
     row.user_id = account["user_id"]
+    record_audit(
+        session,
+        actor_user_id=identity.user_id,
+        action="employee.invite",
+        entity="employee",
+        entity_id=row.id,
+        detail={
+            "team_id": row.team_id,
+            "user_id": account["user_id"],
+            "username": account["username"],
+        },
+    )
     await session.commit()
     return {
         "user_id": account["user_id"],

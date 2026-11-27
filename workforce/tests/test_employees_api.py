@@ -1,12 +1,13 @@
 import httpx
 import pytest
 from httpx import ASGITransport
+from sqlalchemy import select
 
 from workforce import employees_api
 from workforce.auth import Identity, get_identity
 from workforce.db import get_session as db_dep
 from workforce.main import app
-from workforce.models import Employee
+from workforce.models import AuditLog, Employee
 
 ADMIN = Identity("usr_admin", "admin", True)
 
@@ -52,6 +53,10 @@ async def test_create_employee_and_invite(client, session):
     assert invited.json()["temporary_password"] == "TempPass123456"
     row = await session.get(Employee, employee_id)
     assert row.user_id == "usr_emp1"
+    audits = (await session.scalars(select(AuditLog))).all()
+    assert [(item.action, item.entity_id) for item in audits] == [
+        ("employee.invite", employee_id)
+    ]
 
 
 async def test_duplicate_employee_no_conflicts(client):

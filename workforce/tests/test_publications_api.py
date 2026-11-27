@@ -13,6 +13,7 @@ from workforce.db import get_session as db_dep
 from workforce.main import app
 from workforce.models import (
     Assignment,
+    AuditLog,
     Confirmation,
     Employee,
     Notification,
@@ -92,6 +93,10 @@ async def test_publish_is_idempotent_and_notifies_accounts(client, session):
     notifications = (await session.scalars(select(Notification))).all()
     assert len(notifications) == 1
     assert notifications[0].user_id == "u1"
+    audits = (await session.scalars(select(AuditLog))).all()
+    assert [(row.action, row.entity_id) for row in audits] == [
+        ("publication.publish", first.json()["publication_id"])
+    ]
 
 
 async def test_new_version_supersedes_old_and_inherits_confirmed(client, session):
@@ -351,3 +356,58 @@ async def test_admin_lists_any_team_publications(client, session):
     resp = await client.get("/workforce/api/publications", params={"team_id": "t2"})
     assert resp.status_code == 200
     assert [item["id"] for item in resp.json()["items"]] == ["pub_t2"]
+
+
+async def test_publication_detail_lists_assignments_and_confirmations(
+    client, session, as_identity
+):
+    await _seed(session)
+    created = await client.post("/internal/publications", json=_body("ses_1"), headers=TOKEN)
+    publication_id = created.json()["publication_id"]
+    session.add(TeamManager(team_id="t1", user_id="mgr_1"))
+    await session.commit()
+    as_identity(Identity("mgr_1", "mgr_1", False))
+
+    resp = await client.get(f"/workforce/api/publications/{publication_id}")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body["assignments"]) == 2
+    assert {item["employee_name"] for item in body["assignments"]} == {"张三", "李四"}
+    assert {item["status"] for item in body["confirmations"]} == {"pending"}
+
+
+async def test_publication_detail_hides_other_teams(client, session, as_identity):
+    await _seed(session)
+    created = await client.post("/internal/publications", json=_body("ses_1"), headers=TOKEN)
+    publication_id = created.json()["publication_id"]
+    as_identity(Identity("emp_1", "E1", False))
+    resp = await client.get(f"/workforce/api/publications/{publication_id}")
+    assert resp.status_code == 404
+
+    as_identity(Identity("usr_admin", "admin", True))
+    assert (await client.get("/workforce/api/publications/pub_missing")).status_code == 404
+
+
+async def test_new_version_resets_removed_employee_and_notifies(client, session):
+    await _seed(session)
+    removed = await session.get(Employee, "emp_2")
+    removed.user_id = "u2"
+    await session.commit()
+    first = await client.post("/internal/publications", json=_body("ses_1"), headers=TOKEN)
+    assert first.status_code == 201
+
+    remaining = [{"employee_id": "emp_1", "date": "2026-12-07", "shift_id": "morning"}]
+    second = await client.post(
+        "/internal/publications", json=_body_for(remaining, "ses_2"), headers=TOKEN
+    )
+    assert second.status_code == 201
+    second_id = second.json()["publication_id"]
+
+    removed_confirmation = await session.get(
+        Confirmation, {"publication_id": second_id, "employee_id": "emp_2"}
+    )
+    assert removed_confirmation.status == "pending"
+    notes = (
+        await session.scalars(select(Notification).where(Notification.user_id == "u2"))
+    ).all()
+    assert "班表已更新" in [row.title for row in notes]

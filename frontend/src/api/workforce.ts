@@ -22,6 +22,7 @@ const WORKFORCE_ERROR_MESSAGES: Record<string, string> = {
   employee_not_in_team: "员工不属于该团队",
   empty_schedule: "班表为空，无法发布",
   decline_reason_required: "拒绝原因至少 4 个字",
+  password_change_required: "请先修改初始密码",
 };
 
 const WORKFORCE_VALIDATION_MESSAGE = "输入有误，请检查表单";
@@ -156,13 +157,68 @@ export function createAvailability(body: {
 
 export interface Publication {
   id: string;
+  team_id: string;
+  session_id: string;
   version: number;
   period_start: string;
   days: number;
+  status: "published" | "superseded";
+  published_at: string | null;
+}
+
+export interface PublicationDetail extends Publication {
+  assignments: {
+    id: string;
+    employee_id: string;
+    employee_no: string;
+    employee_name: string;
+    date: string;
+    shift_id: string;
+    start_time: string;
+    end_time: string;
+  }[];
+  confirmations: {
+    employee_id: string;
+    employee_name: string;
+    status: "pending" | "confirmed" | "declined";
+    reason: string;
+    responded_at: string | null;
+  }[];
+}
+
+export function listPublications(teamId: string) {
+  return request<{ items: Publication[] }>(
+    `/publications?team_id=${encodeURIComponent(teamId)}`,
+  );
+}
+
+export function getPublication(publicationId: string) {
+  return request<PublicationDetail>(`/publications/${encodeURIComponent(publicationId)}`);
+}
+
+export interface NotificationItem {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  link: string;
+  read: boolean;
+  created_at: string;
+}
+
+export function listNotifications() {
+  return request<{ items: NotificationItem[]; unread: number }>("/notifications");
+}
+
+export function markNotificationRead(notificationId: string) {
+  return request<{ id: string; read: boolean }>(
+    `/notifications/${encodeURIComponent(notificationId)}/read`,
+    { method: "POST" },
+  );
 }
 
 export interface MySchedule {
-  publication: Publication | null;
+  publication: Pick<Publication, "id" | "version" | "period_start" | "days"> | null;
   assignments: {
     id: string;
     date: string;

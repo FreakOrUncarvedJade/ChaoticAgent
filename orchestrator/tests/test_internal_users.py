@@ -41,6 +41,16 @@ async def test_unconfigured_service_token_fails_closed(client):
     assert resp.json()["code"] == "service_token_not_configured"
 
 
+async def test_one_char_username_is_accepted(client):
+    resp = await client.post(
+        "/v1/internal/users",
+        json={"username": "E1"},
+        headers={"X-SSA-Service-Token": "test-token"},
+    )
+    assert resp.status_code == 201
+    assert resp.json()["username"] == "E1"
+
+
 async def test_create_employee_user_returns_temp_password_once(client, session):
     resp = await client.post(
         "/v1/internal/users",

@@ -14,11 +14,14 @@ from workforce import (
     publications_api,
     teams_api,
 )
+from workforce.config import get_workforce_settings
 from workforce.db import init_db, make_engine
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    if not get_workforce_settings().orchestrator_url:
+        raise RuntimeError("SSA_ORCHESTRATOR_URL is required to start workforce")
     engine = make_engine()
     await init_db(engine)
     yield

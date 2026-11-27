@@ -15,6 +15,7 @@ class Identity:
     user_id: str
     username: str
     is_admin: bool
+    must_change_password: bool = False
 
 
 async def get_identity(request: Request) -> Identity:
@@ -34,6 +35,10 @@ async def get_identity(request: Request) -> Identity:
     if resp.status_code >= 400:
         raise HTTPException(status_code=502, detail="auth_upstream_error")
     data = resp.json()
+    must_change_password = bool(data.get("must_change_password"))
+    if must_change_password:
+        # 强制改密期间除改密接口外一律拒绝；workforce 不能只依赖前端守卫。
+        raise HTTPException(status_code=403, detail="password_change_required")
     return Identity(
         user_id=str(data["id"]),
         username=str(data["username"]),

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { respondConfirmation } from "./workforce";
+import { getPublication, markNotificationRead, respondConfirmation } from "./workforce";
 
 describe("respondConfirmation", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -24,5 +24,39 @@ describe("respondConfirmation", () => {
       action: "decline",
       reason: "时间冲突",
     });
+  });
+});
+
+describe("workforce manager endpoints", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function stub(payload: unknown) {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("loads a publication detail by id", async () => {
+    const fetchMock = stub({ id: "pub_1", assignments: [], confirmations: [] });
+
+    await getPublication("pub_1");
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/workforce-api/publications/pub_1");
+  });
+
+  it("marks a notification as read", async () => {
+    const fetchMock = stub({ id: "ntf_1", read: true });
+
+    await markNotificationRead("ntf_1");
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/workforce-api/notifications/ntf_1/read");
+    expect(init?.method).toBe("POST");
   });
 });

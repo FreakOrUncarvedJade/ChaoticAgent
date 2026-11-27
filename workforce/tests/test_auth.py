@@ -39,6 +39,30 @@ async def test_get_identity_maps_401_to_401(monkeypatch):
     assert err.value.status_code == 401
 
 
+async def test_identity_blocks_must_change_password(monkeypatch):
+    from fastapi import HTTPException
+
+    from workforce import auth
+
+    monkeypatch.setattr(auth.get_workforce_settings(), "orchestrator_url", "http://orch")
+    with respx.mock:
+        respx.get("http://orch/v1/auth/me").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "id": "usr_1",
+                    "username": "u1",
+                    "is_admin": False,
+                    "must_change_password": True,
+                },
+            )
+        )
+        with pytest.raises(HTTPException) as err:
+            await get_identity(_request("tok"))
+    assert err.value.status_code == 403
+    assert err.value.detail == "password_change_required"
+
+
 async def test_require_team_manager_rejects_outsider(session):
     session.add(Team(id="team_1", name="A店"))
     session.add(TeamManager(team_id="team_1", user_id="usr_1"))

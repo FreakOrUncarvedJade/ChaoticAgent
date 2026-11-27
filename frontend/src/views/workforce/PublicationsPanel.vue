@@ -1,0 +1,175 @@
+<script setup lang="ts">
+import { computed, ref, watch } from "vue";
+import * as api from "../../api/workforce";
+
+const props = defineProps<{ teamId: string }>();
+
+const publications = ref<api.Publication[]>([]);
+const selectedId = ref("");
+const detail = ref<api.PublicationDetail | null>(null);
+const loading = ref(false);
+const error = ref("");
+let requestToken = 0;
+
+const statusLabels: Record<string, string> = {
+  pending: "待确认",
+  confirmed: "已确认",
+  declined: "已拒绝",
+};
+
+const selected = computed(
+  () => publications.value.find((item) => item.id === selectedId.value) ?? null,
+);
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : "加载失败";
+}
+
+async function loadDetail(publicationId: string): Promise<void> {
+  if (!publicationId) {
+    detail.value = null;
+    return;
+  }
+  detail.value = await api.getPublication(publicationId);
+}
+
+async function load(): Promise<void> {
+  const token = ++requestToken;
+  error.value = "";
+  if (!props.teamId) {
+    publications.value = [];
+    selectedId.value = "";
+    detail.value = null;
+    return;
+  }
+  loading.value = true;
+  try {
+    const data = await api.listPublications(props.teamId);
+    if (token !== requestToken) return;
+    publications.value = data.items;
+    if (!publications.value.some((item) => item.id === selectedId.value)) {
+      selectedId.value = publications.value[0]?.id ?? "";
+    }
+    await loadDetail(selectedId.value);
+  } catch (e) {
+    if (token === requestToken) {
+      publications.value = [];
+      selectedId.value = "";
+      detail.value = null;
+      error.value = message(e);
+    }
+  } finally {
+    if (token === requestToken) loading.value = false;
+  }
+}
+
+async function onSelect(event: Event): Promise<void> {
+  selectedId.value = (event.target as HTMLSelectElement).value;
+  error.value = "";
+  try {
+    await loadDetail(selectedId.value);
+  } catch (e) {
+    error.value = message(e);
+  }
+}
+
+watch(
+  () => props.teamId,
+  () => {
+    void load();
+  },
+  { immediate: true },
+);
+</script>
+
+<template>
+  <section class="publications card">
+    <div class="head">
+      <label class="field">
+        发布记录
+        <select class="input" :value="selectedId" :disabled="!publications.length" @change="onSelect">
+          <option v-if="!publications.length" value="">暂无已发布班表</option>
+          <option v-for="item in publications" :key="item.id" :value="item.id">
+            v{{ item.version }} · {{ item.period_start }} · {{ item.days }} 天
+            {{ item.status === "superseded" ? "（已替换）" : "" }}
+          </option>
+        </select>
+      </label>
+      <button type="button" class="btn" :disabled="loading" @click="load">
+        {{ loading ? "刷新中…" : "刷新" }}
+      </button>
+    </div>
+
+    <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+
+    <template v-if="detail">
+      <p class="hint">
+        周期 {{ detail.period_start }} 起 {{ detail.days }} 天，共
+        {{ detail.assignments.length }} 个班次，状态：
+        {{ detail.status === "superseded" ? "已替换" : "已发布" }}
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>员工</th>
+              <th>日期</th>
+              <th>班次</th>
+              <th>时间</th>
+              <th>确认状态</th>
+              <th>备注</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="item in detail.assignments" :key="item.id">
+              <td>{{ item.employee_name || item.employee_no || item.employee_id }}</td>
+              <td>{{ item.date }}</td>
+              <td>{{ item.shift_id }}</td>
+              <td>{{ item.start_time }}–{{ item.end_time }}</td>
+              <td>
+                <span
+                  v-for="row in detail.confirmations.filter(
+                    (value) => value.employee_id === item.employee_id,
+                  )"
+                  :key="row.employee_id"
+                  class="badge"
+                  :class="row.status"
+                >
+                  {{ statusLabels[row.status] ?? row.status }}
+                </span>
+              </td>
+              <td>
+                {{
+                  detail.confirmations.find((value) => value.employee_id === item.employee_id)
+                    ?.reason || "—"
+                }}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </template>
+    <p v-else-if="!loading && !error" class="hint">当前团队还没有发布过班表。</p>
+  </section>
+</template>
+
+<style scoped>
+.publications { display: flex; flex-direction: column; gap: 12px; }
+.head { display: flex; align-items: flex-end; gap: 12px; }
+.head .field { flex: 1; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th,
+td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+th { color: var(--muted); font-weight: 600; }
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--surface-2, #f1f5f9);
+}
+.badge.confirmed { color: #15803d; background: #dcfce7; }
+.badge.declined { color: #b91c1c; background: #fee2e2; }
+.badge.pending { color: #b45309; background: #fef3c7; }
+</style>

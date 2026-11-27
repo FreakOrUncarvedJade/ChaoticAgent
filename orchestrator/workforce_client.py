@@ -3,9 +3,10 @@ import json
 from datetime import date
 
 import httpx
+from fastapi import HTTPException
 
 from common.config import get_settings
-from common.errors import UpstreamError, ValidationError
+from common.errors import NotFoundError, UpstreamError, ValidationError
 
 
 class WorkforceUnavailable(UpstreamError):
@@ -40,6 +41,34 @@ async def fetch_snapshot(team_id: str, start: date, days: int) -> dict:
     if not data.get("employees"):
         raise ValidationError("团队没有可排班员工", details={"team_id": team_id})
     return data
+
+
+async def assert_team_access(team_id: str, cookie: str) -> None:
+    """Verify the caller is an admin or a manager of this team via the workforce profile."""
+    settings = get_settings()
+    if not settings.workforce_url:
+        raise WorkforceUnavailable(
+            "workforce 服务未配置", details={"code": "workforce_not_configured"}
+        )
+    try:
+        async with httpx.AsyncClient(
+            timeout=5.0, cookies={"ssa_session": cookie}
+        ) as client:
+            resp = await client.get(f"{settings.workforce_url}/workforce/api/me/profile")
+    except httpx.HTTPError as exc:
+        raise WorkforceUnavailable("workforce 服务不可用") from exc
+    if resp.status_code == 401:
+        raise HTTPException(status_code=401, detail="not authenticated")
+    if resp.status_code >= 400:
+        raise WorkforceUnavailable(
+            "workforce 身份校验失败", details={"status": resp.status_code}
+        )
+    data = resp.json()
+    if data.get("role") == "admin":
+        return
+    if any(team.get("id") == team_id for team in data.get("teams") or []):
+        return
+    raise NotFoundError("团队不存在或无权访问", details={"team_id": team_id})
 
 
 def result_hash(session_id: str, solution: dict) -> str:

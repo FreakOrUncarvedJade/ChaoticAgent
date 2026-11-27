@@ -21,7 +21,7 @@ from common.errors import ConflictError, NotFoundError, SsaError, UpstreamError,
 from common.ids import new_id
 from common.jobs import TERMINAL, create_job, get_job, request_cancel
 from common.logging import setup_logging
-from common.models import SchedulePeriod, ScheduleSession, ScheduleTemplate
+from common.models import SchedulePeriod, ScheduleSession, ScheduleTemplate, User
 from constraints.dsl.models import Constraint, DemandInterval, ScheduleProblem
 from constraints.dsl.templates import load_template
 from orchestrator import assistant_api, auth, internal_api, periods, reviews, settings_api, template_api
@@ -31,7 +31,11 @@ from orchestrator.llm_runtime import DbLlm
 from orchestrator.pipeline import Deps
 from orchestrator.state import initial_state
 from orchestrator.worker import worker_loop
-from orchestrator.workforce_client import publish_publication, result_hash
+from orchestrator.workforce_client import (
+    assert_team_access,
+    publish_publication,
+    result_hash,
+)
 
 setup_logging()
 
@@ -440,12 +444,18 @@ async def cancel_session(session_id: str, session: SessionDep) -> dict:
 
 
 @app.post("/v1/sessions/{session_id}/publish")
-async def publish_session(session_id: str, session: SessionDep) -> dict:
+async def publish_session(
+    session_id: str,
+    request: Request,
+    session: SessionDep,
+    user: Annotated[User, Depends(auth.current_user)],
+) -> dict:
     record = await session.get(ScheduleSession, session_id)
     if record is None:
         raise NotFoundError("会话不存在", details={"session_id": session_id})
     if record.team_id is None:
         raise ValidationError("该会话不是团队排班，不能发布")
+    await assert_team_access(record.team_id, request.cookies.get("ssa_session", ""))
     if record.stage != "published":
         raise ConflictError("排班尚未完成或未通过审核")
     job = await get_job(session, record.latest_job_id) if record.latest_job_id else None
@@ -466,7 +476,7 @@ async def publish_session(session_id: str, session: SessionDep) -> dict:
         "problem": problem,
         "solution": solution,
         "result_hash": result_hash(session_id, solution),
-        "published_by": "ssa",
+        "published_by": user.id,
     }
     return await publish_publication(body)
 

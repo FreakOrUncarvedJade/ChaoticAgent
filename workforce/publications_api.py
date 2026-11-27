@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.errors import ConflictError, ValidationError
 from common.ids import new_id
+from workforce.audit import record_audit
 from workforce.auth import Identity, get_identity, require_team_manager
 from workforce.db import get_session
 from workforce.internal_api import require_service_token
@@ -301,6 +302,48 @@ async def publish(body: PublishIn, session: SessionDep, response: Response) -> d
                         link="/me",
                     )
                 )
+        # 上一版有班次、新版没有的员工同样属于“受影响员工”：重置为 pending 并通知。
+        for employee_id in sorted(set(previous_assignments) - set(new_assignments)):
+            employee = employees_by_id.get(employee_id)
+            if employee is None:
+                continue
+            session.add(
+                Confirmation(
+                    publication_id=publication.id,
+                    employee_id=employee_id,
+                    status="pending",
+                )
+            )
+            if employee.user_id:
+                session.add(
+                    Notification(
+                        id=new_id("ntf_"),
+                        user_id=employee.user_id,
+                        type="publication",
+                        title="班表已更新",
+                        body=(
+                            f"{body.period_start.isoformat()} 起 {body.days} 天班表已发布，"
+                            "你本周期暂无班次。"
+                        ),
+                        link="/me",
+                    )
+                )
+        record_audit(
+            session,
+            actor_user_id=body.published_by or "orchestrator",
+            action="publication.publish",
+            entity="publication",
+            entity_id=publication.id,
+            detail={
+                "team_id": body.team_id,
+                "session_id": body.session_id,
+                "version": version,
+                "period_start": body.period_start.isoformat(),
+                "days": body.days,
+                "assigned_employees": len(new_assignments),
+                "removed_employees": len(set(previous_assignments) - set(new_assignments)),
+            },
+        )
         await session.commit()
     except IntegrityError:
         # flush/commit 阶段并发同 hash 冲突：回滚后按 hash 重查并给出确定语义。
@@ -334,6 +377,68 @@ async def list_publications(
         )
     ).all()
     return {"items": [_payload(row) for row in rows]}
+
+
+@router.get("/workforce/api/publications/{publication_id}")
+async def publication_detail(
+    publication_id: str, session: SessionDep, identity: IdentityDep
+) -> dict:
+    publication = await session.get(Publication, publication_id)
+    if publication is None:
+        raise HTTPException(status_code=404, detail="not_found")
+    await require_team_manager(session, identity, publication.team_id)
+    assignments = (
+        await session.scalars(
+            select(Assignment).where(Assignment.publication_id == publication_id)
+            .order_by(Assignment.date, Assignment.start_time)
+        )
+    ).all()
+    confirmations = (
+        await session.scalars(
+            select(Confirmation).where(Confirmation.publication_id == publication_id)
+        )
+    ).all()
+    employee_ids = {row.employee_id for row in assignments} | {
+        row.employee_id for row in confirmations
+    }
+    employees = {
+        row.id: row
+        for row in (
+            await session.scalars(select(Employee).where(Employee.id.in_(employee_ids)))
+        ).all()
+    }
+    return {
+        **_payload(publication),
+        "assignments": [
+            {
+                "id": row.id,
+                "employee_id": row.employee_id,
+                "employee_no": employees[row.employee_id].employee_no
+                if row.employee_id in employees
+                else "",
+                "employee_name": employees[row.employee_id].display_name
+                if row.employee_id in employees
+                else "",
+                "date": row.date.isoformat(),
+                "shift_id": row.shift_id,
+                "start_time": row.start_time,
+                "end_time": row.end_time,
+            }
+            for row in assignments
+        ],
+        "confirmations": [
+            {
+                "employee_id": row.employee_id,
+                "employee_name": employees[row.employee_id].display_name
+                if row.employee_id in employees
+                else "",
+                "status": row.status,
+                "reason": row.reason,
+                "responded_at": row.responded_at.isoformat() if row.responded_at else None,
+            }
+            for row in sorted(confirmations, key=lambda item: item.employee_id)
+        ],
+    }
 
 
 @router.post("/workforce/api/publications/{publication_id}/confirmations")
@@ -381,5 +486,17 @@ async def confirm(
                     link="/workforce",
                 )
             )
+    record_audit(
+        session,
+        actor_user_id=identity.user_id,
+        action="publication.confirm" if body.action == "confirm" else "publication.decline",
+        entity="publication",
+        entity_id=publication_id,
+        detail={
+            "employee_id": employee.id,
+            "status": row.status,
+            "reason": row.reason,
+        },
+    )
     await session.commit()
     return {"publication_id": publication_id, "status": row.status, "reason": row.reason}

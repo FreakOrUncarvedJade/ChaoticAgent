@@ -10,6 +10,7 @@ from workforce.db import get_session as db_dep
 from workforce.main import app
 from workforce.models import (
     Assignment,
+    AuditLog,
     Confirmation,
     Employee,
     Notification,
@@ -58,6 +59,10 @@ async def test_employee_sees_own_schedule_and_confirms(client, session):
     )
     assert resp.status_code == 200
     assert (await session.get(Confirmation, {"publication_id": "pub_1", "employee_id": "emp_1"})).status == "confirmed"
+    audits = (await session.scalars(select(AuditLog))).all()
+    assert [(row.action, row.entity_id) for row in audits] == [
+        ("publication.confirm", "pub_1")
+    ]
 
 
 async def test_decline_requires_reason(client, session):

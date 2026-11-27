@@ -16,7 +16,8 @@ class Settings(BaseSettings):
     solver_url: str = "http://localhost:8002"
     data_url: str = "http://localhost:8003"
     eval_url: str = "http://localhost:8004"
-    workforce_url: str = "http://localhost:8005"
+    # 必须由环境变量显式提供；缺失时团队排班/发布返回 503 workforce_not_configured。
+    workforce_url: str = ""
     service_token: str = ""
 
     llm_provider: Literal["mock", "dashscope", "openai"] = "mock"

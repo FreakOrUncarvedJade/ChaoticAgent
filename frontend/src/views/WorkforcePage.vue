@@ -4,9 +4,10 @@ import * as api from "../api/workforce";
 import { useWorkforceStore } from "../stores/workforce";
 import AvailabilityPanel from "./workforce/AvailabilityPanel.vue";
 import EmployeesPanel from "./workforce/EmployeesPanel.vue";
+import PublicationsPanel from "./workforce/PublicationsPanel.vue";
 import TeamsPanel from "./workforce/TeamsPanel.vue";
 
-type Tab = "teams" | "employees" | "availability";
+type Tab = "teams" | "employees" | "availability" | "publications";
 
 const store = useWorkforceStore();
 const tab = ref<Tab>("teams");
@@ -121,6 +122,14 @@ onMounted(refreshTeams);
       >
         偏好
       </button>
+      <button
+        type="button"
+        class="btn"
+        :class="{ active: tab === 'publications' }"
+        @click="tab = 'publications'"
+      >
+        班表发布
+      </button>
     </div>
 
     <div v-if="tab !== 'teams' && teams.length" class="team-bar card">
@@ -148,11 +157,12 @@ onMounted(refreshTeams);
       @changed="refreshEmployees"
     />
     <AvailabilityPanel
-      v-else
+      v-else-if="tab === 'availability'"
       :employees="employees"
       :employee-id="selectedEmployeeId"
       @employee="selectedEmployeeId = $event"
     />
+    <PublicationsPanel v-else :team-id="activeTeamId" />
   </section>
 </template>
 

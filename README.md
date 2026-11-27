@@ -44,7 +44,7 @@ conftest.py      共享 DB fixture
 ## 快速开始
 
 1. **准备数据库**：两个独立 PostgreSQL 实例——主库宿主端口 `55432`（库 / 用户 `ssa`）、workforce 库宿主端口 `55433`（库 / 用户 `workforce`）；不要复用其他项目的实例或 DSN。未配置 workforce DSN 时该服务回落到本地 SQLite 文件。
-2. **配置环境**：复制 `.env.example` 为 `.env`，至少设置 `SSA_DATABASE_URL`、`SSA_WORKFORCE_DATABASE_URL` 与 `SSA_SERVICE_TOKEN`（orchestrator ↔ workforce 服务间调用令牌，两侧必须一致）。默认 `SSA_LLM_PROVIDER=mock`，无需联网即可运行。
+2. **配置环境**：复制 `.env.example` 为 `.env`，至少设置 `SSA_DATABASE_URL`、`SSA_WORKFORCE_DATABASE_URL`、`SSA_SERVICE_TOKEN`（orchestrator ↔ workforce 服务间调用令牌，两侧必须一致）以及互相访问地址 `SSA_WORKFORCE_URL`（如 `http://localhost:8005`）与 `SSA_ORCHESTRATOR_URL`（如 `http://localhost:8000`）。两者缺失时按 fail-loud 处理：orchestrator 的团队排班 / 发布返回 503 `workforce_not_configured`，workforce 拒绝启动。默认 `SSA_LLM_PROVIDER=mock`，无需联网即可运行。
 3. **安装依赖**：
    ```powershell
    python -m venv .venv
@@ -78,13 +78,7 @@ Set-Location frontend; npm run test:unit; npm run build; npx vue-tsc --noEmit; S
 
 ### AI 模板向导测试
 
-没有可用 Key 时，`llm` 标记的真实模型用例自动 skip；离线验收请显式排除：
-
-    python -m pytest -q -m "not llm"
-
-注意：若 `.env` 里已配置真实 `DASHSCOPE_API_KEY` 且 `SSA_LLM_PROVIDER` 为真实 provider，`pytest -q` 会**实际调用模型**跑这 5 个用例（耗时且结论依赖模型输出）。
-
-发布前使用 .env 中的 DashScope/OpenAI 配置运行真实 LLM 用例：
+`pytest.ini` 默认带有 `-m "not llm"`，因此即使 `.env` 配置了真实 `DASHSCOPE_API_KEY`，直接运行 `pytest` 也不会联网；`llm` 标记的真实模型用例只有显式指定时才会执行：
 
     python -m pytest orchestrator/tests/test_assistant_real_llm.py -v -m llm
 
@@ -96,14 +90,17 @@ Set-Location frontend; npm run test:unit; npm run build; npx vue-tsc --noEmit; S
 2. **开通账号**：员工行点「开通账号」，orchestrator 以 `employee_no` 为用户名创建账号并返回**临时密码**（仅显示一次）；员工首次登录被强制改密。改密成功后不会自动跳转，员工自行点击「我的班表」进入（改密会刷新登录态，守卫不再拦截）。
 3. **维护可用性**：在「团队排班」为员工登记整日不可用或期望上班日期（`unavailable` / `preferred`），可选附说明。
 4. **发起排班**：在工作台先选「团队」（管理员 / 主管必选，下拉来自 `/workforce/api/me/profile` 返回的可见团队；无团队时提示先到「团队排班」创建），再选模板并发起会话。orchestrator 用 `GET /internal/snapshot`（携带 `X-SSA-Service-Token`）拉取该团队在职员工、不可用日期与偏好，交给约束 / 求解流水线；审核 gate 通过后得到方案。会话详情会带上 `team_id`，只有团队排班会话才允许发布。
-5. **发布班表**：结果审核通过后点「发布班表」，编排服务把 `problem` + `solution` 通过 `POST /internal/publications` 写入 workforce。发布按 `(team_id, period_start)` 自增版本，同一 `result_hash` 幂等（重复发布返回同一版本），旧版本置为 `superseded`，并给受影响员工写站内通知。
-6. **员工确认**：员工在「我的班表」（前端路由 `/me`）查看本人班次并「确认班表」；拒绝必须填写原因（≥4 字），主管会收到通知。新版本发布时只继承 `confirmed`：班次未变化且上一版本已确认的保持确认，此前 `declined`（或被改动过班次）的一律重置为 `pending`。
+5. **发布班表**：结果审核通过后点「发布班表」。发布接口要求**已登录**，并校验调用者是管理员或该团队主管（通过 workforce profile）；不满足返回 404，未登录返回 401。编排服务随后把 `problem` + `solution` 通过 `POST /internal/publications` 写入 workforce。发布按 `(team_id, period_start)` 自增版本，同一 `result_hash` 幂等（重复发布返回同一版本），旧版本置为 `superseded`，并给受影响员工写站内通知；发布、确认/拒绝与开通账号都会写 `audit_log`。
+6. **员工确认**：员工在「我的班表」（前端路由 `/me`）查看本人班次并「确认班表」；拒绝必须填写原因（≥4 字），主管会收到站内通知。新版本发布时只继承 `confirmed`：班次未变化且上一版本已确认的保持确认，此前 `declined`、班次被改动、或被移出班表的员工一律重置为 `pending`（被移出者会收到「班表已更新」通知）。
+7. **主管查看确认状态**：「团队排班 → 班表发布」列出该团队的发布版本，可查看每个班次的员工与确认状态（待确认 / 已确认 / 已拒绝及拒绝原因）。
 
 ### Phase 1 边界与限制
 
 - **`employee_no` 即全局唯一登录名**：开通账号时以工号作为 orchestrator 用户名，而用户名全局唯一，因此不同团队不能使用相同工号；工号在团队内还有唯一约束。跨团队同名工号需先在后续版本引入独立登录名映射。
 - **只有整日可用性参与排班**：`/internal/snapshot` 只消费 `start_time` 为空的整日记录（整日不可用 / 整日期望上班）；`start_time` 非空的时间窗记录会被忽略并打一条 warning（显式告警，不静默丢弃），不影响排班。时间窗粒度排班留待后续版本。
 - **依赖服务间令牌**：`SSA_SERVICE_TOKEN` 在 orchestrator 与 workforce 两侧必须一致。缺失 → 503 `service_token_not_configured`；令牌错误时直连内部接口返回 401 `service_token_invalid`，经业务链路会被上游映射为 502（发布 `workforce_publish_failed`、开通账号 `orchestrator_upstream_error`），或 503 `workforce_unavailable`（取团队快照）。全部 fail-loud，不降级。
+- **团队元数据仅管理员可改**：主管可在被授权团队内维护员工、偏好、发布与查看确认，但团队名称 / 描述 / 时区 / 停用状态由管理员修改；停用团队不出现在主管列表中，也不参与排班（快照返回空名单，由 orchestrator 以 422 暴露）。
+- **强制改密期间 workforce 同样拒绝**：`must_change_password=true` 的用户调用 `/workforce/api/**` 返回 403 `password_change_required`，不能只依赖前端守卫。
 - 发布是版本化追加，不原地修改；发布数据落独立 workforce 库（`55433`），与主库隔离。
 
 ## Docker Compose（容器化运行）

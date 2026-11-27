@@ -33,7 +33,8 @@ class UsernameExistsError(SsaError):
 
 
 class CreateUserIn(BaseModel):
-    username: str = Field(min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    # 与 workforce 的 employee_no 规则保持一致，避免合法工号在开通账号时变成 502。
+    username: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
 
 
 async def require_service_token(

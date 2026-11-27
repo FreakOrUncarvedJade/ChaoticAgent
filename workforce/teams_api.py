@@ -64,7 +64,11 @@ async def list_teams(session: SessionDep, identity: IdentityDep) -> dict:
     else:
         team_ids = select(TeamManager.team_id).where(TeamManager.user_id == identity.user_id)
         teams = (
-            await session.scalars(select(Team).where(Team.id.in_(team_ids)).order_by(Team.name))
+            await session.scalars(
+                select(Team)
+                .where(Team.id.in_(team_ids), Team.active.is_(True))
+                .order_by(Team.name)
+            )
         ).all()
     items = []
     for team in teams:
@@ -88,15 +92,11 @@ async def create_team(body: TeamIn, session: SessionDep, _admin: AdminDep) -> di
 
 @router.patch("/{team_id}")
 async def update_team(
-    team_id: str, body: TeamPatch, session: SessionDep, identity: IdentityDep
+    team_id: str, body: TeamPatch, session: SessionDep, _admin: AdminDep
 ) -> dict:
     team = await session.get(Team, team_id)
     if team is None:
         raise HTTPException(status_code=404, detail="not_found")
-    if not identity.is_admin:
-        row = await session.get(TeamManager, {"team_id": team_id, "user_id": identity.user_id})
-        if row is None:
-            raise HTTPException(status_code=404, detail="not_found")
     data = body.model_dump(exclude_unset=True)
     if "name" in data and data["name"] != team.name:
         exists = await session.scalar(select(Team).where(Team.name == data["name"]))

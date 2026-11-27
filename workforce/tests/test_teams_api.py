@@ -60,6 +60,25 @@ async def test_patch_updates_field(client):
     assert body["active"] is False
 
 
+async def test_manager_cannot_patch_team_metadata(client, session):
+    session.add(Team(id="t1", name="A店"))
+    session.add(TeamManager(team_id="t1", user_id="usr_m1"))
+    await session.commit()
+    app.dependency_overrides[get_identity] = lambda: Identity("usr_m1", "m1", False)
+    resp = await client.patch("/workforce/api/teams/t1", json={"description": "新描述"})
+    assert resp.status_code == 404
+
+
+async def test_manager_does_not_list_inactive_team(client, session):
+    session.add(Team(id="t1", name="A店", active=False))
+    session.add(TeamManager(team_id="t1", user_id="usr_m1"))
+    await session.commit()
+    app.dependency_overrides[get_identity] = lambda: Identity("usr_m1", "m1", False)
+    resp = await client.get("/workforce/api/teams")
+    assert resp.status_code == 200
+    assert resp.json()["items"] == []
+
+
 async def test_manager_sees_only_own_teams(client, session):
     session.add(Team(id="t1", name="A店"))
     session.add(Team(id="t2", name="B店"))
