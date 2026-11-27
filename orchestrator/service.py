@@ -24,7 +24,7 @@ from common.logging import setup_logging
 from common.models import SchedulePeriod, ScheduleSession
 from constraints.dsl.models import Constraint, DemandInterval, ScheduleProblem
 from constraints.dsl.templates import load_template
-from orchestrator import periods, reviews
+from orchestrator import auth, periods, reviews
 from orchestrator.audit import AuditAdapter, AuditRepo
 from orchestrator.clients import HttpConstraintClient, HttpSolverClient
 from orchestrator.pipeline import Deps
@@ -76,6 +76,8 @@ def build_deps() -> Deps:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    async for db in get_session():
+        await auth.ensure_admin(db)
     deps = build_deps()
     _app.state.deps = deps
     task = asyncio.create_task(worker_loop(deps))
@@ -88,6 +90,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="SSA Orchestrator", version="0.1.0", lifespan=lifespan)
+app.include_router(auth.router)
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
