@@ -157,6 +157,7 @@ export interface AssistantResponse {
 
 export interface SessionDetail {
   session_id: string;
+  team_id: string | null;
   stage: string;
   status: string | null;
   pending_gate: PendingGate | null;

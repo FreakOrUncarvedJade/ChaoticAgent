@@ -1,12 +1,17 @@
 import { createRouter, createWebHistory } from "vue-router";
 import AuthLayout from "./layouts/AuthLayout.vue";
 import MainLayout from "./layouts/MainLayout.vue";
+import EmployeePortalPage from "./views/EmployeePortalPage.vue";
 import LlmSettingsPage from "./views/LlmSettingsPage.vue";
 import LoginPage from "./views/LoginPage.vue";
 import ProfilePage from "./views/ProfilePage.vue";
 import TemplatesPage from "./views/TemplatesPage.vue";
+import WorkforcePage from "./views/WorkforcePage.vue";
 import WorkspaceView from "./views/WorkspaceView.vue";
 import { useAuthStore } from "./stores/auth";
+import { useWorkforceStore } from "./stores/workforce";
+
+let workforceOwnerId: string | null = null;
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -22,6 +27,8 @@ export const router = createRouter({
       children: [
         { path: "", name: "workspace", component: WorkspaceView },
         { path: "templates", name: "templates", component: TemplatesPage },
+        { path: "workforce", name: "workforce", component: WorkforcePage },
+        { path: "me", name: "me", component: EmployeePortalPage },
         { path: "settings/api", name: "settings-api", component: LlmSettingsPage },
         { path: "settings/profile", name: "settings-profile", component: ProfilePage },
       ],
@@ -37,5 +44,18 @@ router.beforeEach(async (to) => {
     return { name: "login", query: to.fullPath === "/" ? {} : { redirect: to.fullPath } };
   }
   if (to.meta.public && auth.user) return { name: "workspace" };
+  if (auth.user) {
+    const wf = useWorkforceStore();
+    // Reload the workforce profile when the signed-in user changes, so a previous user's role is never reused.
+    if (workforceOwnerId !== auth.user.id) {
+      await wf.load();
+      workforceOwnerId = auth.user.id;
+    }
+    if (to.name === "me" && wf.role !== "employee") return { name: "workforce" };
+    if (to.name === "workforce" && wf.role === "employee") return { name: "me" };
+    if (auth.user.must_change_password && to.name !== "settings-profile") {
+      return { name: "settings-profile", query: { force: "1" } };
+    }
+  }
   return true;
 });

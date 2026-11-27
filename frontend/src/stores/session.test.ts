@@ -19,6 +19,7 @@ describe("session store start", () => {
     vi.mocked(api.subscribeEvents).mockReturnValue(() => {});
     vi.mocked(api.getSession).mockResolvedValue({
       session_id: "s1",
+      team_id: null,
       stage: "parsing",
       status: "running",
       pending_gate: null,

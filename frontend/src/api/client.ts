@@ -116,6 +116,8 @@ export interface UserInfo {
   username: string;
   created_at: string | null;
   last_login_at: string | null;
+  is_admin: boolean;
+  must_change_password: boolean;
 }
 
 export interface LlmSettings {

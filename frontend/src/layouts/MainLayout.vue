@@ -2,11 +2,13 @@
 import { useRoute, useRouter } from "vue-router";
 import { useAuthStore } from "../stores/auth";
 import { useThemeStore } from "../stores/theme";
+import { useWorkforceStore } from "../stores/workforce";
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const theme = useThemeStore();
+const wf = useWorkforceStore();
 
 async function onLogout(): Promise<void> {
   await auth.logout();
@@ -21,6 +23,22 @@ async function onLogout(): Promise<void> {
       <nav class="nav">
         <router-link to="/" class="nav-item" :class="{ active: route.name === 'workspace' }">
           工作台
+        </router-link>
+        <router-link
+          v-if="wf.role !== 'employee'"
+          to="/workforce"
+          class="nav-item"
+          :class="{ active: route.name === 'workforce' }"
+        >
+          团队排班
+        </router-link>
+        <router-link
+          v-if="wf.role === 'employee'"
+          to="/me"
+          class="nav-item"
+          :class="{ active: route.name === 'me' }"
+        >
+          我的班表
         </router-link>
         <router-link
           to="/templates"
