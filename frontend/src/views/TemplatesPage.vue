@@ -528,16 +528,17 @@ function statText(item: TemplateItem): string {
   return `${item.stats.shifts} 班 / ${item.stats.employees} 人 / ${item.stats.constraints} 约束${special}`;
 }
 
-onMounted(async () => {
-  await store.load().catch((e: unknown) => toast.push("error", message(e)));
+onMounted(() => {
   const pending = handoff.take();
-  if (!pending) return;
-  draft.value = clonePayload(pending.payload);
-  name.value = pending.name;
-  editingId.value = null;
-  resetEditorState();
-  notice.value = "已载入 AI 草稿，请确认名称与内容后保存。";
-  mode.value = "edit";
+  if (pending) {
+    draft.value = clonePayload(pending.payload);
+    name.value = pending.name;
+    editingId.value = null;
+    resetEditorState();
+    notice.value = "已载入 AI 草稿，请确认名称与内容后保存。";
+    mode.value = "edit";
+  }
+  void store.load().catch((e: unknown) => toast.push("error", message(e)));
 });
 </script>
 
