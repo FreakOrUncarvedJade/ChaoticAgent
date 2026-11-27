@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from common.errors import SsaError
 from workforce import (
     availability_api,
+    calendar_api,
     employees_api,
     internal_api,
     me_api,
@@ -38,6 +39,7 @@ app.include_router(publications_api.router)
 app.include_router(me_api.router)
 app.include_router(notifications_api.router)
 app.include_router(operations_api.router)
+app.include_router(calendar_api.router)
 
 
 @app.exception_handler(SsaError)
