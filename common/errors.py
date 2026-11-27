@@ -52,3 +52,7 @@ class LlmParseError(LlmError):
 
 class ReviewRoundsExceeded(SsaError):
     code, http_status = "review_rounds_exceeded", 409
+
+
+class ConfigurationError(SsaError):
+    code, http_status = "configuration_error", 500
