@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import * as api from "../../api/workforce";
+import { buildPrintGrid } from "./publicationGrid";
 
 const props = defineProps<{ teamId: string }>();
 
@@ -75,6 +76,12 @@ async function remind(): Promise<void> {
 
 async function copyReminder(): Promise<void> {
   await navigator.clipboard.writeText(reminderMessage.value);
+}
+
+const grid = computed(() => (detail.value ? buildPrintGrid(detail.value) : null));
+
+function printPage(): void {
+  window.print();
 }
 
 async function loadDetail(publicationId: string): Promise<void> {
@@ -177,6 +184,8 @@ watch(
         >
           {{ reminding ? "发送中…" : `提醒未确认 (${counts.pending})` }}
         </button>
+        <a class="btn" :href="api.publicationCsvUrl(detail.id)" download>导出 CSV</a>
+        <button type="button" class="btn" @click="printPage">打印</button>
       </div>
       <p v-if="detail.status !== 'published'" class="hint">该版本已被替换，仅可查看，无法提醒。</p>
       <div v-if="reminderMessage" class="reminder-box">
@@ -238,6 +247,28 @@ watch(
       </div>
     </template>
     <p v-else-if="!loading && !error" class="hint">当前团队还没有发布过班表。</p>
+
+    <div v-if="grid" class="print-area">
+      <h3>{{ detail?.period_start }} 起 {{ detail?.days }} 天班表</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>员工</th>
+            <th v-for="date in grid.dates" :key="date">{{ date.slice(5) }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="employee in grid.employees" :key="employee.id">
+            <td>{{ employee.name }}</td>
+            <td v-for="date in grid.dates" :key="date">
+              <span v-for="cell in grid.cells[employee.id]?.[date] ?? []" :key="cell">
+                {{ cell }}<br />
+              </span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </section>
 </template>
 
@@ -262,5 +293,14 @@ th { color: var(--muted); font-weight: 600; }
 .badge.pending { color: #b45309; background: #fef3c7; }
 .removed ul { margin: 6px 0 0; padding-left: 20px; font-size: 13px; line-height: 1.8; }
 .actions { display: flex; gap: 8px; }
+.actions a.btn { text-decoration: none; }
 .reminder-box { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px dashed var(--border); border-radius: 8px; }
+.print-area { display: none; }
+@media print {
+  .head, .actions, .reminder-box, .table-wrap, .removed, .hint { display: none !important; }
+  .print-area { display: block; }
+  .print-area table { width: 100%; border-collapse: collapse; font-size: 11px; }
+  .print-area th, .print-area td { border: 1px solid #999; padding: 4px; }
+  @page { size: A4 landscape; margin: 10mm; }
+}
 </style>

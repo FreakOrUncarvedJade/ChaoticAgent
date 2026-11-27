@@ -1,6 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,7 +10,15 @@ from common.ids import new_id
 from workforce.audit import record_audit
 from workforce.auth import Identity, get_identity, require_team_manager
 from workforce.db import get_session
-from workforce.models import Confirmation, Employee, Notification, Publication, Team, TeamManager
+from workforce.models import (
+    Assignment,
+    Confirmation,
+    Employee,
+    Notification,
+    Publication,
+    Team,
+    TeamManager,
+)
 
 router = APIRouter(prefix="/workforce/api", tags=["workforce-operations"])
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
@@ -188,3 +197,82 @@ async def remind_pending(
         "skipped_no_account": skipped_no_account,
         "message": message,
     }
+
+
+def _csv_cell(value: str) -> str:
+    text = value.replace("\r\n", "\n").replace("\r", "\n")
+    if any(ch in text for ch in [",", '"', "\n"]):
+        return '"' + text.replace('"', '""') + '"'
+    return text
+
+
+@router.get("/publications/{publication_id}/export.csv")
+async def export_csv(
+    publication_id: str, session: SessionDep, identity: IdentityDep
+) -> Response:
+    publication = await session.get(Publication, publication_id)
+    if publication is None:
+        raise HTTPException(status_code=404, detail="not_found")
+    await require_team_manager(session, identity, publication.team_id)
+
+    assignments = (
+        await session.scalars(
+            select(Assignment).where(Assignment.publication_id == publication_id)
+        )
+    ).all()
+    employees = {
+        row.id: row
+        for row in (
+            await session.scalars(
+                select(Employee).where(
+                    Employee.id.in_({item.employee_id for item in assignments})
+                )
+            )
+        ).all()
+    }
+    assignments = sorted(
+        assignments,
+        key=lambda item: (
+            item.date,
+            employees[item.employee_id].employee_no if item.employee_id in employees else "",
+        ),
+    )
+    confirmations = {
+        row.employee_id: row
+        for row in (
+            await session.scalars(
+                select(Confirmation).where(Confirmation.publication_id == publication_id)
+            )
+        ).all()
+    }
+    status_labels = {"pending": "待确认", "confirmed": "已确认", "declined": "已拒绝"}
+    header = "员工工号,员工姓名,日期,班次,开始时间,结束时间,确认状态,拒绝原因"
+    lines = [header]
+    for item in assignments:
+        employee = employees.get(item.employee_id)
+        confirmation = confirmations.get(item.employee_id)
+        lines.append(
+            ",".join(
+                _csv_cell(value)
+                for value in [
+                    employee.employee_no if employee else "",
+                    employee.display_name if employee else "",
+                    item.date.isoformat(),
+                    item.shift_id,
+                    item.start_time,
+                    item.end_time,
+                    status_labels.get(confirmation.status, "")
+                    if confirmation
+                    else "待确认",
+                    confirmation.reason if confirmation else "",
+                ]
+            )
+        )
+    content = "\ufeff" + "\r\n".join(lines) + "\r\n"
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="schedule-{publication_id}.csv"'
+        },
+    )

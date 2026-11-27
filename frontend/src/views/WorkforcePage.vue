@@ -189,4 +189,8 @@ onMounted(init);
 .team-bar { display: flex; align-items: flex-end; gap: 16px; padding: 12px 20px; }
 .team-bar .hint { margin: 0 0 10px; }
 .team-select { max-width: 320px; }
+@media print {
+  .head, .tabs, .team-bar { display: none !important; }
+  .workforce { gap: 0; }
+}
 </style>

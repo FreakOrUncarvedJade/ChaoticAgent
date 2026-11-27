@@ -115,4 +115,8 @@ async function onLogout(): Promise<void> {
   .nav { order: 3; width: 100%; overflow-x: auto; }
   .content { padding: 16px; }
 }
+@media print {
+  .topbar { display: none !important; }
+  .content { max-width: none; padding: 0; }
+}
 </style>

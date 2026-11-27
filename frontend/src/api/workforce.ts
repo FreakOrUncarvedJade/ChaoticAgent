@@ -198,6 +198,10 @@ export function getPublication(publicationId: string) {
   return request<PublicationDetail>(`/publications/${encodeURIComponent(publicationId)}`);
 }
 
+export function publicationCsvUrl(publicationId: string) {
+  return `${BASE}/publications/${encodeURIComponent(publicationId)}/export.csv`;
+}
+
 export interface NotificationItem {
   id: string;
   type: string;

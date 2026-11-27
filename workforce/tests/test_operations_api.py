@@ -9,6 +9,7 @@ from workforce.auth import Identity, get_identity
 from workforce.db import get_session as db_dep
 from workforce.main import app
 from workforce.models import (
+    Assignment,
     AuditLog,
     Confirmation,
     Employee,
@@ -190,4 +191,40 @@ async def test_remind_other_team_is_404(client, session, as_identity):
     await _seed(session)
     as_identity(Identity("u_mgr", "mgr", False))
     resp = await client.post("/workforce/api/publications/pub_t2/reminders", json={})
+    assert resp.status_code == 404
+
+
+async def _seed_assignments(session):
+    session.add(Assignment(id="a1", publication_id="pub_t1", employee_id="e1",
+                           date=date(2026, 12, 7), shift_id="morning", start_time="08:00", end_time="16:00"))
+    session.add(Assignment(id="a2", publication_id="pub_t1", employee_id="e2",
+                           date=date(2026, 12, 7), shift_id="evening", start_time="16:00", end_time="00:00"))
+    employee = await session.get(Employee, "e2")
+    employee.display_name = '李四,"测试"'
+    confirmation = await session.get(Confirmation, {"publication_id": "pub_t1", "employee_id": "e2"})
+    confirmation.status = "declined"
+    confirmation.reason = "时间冲突, 需要换班"
+    await session.commit()
+
+
+async def test_csv_has_bom_headers_and_rows(client, session, as_identity):
+    await _seed(session)
+    await _seed_assignments(session)
+    as_identity(Identity("u_mgr", "mgr", False))
+    resp = await client.get("/workforce/api/publications/pub_t1/export.csv")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/csv")
+    assert "attachment" in resp.headers["content-disposition"]
+    assert resp.content.startswith(b"\xef\xbb\xbf")
+    lines = resp.text.lstrip("\ufeff").splitlines()
+    assert lines[0] == "员工工号,员工姓名,日期,班次,开始时间,结束时间,确认状态,拒绝原因"
+    assert lines[1].startswith("E1,张三,2026-12-07,morning,08:00,16:00,待确认")
+    assert '"李四,""测试"""' in lines[2]
+    assert '"时间冲突, 需要换班"' in lines[2]
+
+
+async def test_csv_other_team_is_404(client, session, as_identity):
+    await _seed(session)
+    as_identity(Identity("u_mgr", "mgr", False))
+    resp = await client.get("/workforce/api/publications/pub_t2/export.csv")
     assert resp.status_code == 404
