@@ -58,7 +58,13 @@ async def test_real_llm_headcount_only_creates_placeholder_employees():
     )
     assert response.draft is not None
     assert len(response.draft["employees"]) >= 8
-    assert response.assumptions
+    employee_ids = [employee["id"] for employee in response.draft["employees"]]
+    assert all(employee_id.startswith("E") for employee_id in employee_ids), employee_ids
+    assert any(
+        keyword in assumption
+        for assumption in response.assumptions
+        for keyword in ("占位", "默认员工", "默认时薪")
+    ), response.assumptions
 
 
 @pytest.mark.asyncio
@@ -66,8 +72,7 @@ async def test_real_llm_multiturn_reduces_gaps():
     llm = _llm()
     first = await run_assistant(_request("帮我给门店排班"), llm)
     assert not first.ready
-    if not first.questions:
-        pytest.skip("model asked no questions on the first turn")
+    assert first.questions, "first turn must ask at least one clarifying question"
     answer = first.questions[0].options[0] if first.questions[0].options else "每天两班，每班 2 人"
     messages = [
         ChatMessage(role="user", content="帮我给门店排班"),
@@ -98,9 +103,14 @@ async def test_real_llm_edits_evening_demand():
         AssistantRequest(messages=messages, draft=first.draft), llm
     )
     assert second.draft is not None
-    evening = next(
+    matches = [
         shift
         for shift in second.draft["shifts"]
         if shift["id"] == "evening" or shift["start"] == "13:00"
-    )
-    assert evening["demand"] == 3
+    ]
+    assert matches, second.draft["shifts"]
+    evening = matches[0]
+    weekday_demands = list((evening.get("demand_by_weekday") or {}).values())
+    assert evening.get("demand") == 3 or (
+        weekday_demands and all(demand == 3 for demand in weekday_demands)
+    ), evening

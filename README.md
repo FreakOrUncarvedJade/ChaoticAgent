@@ -63,7 +63,7 @@ conftest.py      共享 DB fixture
 ## 测试
 
 ```powershell
-.venv\Scripts\python -m pytest -q -W error
+.venv\Scripts\python -m pytest -q -W error -m "not llm"
 .venv\Scripts\ruff check common constraints solver data_service evalsvc orchestrator scripts
 Set-Location frontend; npm run test:unit; npm run build; Set-Location ..
 ```
