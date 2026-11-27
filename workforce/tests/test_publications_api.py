@@ -1,16 +1,24 @@
 import hashlib
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import httpx
 import pytest
 from httpx import ASGITransport
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from workforce.auth import Identity, get_identity
 from workforce.db import get_session as db_dep
 from workforce.main import app
-from workforce.models import Assignment, Confirmation, Employee, Notification, Publication
+from workforce.models import (
+    Assignment,
+    Confirmation,
+    Employee,
+    Notification,
+    Publication,
+    TeamManager,
+)
 
 TOKEN = {"X-SSA-Service-Token": "test-token"}
 
@@ -29,6 +37,14 @@ async def client(session, monkeypatch):
     async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def as_identity():
+    def _apply(identity: Identity) -> None:
+        app.dependency_overrides[get_identity] = lambda: identity
+
+    return _apply
 
 
 async def _seed(session):
@@ -221,3 +237,117 @@ async def test_assignment_from_other_team_is_rejected(client, session):
     assert "employee_not_in_team" in resp.text
     assert (await session.scalars(select(Publication))).all() == []
     assert (await session.scalars(select(Notification))).all() == []
+
+
+async def test_publish_rejects_empty_assignment_list(client, session):
+    await _seed(session)
+    body = _body_for([], "ses_1")
+    resp = await client.post("/internal/publications", json=body, headers=TOKEN)
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "validation_error"
+    assert "empty_schedule" in resp.text
+    assert (await session.scalars(select(Publication))).all() == []
+
+
+@pytest.mark.parametrize(
+    ("existing_status", "expected_status"),
+    [(None, 409), ("published", 200), ("superseded", 409)],
+    ids=["no-winner", "winner-published", "winner-superseded"],
+)
+async def test_publish_integrity_error_never_500(
+    client, session, monkeypatch, existing_status, expected_status
+):
+    await _seed(session)
+    body = _body("ses_1")
+    if existing_status is not None:
+        session.add(
+            Publication(
+                id="pub_race",
+                team_id="t1",
+                session_id="ses_1",
+                version=1,
+                period_start=date(2026, 12, 7),
+                days=7,
+                payload={},
+                result_hash=body["result_hash"],
+                status=existing_status,
+            )
+        )
+        await session.commit()
+
+    from workforce import publications_api
+
+    real_lookup = publications_api._find_publication_by_hash
+    lookups = {"count": 0}
+
+    async def miss_then_delegate(session_arg, result_hash):
+        lookups["count"] += 1
+        if lookups["count"] == 1:
+            # 模拟竞态：提交前查询未看到另一事务刚写入的同一 hash。
+            return None
+        return await real_lookup(session_arg, result_hash)
+
+    monkeypatch.setattr(publications_api, "_find_publication_by_hash", miss_then_delegate)
+
+    real_flush = session.flush
+    state = {"raised": False}
+
+    async def conflicting_flush():
+        if not state["raised"] and any(isinstance(obj, Publication) for obj in session.new):
+            state["raised"] = True
+            raise IntegrityError(
+                "INSERT INTO publications", {}, Exception("UNIQUE constraint failed")
+            )
+        await real_flush()
+
+    monkeypatch.setattr(session, "flush", conflicting_flush)
+
+    resp = await client.post("/internal/publications", json=body, headers=TOKEN)
+    assert resp.status_code == expected_status
+    if existing_status == "published":
+        assert resp.json()["publication_id"] == "pub_race"
+        assert resp.json()["version"] == 1
+    elif existing_status == "superseded":
+        assert resp.json()["detail"] == "publication_superseded"
+    else:
+        assert "publication_conflict" in resp.text
+
+
+async def _seed_publications(session):
+    session.add(
+        Publication(id="pub_t1", team_id="t1", session_id="s1", version=1,
+                    period_start=date(2026, 12, 7), days=7, payload={}, result_hash="hash_t1")
+    )
+    session.add(
+        Publication(id="pub_t2", team_id="t2", session_id="s2", version=1,
+                    period_start=date(2026, 12, 7), days=7, payload={}, result_hash="hash_t2")
+    )
+    session.add(TeamManager(team_id="t1", user_id="mgr_1"))
+    await session.commit()
+
+
+async def test_team_manager_lists_own_publications(client, session, as_identity):
+    await _seed_publications(session)
+    as_identity(Identity("mgr_1", "mgr_1", False))
+    resp = await client.get("/workforce/api/publications", params={"team_id": "t1"})
+    assert resp.status_code == 200
+    assert [item["id"] for item in resp.json()["items"]] == ["pub_t1"]
+
+
+@pytest.mark.parametrize(
+    "identity",
+    [Identity("mgr_2", "mgr_2", False), Identity("emp_1", "E1", False)],
+    ids=["other-team-manager", "employee-outsider"],
+)
+async def test_outsider_cannot_list_publications(client, session, as_identity, identity):
+    await _seed_publications(session)
+    as_identity(identity)
+    resp = await client.get("/workforce/api/publications", params={"team_id": "t1"})
+    assert resp.status_code == 404
+
+
+async def test_admin_lists_any_team_publications(client, session):
+    await _seed_publications(session)
+    resp = await client.get("/workforce/api/publications", params={"team_id": "t2"})
+    assert resp.status_code == 200
+    assert [item["id"] for item in resp.json()["items"]] == ["pub_t2"]

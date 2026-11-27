@@ -88,6 +88,8 @@ def _validate_payload(
     if not isinstance(raw_assignments, list):
         errors.append({"field": "solution.assignments", "message": "must_be_list"})
         raw_assignments = []
+    if not raw_assignments:
+        errors.append({"field": "solution.assignments", "message": "empty_schedule"})
     parsed: list[dict] = []
     seen: set[tuple[str, str, str]] = set()
     for index, item in enumerate(raw_assignments):
@@ -152,15 +154,21 @@ def _validate_payload(
     return shifts, parsed, errors
 
 
+async def _find_publication_by_hash(
+    session: AsyncSession, result_hash: str
+) -> Publication | None:
+    return await session.scalar(
+        select(Publication).where(Publication.result_hash == result_hash)
+    )
+
+
 @router.post(
     "/internal/publications",
     status_code=201,
     dependencies=[Depends(require_service_token)],
 )
 async def publish(body: PublishIn, session: SessionDep, response: Response) -> dict:
-    existing = await session.scalar(
-        select(Publication).where(Publication.result_hash == body.result_hash)
-    )
+    existing = await _find_publication_by_hash(session, body.result_hash)
     if existing is not None:
         if (
             existing.team_id != body.team_id
@@ -245,67 +253,69 @@ async def publish(body: PublishIn, session: SessionDep, response: Response) -> d
         result_hash=body.result_hash,
         published_by=body.published_by,
     )
-    session.add(publication)
-    await session.flush()
-    new_assignments: dict[str, list[tuple[str, str]]] = {}
-    for item in parsed_assignments:
-        employee_id = item["employee_id"]
-        session.add(
-            Assignment(
-                id=new_id("as_"),
-                publication_id=publication.id,
-                employee_id=employee_id,
-                date=item["date"],
-                shift_id=item["shift_id"],
-                start_time=item["start"],
-                end_time=item["end"],
-            )
-        )
-        new_assignments.setdefault(employee_id, []).append(
-            (item["date"].isoformat(), item["shift_id"])
-        )
-    for employee_id in sorted(new_assignments):
-        employee = employees_by_id[employee_id]
-        # 未受影响（班次集合不变）且上一版本已确认的员工继承确认；其余重置为 pending。
-        inherited = (
-            previous is not None
-            and previous_confirmations.get(employee.id) == "confirmed"
-            and sorted(new_assignments.get(employee.id, []))
-            == sorted(previous_assignments.get(employee.id, []))
-        )
-        session.add(
-            Confirmation(
-                publication_id=publication.id,
-                employee_id=employee.id,
-                status="confirmed" if inherited else "pending",
-                responded_at=previous_responded_at.get(employee.id) if inherited else None,
-            )
-        )
-        if employee.user_id and not inherited:
+    try:
+        session.add(publication)
+        await session.flush()
+        new_assignments: dict[str, list[tuple[str, str]]] = {}
+        for item in parsed_assignments:
+            employee_id = item["employee_id"]
             session.add(
-                Notification(
-                    id=new_id("ntf_"),
-                    user_id=employee.user_id,
-                    type="publication",
-                    title="班表已发布",
-                    body=f"{body.period_start.isoformat()} 起 {body.days} 天班表已发布，请确认。",
-                    link="/me",
+                Assignment(
+                    id=new_id("as_"),
+                    publication_id=publication.id,
+                    employee_id=employee_id,
+                    date=item["date"],
+                    shift_id=item["shift_id"],
+                    start_time=item["start"],
+                    end_time=item["end"],
                 )
             )
-    try:
+            new_assignments.setdefault(employee_id, []).append(
+                (item["date"].isoformat(), item["shift_id"])
+            )
+        for employee_id in sorted(new_assignments):
+            employee = employees_by_id[employee_id]
+            # 未受影响（班次集合不变）且上一版本已确认的员工继承确认；其余重置为 pending。
+            inherited = (
+                previous is not None
+                and previous_confirmations.get(employee.id) == "confirmed"
+                and sorted(new_assignments.get(employee.id, []))
+                == sorted(previous_assignments.get(employee.id, []))
+            )
+            session.add(
+                Confirmation(
+                    publication_id=publication.id,
+                    employee_id=employee.id,
+                    status="confirmed" if inherited else "pending",
+                    responded_at=previous_responded_at.get(employee.id) if inherited else None,
+                )
+            )
+            if employee.user_id and not inherited:
+                session.add(
+                    Notification(
+                        id=new_id("ntf_"),
+                        user_id=employee.user_id,
+                        type="publication",
+                        title="班表已发布",
+                        body=f"{body.period_start.isoformat()} 起 {body.days} 天班表已发布，请确认。",
+                        link="/me",
+                    )
+                )
         await session.commit()
     except IntegrityError:
-        # 并发同 hash 发布：回滚后按 hash 重查，命中即幂等返回，否则显式 409。
+        # flush/commit 阶段并发同 hash 冲突：回滚后按 hash 重查并给出确定语义。
         await session.rollback()
-        existing = await session.scalar(
-            select(Publication).where(Publication.result_hash == body.result_hash)
-        )
+        existing = await _find_publication_by_hash(session, body.result_hash)
         if (
             existing is not None
             and existing.team_id == body.team_id
             and existing.session_id == body.session_id
             and existing.period_start == body.period_start
         ):
+            if existing.status != "published":
+                raise HTTPException(
+                    status_code=409, detail="publication_superseded"
+                ) from None
             response.status_code = 200
             return {"publication_id": existing.id, "version": existing.version}
         raise ConflictError("publication_conflict") from None
