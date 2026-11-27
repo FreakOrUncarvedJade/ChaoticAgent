@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   getOperationsSummary,
   getPublication,
+  humanizeWorkforceError,
   markNotificationRead,
   respondConfirmation,
   sendReminders,
@@ -95,5 +96,25 @@ describe("workforce operations endpoints", () => {
     expect(url).toBe("/workforce-api/publications/pub_1/reminders");
     expect(init?.method).toBe("POST");
     expect(JSON.parse(String(init?.body))).toEqual({ employee_ids: ["emp_1"] });
+  });
+
+  it("maps reminder failure codes to Chinese hints", () => {
+    expect(humanizeWorkforceError("publication_superseded")).toBe("该版本已被替换，无法提醒");
+    expect(humanizeWorkforceError("forbidden")).toBe("无权进行该操作");
+  });
+
+  it("surfaces a superseded reminder failure from the request layer", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ detail: "publication_superseded" }), {
+            status: 409,
+            headers: { "Content-Type": "application/json" },
+          }),
+      ),
+    );
+
+    await expect(sendReminders("pub_1")).rejects.toThrow("该版本已被替换，无法提醒");
   });
 });

@@ -44,19 +44,32 @@ const reminding = ref(false);
 const reminderMessage = ref("");
 const skippedNoAccount = ref(0);
 
-async function remind(): Promise<void> {
-  if (!detail.value || reminding.value || !counts.value.pending) return;
-  if (!window.confirm(`给 ${counts.value.pending} 位未确认员工发送站内提醒？`)) return;
-  reminding.value = true;
+function resetReminderState(): void {
   reminderMessage.value = "";
+  skippedNoAccount.value = 0;
+  reminding.value = false;
+}
+
+async function remind(): Promise<void> {
+  const current = detail.value;
+  if (!current || current.status !== "published" || reminding.value || !counts.value.pending) {
+    return;
+  }
+  if (!window.confirm(`给 ${counts.value.pending} 位未确认员工发送站内提醒？`)) return;
+  const token = detailToken;
+  reminding.value = true;
+  error.value = "";
+  reminderMessage.value = "";
+  skippedNoAccount.value = 0;
   try {
-    const data = await api.sendReminders(detail.value.id);
+    const data = await api.sendReminders(current.id);
+    if (token !== detailToken) return;
     reminderMessage.value = data.message;
     skippedNoAccount.value = data.skipped_no_account;
   } catch (e) {
-    error.value = message(e);
+    if (token === detailToken) error.value = message(e);
   } finally {
-    reminding.value = false;
+    if (token === detailToken) reminding.value = false;
   }
 }
 
@@ -66,6 +79,7 @@ async function copyReminder(): Promise<void> {
 
 async function loadDetail(publicationId: string): Promise<void> {
   const token = ++detailToken;
+  resetReminderState();
   if (!publicationId) {
     detail.value = null;
     return;
@@ -81,6 +95,7 @@ async function load(): Promise<void> {
     publications.value = [];
     selectedId.value = "";
     detail.value = null;
+    resetReminderState();
     return;
   }
   loading.value = true;
@@ -97,6 +112,7 @@ async function load(): Promise<void> {
       publications.value = [];
       selectedId.value = "";
       detail.value = null;
+      resetReminderState();
       error.value = message(e);
     }
   } finally {
@@ -153,10 +169,16 @@ watch(
         待确认 {{ counts.pending }} · 已确认 {{ counts.confirmed }} · 已拒绝 {{ counts.declined }}
       </p>
       <div class="actions">
-        <button type="button" class="btn" :disabled="reminding || !counts.pending" @click="remind">
+        <button
+          type="button"
+          class="btn"
+          :disabled="reminding || detail.status !== 'published' || !counts.pending"
+          @click="remind"
+        >
           {{ reminding ? "发送中…" : `提醒未确认 (${counts.pending})` }}
         </button>
       </div>
+      <p v-if="detail.status !== 'published'" class="hint">该版本已被替换，仅可查看，无法提醒。</p>
       <div v-if="reminderMessage" class="reminder-box">
         <textarea class="input" rows="3" readonly :value="reminderMessage" />
         <button type="button" class="btn" @click="copyReminder">复制文案</button>

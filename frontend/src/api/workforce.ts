@@ -23,6 +23,8 @@ const WORKFORCE_ERROR_MESSAGES: Record<string, string> = {
   empty_schedule: "班表为空，无法发布",
   decline_reason_required: "拒绝原因至少 4 个字",
   password_change_required: "请先修改初始密码",
+  publication_superseded: "该版本已被替换，无法提醒",
+  forbidden: "无权进行该操作",
 };
 
 const WORKFORCE_VALIDATION_MESSAGE = "输入有误，请检查表单";
