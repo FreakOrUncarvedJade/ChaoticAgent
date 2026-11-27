@@ -19,7 +19,6 @@ from common.db import get_session
 from common.errors import ConflictError, NotFoundError, SsaError, UpstreamError, ValidationError
 from common.ids import new_id
 from common.jobs import TERMINAL, create_job, get_job, request_cancel
-from common.llm import build_llm
 from common.logging import setup_logging
 from common.models import SchedulePeriod, ScheduleSession
 from constraints.dsl.models import Constraint, DemandInterval, ScheduleProblem
@@ -27,6 +26,7 @@ from constraints.dsl.templates import load_template
 from orchestrator import auth, periods, reviews
 from orchestrator.audit import AuditAdapter, AuditRepo
 from orchestrator.clients import HttpConstraintClient, HttpSolverClient
+from orchestrator.llm_runtime import DbLlm
 from orchestrator.pipeline import Deps
 from orchestrator.state import initial_state
 from orchestrator.worker import worker_loop
@@ -66,7 +66,7 @@ class ReviewIn(BaseModel):
 def build_deps() -> Deps:
     settings = get_settings()
     return Deps(
-        llm=build_llm(settings),
+        llm=DbLlm(settings),
         constraints=HttpConstraintClient(settings.constraint_url),
         solver=HttpSolverClient(settings.solver_url),
         audit=AuditAdapter(),
