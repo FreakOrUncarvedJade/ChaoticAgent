@@ -72,8 +72,8 @@ conftest.py      共享 DB fixture
 
 ```powershell
 .venv\Scripts\python -m pytest -q -W error -m "not llm"
-.venv\Scripts\ruff check common constraints solver data_service evalsvc orchestrator scripts
-Set-Location frontend; npm run test:unit; npm run build; Set-Location ..
+.venv\Scripts\ruff check .
+Set-Location frontend; npm run test:unit; npm run build; npx vue-tsc --noEmit; Set-Location ..
 ```
 
 ### AI 模板向导测试
@@ -90,20 +90,20 @@ Set-Location frontend; npm run test:unit; npm run build; Set-Location ..
 
 ## 员工端与班表发布（Phase 1）
 
-员工服务的入口都挂在 `/workforce/api/` 下，前端经 nginx（容器内 `/workforce-api/` → `workforce:8005/workforce/api/`）或 vite dev proxy 访问。完整流程：
+员工服务的面向前端接口挂在 `/workforce/api/` 下，前端经 nginx（容器内 `/workforce-api/` → `workforce:8005/workforce/api/`）或 vite dev proxy 访问。服务间内部接口 `/internal/snapshot`、`/internal/publications` **不在** `/workforce/api/` 之下，nginx 只反代 `/workforce-api/`，因此它们不经前端暴露，且只接受带 `X-SSA-Service-Token` 的服务调用。完整流程：
 
 1. **建团队与员工**：管理员登录后进入「团队排班」创建团队（如「A店」），逐条录入员工（工号 `employee_no` + 姓名 + 技能 / 时薪 / 周工时上限）。
-2. **开通账号**：员工行点「开通账号」，orchestrator 以 `employee_no` 为用户名创建账号并返回**临时密码**（仅显示一次）；员工首次登录被强制改密，改密后进入「我的班表」。
+2. **开通账号**：员工行点「开通账号」，orchestrator 以 `employee_no` 为用户名创建账号并返回**临时密码**（仅显示一次）；员工首次登录被强制改密。改密成功后不会自动跳转，员工自行点击「我的班表」进入（改密会刷新登录态，守卫不再拦截）。
 3. **维护可用性**：在「团队排班」为员工登记整日不可用或期望上班日期（`unavailable` / `preferred`），可选附说明。
-4. **发起排班**：在工作台选择团队 + 模板发起会话。orchestrator 用 `GET /internal/snapshot`（携带 `X-SSA-Service-Token`）拉取该团队在职员工、不可用日期与偏好，交给约束 / 求解流水线；审核 gate 通过后得到方案。
+4. **发起排班**：在工作台先选「团队」（管理员 / 主管必选，下拉来自 `/workforce/api/me/profile` 返回的可见团队；无团队时提示先到「团队排班」创建），再选模板并发起会话。orchestrator 用 `GET /internal/snapshot`（携带 `X-SSA-Service-Token`）拉取该团队在职员工、不可用日期与偏好，交给约束 / 求解流水线；审核 gate 通过后得到方案。会话详情会带上 `team_id`，只有团队排班会话才允许发布。
 5. **发布班表**：结果审核通过后点「发布班表」，编排服务把 `problem` + `solution` 通过 `POST /internal/publications` 写入 workforce。发布按 `(team_id, period_start)` 自增版本，同一 `result_hash` 幂等（重复发布返回同一版本），旧版本置为 `superseded`，并给受影响员工写站内通知。
-6. **员工确认**：员工在「我的班表」（前端路由 `/me`）查看本人班次并「确认班表」；拒绝必须填写原因（≥4 字），主管会收到通知。新版本发布时，班次未变化的员工自动继承此前的确认状态。
+6. **员工确认**：员工在「我的班表」（前端路由 `/me`）查看本人班次并「确认班表」；拒绝必须填写原因（≥4 字），主管会收到通知。新版本发布时只继承 `confirmed`：班次未变化且上一版本已确认的保持确认，此前 `declined`（或被改动过班次）的一律重置为 `pending`。
 
 ### Phase 1 边界与限制
 
 - **`employee_no` 即全局唯一登录名**：开通账号时以工号作为 orchestrator 用户名，而用户名全局唯一，因此不同团队不能使用相同工号；工号在团队内还有唯一约束。跨团队同名工号需先在后续版本引入独立登录名映射。
-- **只有整日可用性参与排班**：`/internal/snapshot` 只消费 `start_time` / `end_time` 为空的整日记录；带时间窗的可用性不会影响排班，服务会记录一条 warning（显式告警，不静默丢弃）。时间窗粒度排班留待后续版本。
-- **依赖服务间令牌**：`SSA_SERVICE_TOKEN` 在 orchestrator 与 workforce 两侧必须一致；缺失或错误时快照 / 发布 / 开通账号返回 401 或 503（fail-loud，不降级）。
+- **只有整日可用性参与排班**：`/internal/snapshot` 只消费 `start_time` 为空的整日记录（整日不可用 / 整日期望上班）；`start_time` 非空的时间窗记录会被忽略并打一条 warning（显式告警，不静默丢弃），不影响排班。时间窗粒度排班留待后续版本。
+- **依赖服务间令牌**：`SSA_SERVICE_TOKEN` 在 orchestrator 与 workforce 两侧必须一致。缺失 → 503 `service_token_not_configured`；令牌错误时直连内部接口返回 401 `service_token_invalid`，经业务链路会被上游映射为 502（发布 `workforce_publish_failed`、开通账号 `orchestrator_upstream_error`），或 503 `workforce_unavailable`（取团队快照）。全部 fail-loud，不降级。
 - 发布是版本化追加，不原地修改；发布数据落独立 workforce 库（`55433`），与主库隔离。
 
 ## Docker Compose（容器化运行）
