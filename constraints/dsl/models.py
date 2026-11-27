@@ -42,6 +42,8 @@ class Shift(BaseModel):
     end: str
     demand: int = Field(default=1, ge=0)
     required_skills: list[str] = Field(default_factory=list)
+    # 自定义维度要求：键值需与员工 attributes 完全一致
+    requirements: dict[str, str] = Field(default_factory=dict)
     demand_by_weekday: dict[int, int] | None = None
 
     @field_validator("start", "end")
@@ -140,6 +142,8 @@ class Employee(BaseModel):
 
     id: str
     skills: list[str] = Field(default_factory=list)
+    # 自定义维度属性：可由 attribute_match 约束与班次 requirements 匹配
+    attributes: dict[str, str] = Field(default_factory=dict)
     hourly_cost: float = Field(default=0.0, ge=0)
     # 工时上下限按整个 horizon 累计（最长 56 天），因此上限放到 56×24h
     max_weekly_hours: float = Field(default=40, ge=0, le=1344)

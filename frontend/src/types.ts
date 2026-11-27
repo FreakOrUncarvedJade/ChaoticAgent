@@ -10,12 +10,14 @@ export interface Shift {
   end: string;
   demand?: number;
   required_skills?: string[];
+  requirements: Record<string, string>;
   demand_by_weekday?: Record<number, number> | null;
 }
 
 export interface Employee {
   id: string;
   skills?: string[];
+  attributes: Record<string, string>;
   hourly_cost?: number;
   max_weekly_hours?: number;
   min_weekly_hours?: number;

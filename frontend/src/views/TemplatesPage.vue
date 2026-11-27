@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import KeyValueEditor from "../components/KeyValueEditor.vue";
 import { useTemplatesStore } from "../stores/templates";
 import { useToastStore } from "../stores/toast";
 import type {
@@ -25,6 +26,7 @@ interface ParamDef {
   label: string;
   kind: "number" | "select" | "days";
   options?: string[];
+  optionLabels?: Record<string, string>;
   default?: number | string;
   min?: number;
   max?: number;
@@ -69,6 +71,10 @@ const CONSTRAINT_DEFS: ConstraintDef[] = [
         label: "指标",
         kind: "select",
         options: ["night_shift_variance", "weekend_shift_variance"],
+        optionLabels: {
+          night_shift_variance: "夜班班次方差",
+          weekend_shift_variance: "周末班次方差",
+        },
         default: "night_shift_variance",
       },
     ],
@@ -85,9 +91,15 @@ const CONSTRAINT_DEFS: ConstraintDef[] = [
     label: "固定休息日",
     params: [{ key: "days", label: "星期（0=周一，逗号分隔）", kind: "days" }],
   },
+  { type: "attribute_match", label: "自定义维度匹配", params: [] },
 ];
 
 const WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+const TEMPLATE_LABELS: Record<string, string> = {
+  call_center: "呼叫中心",
+  hospital: "医院",
+  chain_store: "连锁门店",
+};
 
 const store = useTemplatesStore();
 const toast = useToastStore();
@@ -117,11 +129,21 @@ function blankPayload(templateName: string): ScheduleProblemPayload {
     version: "1.0",
     template: templateName,
     horizon: { start: iso, days: 7 },
-    shifts: [{ id: "day", start: "08:00", end: "16:00", demand: 1, required_skills: [] }],
+    shifts: [
+      {
+        id: "day",
+        start: "08:00",
+        end: "16:00",
+        demand: 1,
+        required_skills: [],
+        requirements: {},
+      },
+    ],
     employees: [
       {
         id: "E01",
         skills: [],
+        attributes: {},
         hourly_cost: 20,
         max_weekly_hours: 40,
         unavailable: [],
@@ -178,7 +200,7 @@ async function openCopy(item: TemplateItem): Promise<void> {
   try {
     const detail = await store.detail(item.id);
     draft.value = clonePayload(detail.payload);
-    name.value = nextCopyName(item.name, names.value);
+    name.value = nextCopyName(templateLabel(item), names.value);
     editingId.value = null;
     resetEditorState();
     notice.value =
@@ -221,6 +243,7 @@ function addShift(): void {
     end: "16:00",
     demand: 1,
     required_skills: [],
+    requirements: {},
   });
 }
 
@@ -235,6 +258,7 @@ function addEmployee(): void {
   draft.value.employees.push({
     id: `E${String(index).padStart(2, "0")}`,
     skills: [],
+    attributes: {},
     hourly_cost: 20,
     max_weekly_hours: 40,
     unavailable: [],
@@ -441,7 +465,7 @@ async function onSave(): Promise<void> {
 }
 
 async function onDelete(item: TemplateItem): Promise<void> {
-  if (!window.confirm(`确认删除模板「${item.name}」？此操作不可恢复。`)) return;
+  if (!window.confirm(`确认删除模板「${templateLabel(item)}」？此操作不可恢复。`)) return;
   try {
     await store.remove(item.id);
     toast.push("success", "模板已删除");
@@ -457,7 +481,7 @@ async function onExport(item: TemplateItem): Promise<void> {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `${item.name}.json`;
+    link.download = `${templateLabel(item)}.json`;
     link.click();
     URL.revokeObjectURL(url);
   } catch (e) {
@@ -490,6 +514,10 @@ async function onImport(event: Event): Promise<void> {
   } finally {
     input.value = "";
   }
+}
+
+function templateLabel(item: TemplateItem): string {
+  return item.source === "builtin" ? TEMPLATE_LABELS[item.name] ?? item.name : item.name;
 }
 
 function statText(item: TemplateItem): string {
@@ -541,7 +569,7 @@ onMounted(() => {
           <tbody>
             <tr v-for="item in items" :key="item.id">
               <td>
-                <strong>{{ item.name }}</strong>
+                <strong>{{ templateLabel(item) }}</strong>
                 <span v-if="item.invalid" class="badge danger">内容损坏</span>
               </td>
               <td>
@@ -832,6 +860,42 @@ onMounted(() => {
 
         <section class="card">
           <div class="section-head">
+            <h3>班次维度要求</h3>
+          </div>
+          <p class="hint">
+            键值需与员工属性完全一致才能排该班次；需同时添加「自定义维度匹配」约束（硬约束=必须匹配，软约束=尽量匹配）。
+          </p>
+          <div class="dimension-list">
+            <div v-for="shift in draft.shifts" :key="shift.id" class="dimension-row">
+              <span class="dimension-name">班次 {{ shift.id }}</span>
+              <KeyValueEditor
+                v-model="shift.requirements"
+                key-placeholder="例如 门店"
+                value-placeholder="例如 A"
+              />
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <h3>员工维度属性</h3>
+          </div>
+          <p class="hint">例如 门店=A、岗位等级=L2；维度名可自由定义，与班次维度要求配合使用。</p>
+          <div class="dimension-list">
+            <div v-for="employee in draft.employees" :key="employee.id" class="dimension-row">
+              <span class="dimension-name">{{ employee.id }}</span>
+              <KeyValueEditor
+                v-model="employee.attributes"
+                key-placeholder="例如 门店"
+                value-placeholder="例如 A"
+              />
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
             <h3>约束</h3>
             <button type="button" class="btn btn-sm" @click="addConstraint">添加约束</button>
           </div>
@@ -867,7 +931,7 @@ onMounted(() => {
                   @change="setTextParam(constraint, param.key, $event)"
                 >
                   <option v-for="option in param.options" :key="option" :value="option">
-                    {{ option }}
+                    {{ param.optionLabels?.[option] ?? option }}
                   </option>
                 </select>
                 <input
@@ -894,6 +958,7 @@ onMounted(() => {
           </div>
           <p class="hint">
             「覆盖人数」的按班次最低人数（min_by_shift）等高级参数请在 JSON 页签配置。
+            「自定义维度匹配」硬约束下属性不一致不能排班；软约束按违反次数扣分。
           </p>
         </section>
       </div>
@@ -946,6 +1011,9 @@ onMounted(() => {
 .input-sm { width: 100%; min-width: 90px; padding: 5px 8px; font-size: 12px; }
 .input-xs { width: 64px; padding: 5px 6px; font-size: 12px; }
 .constraint-list { display: flex; flex-direction: column; gap: 10px; }
+.dimension-list { display: flex; flex-direction: column; gap: 8px; }
+.dimension-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.dimension-name { min-width: 110px; font-size: 12px; color: var(--muted); }
 .constraint-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; }
 .constraint-row > select.input { max-width: 220px; }
 .constraint-row .level { max-width: 110px; }

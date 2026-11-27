@@ -112,6 +112,11 @@ export function parsePayloadJson(text: string): ScheduleProblemPayload {
     version: payload.version ?? "1.0",
     template: payload.template ?? "custom",
     ...payload,
+    shifts: payload.shifts.map((shift) => ({ ...shift, requirements: shift.requirements ?? {} })),
+    employees: payload.employees.map((employee) => ({
+      ...employee,
+      attributes: employee.attributes ?? {},
+    })),
   } as ScheduleProblemPayload;
 }
 

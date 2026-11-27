@@ -66,6 +66,12 @@ class PreferenceParams(BaseModel):
     penalty_per_violation: float = 1.0
 
 
+class AttributeMatchParams(BaseModel):
+    """自定义维度匹配：班次 requirements 的每个键值都需与员工 attributes 一致。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class DayOffParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -183,6 +189,7 @@ PARAM_MODELS: dict[str, type[BaseModel]] = {
     "skill_match": SkillParams,
     "fairness": FairnessParams,
     "preference_satisfaction": PreferenceParams,
+    "attribute_match": AttributeMatchParams,
     "required_day_off": DayOffParams,
     # INRC-II 风格的软约束（见 solver/soft.py）
     "optimal_coverage": OptimalCoverageParams,

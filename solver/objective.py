@@ -17,7 +17,7 @@ from collections.abc import Iterable, Sequence
 from pydantic import BaseModel, Field
 
 from constraints.dsl.models import ScheduleProblem, shift_hours
-from solver.model import Assignment, SolveContext, is_night_shift
+from solver.model import Assignment, SolveContext, attribute_mismatch, is_night_shift
 from solver.soft import collect_soft_terms
 
 COST_SCALE = 1
@@ -35,6 +35,7 @@ class ObjectiveWeights(BaseModel):
     cost: float = Field(default=1.0, ge=0)
     fairness: float = Field(default=1.0, ge=0)
     preference: float = Field(default=1.0, ge=0)
+    attribute: float = Field(default=1.0, ge=0)
     min_hours: float = Field(default=1.0, ge=0)
     stability: float = Field(default=1.0, ge=0)
     soft: float = Field(default=1.0, ge=0)
@@ -202,6 +203,18 @@ def add_objective(
         if pref_terms:
             terms.append(sum(pref_terms) * _to_int(pref_weight, "preference"))
     scales["preference"] = pref_weight
+
+    # 自定义维度：软匹配把每次“属性不一致却被排班”折算为目标罚分
+    attr_weight = weights.attribute * _soft_weight(ctx, "attribute_match", 0.0) * PREFERENCE_SCALE
+    if attr_weight > 0:
+        attr_terms = [
+            var
+            for (eid, _day, sid), var in ctx.x.items()
+            if attribute_mismatch(ctx.employee_by_id[eid], ctx.shift_by_id[sid])
+        ]
+        if attr_terms:
+            terms.append(sum(attr_terms) * _to_int(attr_weight, "attribute_match"))
+    scales["attribute_match"] = attr_weight
 
     # 契约类软约束（覆盖缺口、连续天数、周末、班次数）：每违规单位 = SOFT_SCALE × 约束权重
     soft_unit = _to_int(weights.soft * SOFT_SCALE, "soft")

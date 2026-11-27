@@ -45,6 +45,11 @@ class SolveContext:
         return self.by_day_shift.get((day, shift_id), [])
 
 
+def attribute_mismatch(employee: Employee, shift: Shift) -> bool:
+    """班次的每条自定义维度要求都需与员工属性完全一致。"""
+    return any(employee.attributes.get(key) != value for key, value in shift.requirements.items())
+
+
 def build_model(problem: ScheduleProblem) -> SolveContext:
     """只为“当天可用且具备班次资质”的员工建变量：两类硬约束在建模阶段即过滤。"""
     model = cp_model.CpModel()
@@ -54,6 +59,9 @@ def build_model(problem: ScheduleProblem) -> SolveContext:
     x: dict[tuple[str, date, str], cp_model.IntVar] = {}
     by_employee: dict[str, dict[tuple[date, str], cp_model.IntVar]] = defaultdict(dict)
     by_day_shift: dict[tuple[date, str], list[cp_model.IntVar]] = defaultdict(list)
+    hard_attribute = any(
+        c.type == "attribute_match" and c.level == "hard" for c in problem.constraints
+    )
     for emp in problem.employees:
         unavailable = set(emp.unavailable)
         for day in dates:
@@ -61,6 +69,8 @@ def build_model(problem: ScheduleProblem) -> SolveContext:
                 continue
             for shift in problem.shifts:
                 if shift.required_skills and not set(shift.required_skills).issubset(set(emp.skills)):
+                    continue
+                if hard_attribute and attribute_mismatch(emp, shift):
                     continue
                 var = model.NewBoolVar(f"x_{emp.id}_{day.isoformat()}_{shift.id}")
                 x[(emp.id, day, shift.id)] = var

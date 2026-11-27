@@ -94,12 +94,16 @@ async def test_create_rejects_bad_name_and_payload(client):
 async def test_create_roundtrip_forces_template_name_and_delete(client):
     payload = await _builtin_payload(client)
     payload["template"] = "something-else"
+    payload["shifts"][0]["requirements"] = {"store": "A"}
+    payload["employees"][0]["attributes"] = {"store": "A"}
     created = await client.post("/v1/templates", json={"name": "A", "payload": payload})
     assert created.status_code == 201
     body = created.json()
     assert body["id"].startswith("tpl_")
     assert body["name"] == "A"
     assert body["payload"]["template"] == "A"
+    assert body["payload"]["shifts"][0]["requirements"] == {"store": "A"}
+    assert body["payload"]["employees"][0]["attributes"] == {"store": "A"}
 
     detail = await client.get(f"/v1/templates/{body['id']}")
     assert detail.status_code == 200

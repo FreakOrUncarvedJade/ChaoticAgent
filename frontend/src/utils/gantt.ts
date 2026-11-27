@@ -40,7 +40,7 @@ function resolveDates(assignments: Assignment[], dates?: string[]): string[] {
  */
 export function layoutGantt(
   assignments: Assignment[],
-  shifts: Shift[],
+  shifts: Pick<Shift, "id" | "start" | "end">[],
   pxPerHour = 40,
   dates?: string[],
 ): GanttBar[] {
@@ -82,7 +82,7 @@ export function layoutGantt(
 /** 周视图：横轴按日期列，列内仍按 24 小时定位。 */
 export function layoutGanttWeek(
   assignments: Assignment[],
-  shifts: Shift[],
+  shifts: Pick<Shift, "id" | "start" | "end">[],
   dates: string[],
   pxPerHour = 40,
 ): GanttWeekBar[] {

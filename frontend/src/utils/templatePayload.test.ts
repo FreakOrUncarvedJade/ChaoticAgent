@@ -14,12 +14,20 @@ const base: ScheduleProblemPayload = {
   template: "X",
   horizon: { start: "2026-12-07", days: 7 },
   shifts: [
-    { id: "day", start: "08:00", end: "20:00", demand: 2, required_skills: ["RN"] },
+    {
+      id: "day",
+      start: "08:00",
+      end: "20:00",
+      demand: 2,
+      required_skills: ["RN"],
+      requirements: {},
+    },
   ],
   employees: [
     {
       id: "E1",
       skills: ["RN"],
+      attributes: {},
       hourly_cost: 40,
       max_weekly_hours: 40,
       preferences: { avoid_shifts: ["night"], wanted_shifts: ["day"] },

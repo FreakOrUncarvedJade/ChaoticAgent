@@ -9,7 +9,7 @@ from constraints.dsl.models import (
     demand_intervals_for,
     parse_hhmm,
 )
-from solver.model import Assignment
+from solver.model import Assignment, attribute_mismatch
 
 
 def _ci(problem: ScheduleProblem, kind: str) -> int:
@@ -33,6 +33,9 @@ def verify_solution(problem: ScheduleProblem, assignments: list[Assignment]) -> 
         if c.type == "required_day_off" and c.level == "hard"
     ]
     hard_day_off_days = [days for days in hard_day_off_days if days]
+    hard_attribute = any(
+        c.type == "attribute_match" and c.level == "hard" for c in problem.constraints
+    )
 
     for a in assignments:
         if a.employee_id not in employees or a.shift_id not in shifts:
@@ -71,6 +74,20 @@ def verify_solution(problem: ScheduleProblem, assignments: list[Assignment]) -> 
                     constraint_type="skill_match",
                     message=f"{emp.id} 缺少班次 {shift.id} 要求的资质 {shift.required_skills}",
                     details={"employee_id": emp.id, "shift_id": shift.id},
+                )
+            )
+        if hard_attribute and attribute_mismatch(emp, shift):
+            violations.append(
+                ConstraintViolation(
+                    constraint_index=_ci(problem, "attribute_match"),
+                    constraint_type="attribute_match",
+                    message=f"{emp.id} 不满足班次 {shift.id} 的自定义维度要求 {shift.requirements}",
+                    details={
+                        "employee_id": emp.id,
+                        "shift_id": shift.id,
+                        "requirements": shift.requirements,
+                        "attributes": emp.attributes,
+                    },
                 )
             )
         for days in hard_day_off_days:
