@@ -4,11 +4,11 @@
 
 ## 架构一句话
 
-5 个后端服务通过 HTTP 协作，Vue 3 前端只与编排服务交互，排班与审计数据落独立 PostgreSQL。
+6 个后端服务通过 HTTP 协作，Vue 3 前端只与编排服务（`/api/`）和员工服务（`/workforce-api/`）交互，排班与审计数据落主库，团队 / 员工 / 发布班表落独立的 workforce 库。
 
 ## 进程与端口
 
-本期共 6 个进程：5 个后端服务（8000–8004）+ 1 个前端开发服务（8080）。
+本期共 7 个进程：6 个后端服务（8000–8005）+ 1 个前端开发服务（8080）。
 
 | 服务 | 端口 | 职责 |
 |---|---|---|
@@ -17,7 +17,10 @@
 | 求解服务 solver | 8002 | CP-SAT 建模与求解（支持锁定重排） |
 | 数据服务 data | 8003 | 员工、班次、需求曲线、场景数据 |
 | 评测服务 evalsvc | 8004 | 场景生成、三基线、指标与报告 |
-| 前端 frontend | 8080 | 排班表、甘特图、约束 / 对比 / 审计面板 |
+| 员工服务 workforce | 8005 | 团队、员工档案、可用性、发布 / 确认、员工端 `/me` |
+| 前端 frontend | 8080 | 排班表、甘特图、团队排班、我的班表、约束 / 对比 / 审计面板 |
+
+数据库为两个独立 PostgreSQL 实例：主库宿主端口 `55432`（库 / 用户 `ssa`），workforce 库宿主端口 `55433`（库 / 用户 `workforce`）。
 
 ## 项目结构
 
@@ -30,6 +33,7 @@ solver/          CP-SAT 建模、求解、复核、解释 + tests/
 data_service/    场景与需求曲线                + tests/
 evalsvc/         场景生成、基线、指标、报告     + tests/
 orchestrator/    会话、审核 gate、流水线、审计  + tests/
+workforce/       团队、员工、可用性、发布确认  + tests/
 frontend/        Vue 3 + Vite
 scripts/         启动 / 冒烟 / 评测脚本
 docs/            Spec 与实现计划
@@ -39,8 +43,8 @@ conftest.py      共享 DB fixture
 
 ## 快速开始
 
-1. **准备数据库**：独立 PostgreSQL 实例，宿主端口 `55432`，库与用户均为 `ssa`；不要复用其他项目的实例或 DSN。
-2. **配置环境**：复制 `.env.example` 为 `.env`，至少设置 `SSA_DATABASE_URL`。默认 `SSA_LLM_PROVIDER=mock`，无需联网即可运行。
+1. **准备数据库**：两个独立 PostgreSQL 实例——主库宿主端口 `55432`（库 / 用户 `ssa`）、workforce 库宿主端口 `55433`（库 / 用户 `workforce`）；不要复用其他项目的实例或 DSN。未配置 workforce DSN 时该服务回落到本地 SQLite 文件。
+2. **配置环境**：复制 `.env.example` 为 `.env`，至少设置 `SSA_DATABASE_URL`、`SSA_WORKFORCE_DATABASE_URL` 与 `SSA_SERVICE_TOKEN`（orchestrator ↔ workforce 服务间调用令牌，两侧必须一致）。默认 `SSA_LLM_PROVIDER=mock`，无需联网即可运行。
 3. **安装依赖**：
    ```powershell
    python -m venv .venv
@@ -52,6 +56,10 @@ conftest.py      共享 DB fixture
    powershell -ExecutionPolicy Bypass -File scripts\start_local.ps1
    ```
    常用参数：`-NoFrontend` 只起后端；`-Stop` 停止全部进程。日志写入 `%TEMP%\ssa-local-logs`。
+5. **单独启动员工服务**（脚本暂未纳入 workforce）：
+   ```powershell
+   .venv\Scripts\python -m uvicorn workforce.main:app --host 0.0.0.0 --port 8005
+   ```
 
 ## 验收脚本
 
@@ -70,17 +78,37 @@ Set-Location frontend; npm run test:unit; npm run build; Set-Location ..
 
 ### AI 模板向导测试
 
-离线套件默认跳过真实模型：
+没有可用 Key 时，`llm` 标记的真实模型用例自动 skip；离线验收请显式排除：
 
     python -m pytest -q -m "not llm"
+
+注意：若 `.env` 里已配置真实 `DASHSCOPE_API_KEY` 且 `SSA_LLM_PROVIDER` 为真实 provider，`pytest -q` 会**实际调用模型**跑这 5 个用例（耗时且结论依赖模型输出）。
 
 发布前使用 .env 中的 DashScope/OpenAI 配置运行真实 LLM 用例：
 
     python -m pytest orchestrator/tests/test_assistant_real_llm.py -v -m llm
 
+## 员工端与班表发布（Phase 1）
+
+员工服务的入口都挂在 `/workforce/api/` 下，前端经 nginx（容器内 `/workforce-api/` → `workforce:8005/workforce/api/`）或 vite dev proxy 访问。完整流程：
+
+1. **建团队与员工**：管理员登录后进入「团队排班」创建团队（如「A店」），逐条录入员工（工号 `employee_no` + 姓名 + 技能 / 时薪 / 周工时上限）。
+2. **开通账号**：员工行点「开通账号」，orchestrator 以 `employee_no` 为用户名创建账号并返回**临时密码**（仅显示一次）；员工首次登录被强制改密，改密后进入「我的班表」。
+3. **维护可用性**：在「团队排班」为员工登记整日不可用或期望上班日期（`unavailable` / `preferred`），可选附说明。
+4. **发起排班**：在工作台选择团队 + 模板发起会话。orchestrator 用 `GET /internal/snapshot`（携带 `X-SSA-Service-Token`）拉取该团队在职员工、不可用日期与偏好，交给约束 / 求解流水线；审核 gate 通过后得到方案。
+5. **发布班表**：结果审核通过后点「发布班表」，编排服务把 `problem` + `solution` 通过 `POST /internal/publications` 写入 workforce。发布按 `(team_id, period_start)` 自增版本，同一 `result_hash` 幂等（重复发布返回同一版本），旧版本置为 `superseded`，并给受影响员工写站内通知。
+6. **员工确认**：员工在「我的班表」（前端路由 `/me`）查看本人班次并「确认班表」；拒绝必须填写原因（≥4 字），主管会收到通知。新版本发布时，班次未变化的员工自动继承此前的确认状态。
+
+### Phase 1 边界与限制
+
+- **`employee_no` 即全局唯一登录名**：开通账号时以工号作为 orchestrator 用户名，而用户名全局唯一，因此不同团队不能使用相同工号；工号在团队内还有唯一约束。跨团队同名工号需先在后续版本引入独立登录名映射。
+- **只有整日可用性参与排班**：`/internal/snapshot` 只消费 `start_time` / `end_time` 为空的整日记录；带时间窗的可用性不会影响排班，服务会记录一条 warning（显式告警，不静默丢弃）。时间窗粒度排班留待后续版本。
+- **依赖服务间令牌**：`SSA_SERVICE_TOKEN` 在 orchestrator 与 workforce 两侧必须一致；缺失或错误时快照 / 发布 / 开通账号返回 401 或 503（fail-loud，不降级）。
+- 发布是版本化追加，不原地修改；发布数据落独立 workforce 库（`55433`），与主库隔离。
+
 ## Docker Compose（容器化运行）
 
-7 个容器：独立 PostgreSQL（`ssa-postgres`，宿主端口 `55432`）+ 5 个后端 + 前端 nginx（`8080`，`/api/` 反代编排服务）。两种运行形态等价，可按需选择。
+9 个容器：主库 PostgreSQL（`ssa-postgres`，宿主端口 `55432`）+ workforce 库 PostgreSQL（`ssa-workforce-db`，宿主端口 `55433`）+ 6 个后端 + 前端 nginx（`8080`，`/api/` 反代编排服务、`/workforce-api/` 反代员工服务）。两种运行形态等价，可按需选择。
 
 ```powershell
 # 1) 准备环境变量：真实 Key 只写在 .env（已被忽略），不进入镜像
@@ -89,9 +117,10 @@ Copy-Item .env.docker.example .env   # 若已有本地 .env 可跳过；默认 S
 # 2) 构建并启动
 docker compose up -d --build
 
-# 3) 查看状态 / 健康
+# 3) 查看状态 / 健康（期望 9 个容器全部 healthy）
 docker compose ps
 curl http://localhost:8000/healthz
+curl http://localhost:8005/healthz
 
 # 4) 停止（保留数据卷）或连同数据一起清理
 docker compose down
@@ -100,8 +129,10 @@ docker compose down -v
 
 说明：
 
-- 后端镜像只有一个（`ssa-backend:local`），5 个服务通过 `command` 指定入口；前端为 `node:20-alpine` 构建 + `nginx:alpine` 托管。
-- 服务间用容器名互连（`SSA_*_URL=http://<service>:<port>`），数据库 DSN 指向 `postgres:5432`。
+- 后端镜像只有一个（`ssa-backend:local`），6 个服务通过 `command` 指定入口（workforce 入口为 `workforce.main:app`）；前端为 `node:20-alpine` 构建 + `nginx:alpine` 托管。
+- 服务间用容器名互连（`SSA_*_URL=http://<service>:<port>`），主库 DSN 指向 `postgres:5432`，workforce 库 DSN 指向 `workforce-db:5432`。
+- workforce 容器显式设置 `SSA_WORKFORCE_DATABASE_URL`，并通过 `SSA_SERVICE_TOKEN` 与 orchestrator 互调；两库各自持久化到独立数据卷（`ssa_pgdata` / `ssa_workforce_pgdata`）。
+- `SSA_SERVICE_TOKEN` 为空时容器仍会 healthy，但 workforce 内部接口（`/internal/snapshot`、`/internal/publications`）与「开通账号」会返回 503；改完 `.env` 后需 `docker compose up -d` 重建 workforce / orchestrator 才会生效。
 - 国内网络构建慢时可换 PyPI 镜像：`docker compose build --build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple`。
 - 表结构沿用 `init_db` + `create_all` 自动创建，无迁移脚本。
 
@@ -114,7 +145,7 @@ docker compose down -v
 
 ## 部署说明
 
-本期验收形态有两种，均纳入验收：① 本地多进程（`scripts/start_local.ps1`，后端 8000–8004 + 前端 8080）；② Docker Compose（`docker compose up -d --build`，7 个容器）。
+本期验收形态有两种，均纳入验收：① 本地多进程（`scripts/start_local.ps1`，后端 8000–8004 + 前端 8080；workforce 需按「快速开始」第 5 步单独启动，端口 8005）；② Docker Compose（`docker compose up -d --build`，9 个容器，含 8005 与 55433）。
 
 ## 安全提示
 
