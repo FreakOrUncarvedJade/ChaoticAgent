@@ -3,11 +3,20 @@ from datetime import date
 import httpx
 import pytest
 from httpx import ASGITransport
+from sqlalchemy import select
 
 from workforce.auth import Identity, get_identity
 from workforce.db import get_session as db_dep
 from workforce.main import app
-from workforce.models import Confirmation, Employee, Publication, Team, TeamManager
+from workforce.models import (
+    AuditLog,
+    Confirmation,
+    Employee,
+    Notification,
+    Publication,
+    Team,
+    TeamManager,
+)
 
 
 @pytest.fixture
@@ -71,8 +80,8 @@ async def _seed(session):
             result_hash="h2",
         )
     )
-    session.add(Employee(id="e1", team_id="t1", employee_no="E1", display_name="张三"))
-    session.add(Employee(id="e2", team_id="t1", employee_no="E2", display_name="李四"))
+    session.add(Employee(id="e1", user_id="u1", team_id="t1", employee_no="E1", display_name="张三"))
+    session.add(Employee(id="e2", user_id="u2", team_id="t1", employee_no="E2", display_name="李四"))
     session.add(Employee(id="e3", team_id="t2", employee_no="E3", display_name="王五"))
     session.add(Employee(id="e4", team_id="t2", employee_no="E4", display_name="赵六"))
     for pub, emp, status in [
@@ -132,3 +141,53 @@ async def test_summary_ignores_superseded(client, session):
     resp = await client.get("/workforce/api/operations/summary")
     t1 = next(item for item in resp.json()["items"] if item["team_id"] == "t1")
     assert t1["counts"]["total"] == 2
+
+
+async def test_remind_default_pending_only(client, session, as_identity):
+    await _seed(session)
+    as_identity(Identity("u_mgr", "mgr", False))
+    resp = await client.post("/workforce/api/publications/pub_t1/reminders", json={})
+    assert resp.status_code == 200
+    assert resp.json()["reminded"] == 1
+    assert resp.json()["skipped_no_account"] == 0
+    assert "A店" in resp.json()["message"]
+    notes = (await session.scalars(select(Notification).where(Notification.type == "reminder"))).all()
+    assert [note.user_id for note in notes] == ["u1"]
+    audits = (await session.scalars(select(AuditLog))).all()
+    assert [(row.action, row.entity_id) for row in audits] == [("publication.remind", "pub_t1")]
+
+
+async def test_remind_skips_employee_without_account(client, session, as_identity):
+    await _seed(session)
+    employee = await session.get(Employee, "e1")
+    employee.user_id = None
+    await session.commit()
+    as_identity(Identity("u_mgr", "mgr", False))
+    resp = await client.post("/workforce/api/publications/pub_t1/reminders", json={})
+    assert resp.status_code == 200
+    assert resp.json()["reminded"] == 0
+    assert resp.json()["skipped_no_account"] == 1
+
+
+async def test_remind_with_explicit_ids_and_repeat(client, session, as_identity):
+    await _seed(session)
+    as_identity(Identity("u_mgr", "mgr", False))
+    first = await client.post(
+        "/workforce/api/publications/pub_t1/reminders",
+        json={"employee_ids": ["e1", "e2", "e_other"]},
+    )
+    second = await client.post(
+        "/workforce/api/publications/pub_t1/reminders",
+        json={"employee_ids": ["e1"]},
+    )
+    assert first.json()["reminded"] == 1
+    assert second.json()["reminded"] == 1
+    notes = (await session.scalars(select(Notification).where(Notification.type == "reminder"))).all()
+    assert len(notes) == 2
+
+
+async def test_remind_other_team_is_404(client, session, as_identity):
+    await _seed(session)
+    as_identity(Identity("u_mgr", "mgr", False))
+    resp = await client.post("/workforce/api/publications/pub_t2/reminders", json={})
+    assert resp.status_code == 404

@@ -1,12 +1,15 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from workforce.auth import Identity, get_identity
+from common.ids import new_id
+from workforce.audit import record_audit
+from workforce.auth import Identity, get_identity, require_team_manager
 from workforce.db import get_session
-from workforce.models import Confirmation, Publication, Team, TeamManager
+from workforce.models import Confirmation, Employee, Notification, Publication, Team, TeamManager
 
 router = APIRouter(prefix="/workforce/api", tags=["workforce-operations"])
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
@@ -89,3 +92,99 @@ async def operations_summary(session: SessionDep, identity: IdentityDep) -> dict
         )
     )
     return {"items": items}
+
+
+class ReminderIn(BaseModel):
+    employee_ids: list[str] | None = Field(default=None, max_length=500)
+
+
+@router.post("/publications/{publication_id}/reminders")
+async def remind_pending(
+    publication_id: str,
+    body: ReminderIn,
+    session: SessionDep,
+    identity: IdentityDep,
+) -> dict:
+    publication = await session.get(Publication, publication_id)
+    if publication is None:
+        raise HTTPException(status_code=404, detail="not_found")
+    await require_team_manager(session, identity, publication.team_id)
+    if publication.status != "published":
+        raise HTTPException(status_code=409, detail="publication_superseded")
+
+    pending = (
+        await session.scalars(
+            select(Confirmation).where(
+                Confirmation.publication_id == publication_id,
+                Confirmation.status == "pending",
+            )
+        )
+    ).all()
+    target_ids = {row.employee_id for row in pending}
+    if body.employee_ids is not None:
+        target_ids &= set(body.employee_ids)
+
+    employees = (
+        {
+            row.id: row
+            for row in (
+                await session.scalars(
+                    select(Employee).where(
+                        Employee.id.in_(target_ids),
+                        Employee.team_id == publication.team_id,
+                    )
+                )
+            ).all()
+        }
+        if target_ids
+        else {}
+    )
+    reminded = 0
+    skipped_no_account = 0
+    for employee_id in sorted(target_ids):
+        employee = employees.get(employee_id)
+        if employee is None:
+            continue
+        if not employee.user_id:
+            skipped_no_account += 1
+            continue
+        session.add(
+            Notification(
+                id=new_id("ntf_"),
+                user_id=employee.user_id,
+                type="reminder",
+                title="请确认班表",
+                body=(
+                    f"{publication.period_start.isoformat()} 起 {publication.days} 天"
+                    "班表尚未确认，请尽快确认。"
+                ),
+                link="/me",
+            )
+        )
+        reminded += 1
+
+    team = await session.get(Team, publication.team_id)
+    team_name = team.name if team is not None else publication.team_id
+    message = (
+        f"【班表提醒】{team_name} {publication.period_start.isoformat()} 起 "
+        f"{publication.days} 天班表尚未确认，请尽快在「我的班表」确认。"
+    )
+    record_audit(
+        session,
+        actor_user_id=identity.user_id,
+        action="publication.remind",
+        entity="publication",
+        entity_id=publication_id,
+        detail={
+            "publication_id": publication_id,
+            "team_id": publication.team_id,
+            "reminded": reminded,
+            "skipped_no_account": skipped_no_account,
+        },
+    )
+    await session.commit()
+    return {
+        "reminded": reminded,
+        "skipped_no_account": skipped_no_account,
+        "message": message,
+    }
