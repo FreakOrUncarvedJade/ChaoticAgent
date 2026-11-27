@@ -1,7 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +27,13 @@ class TeamPatch(BaseModel):
     description: str | None = Field(default=None, max_length=300)
     timezone: str | None = Field(default=None, max_length=64)
     active: bool | None = None
+
+    @model_validator(mode="after")
+    def _reject_null(self) -> "TeamPatch":
+        for field in self.model_fields_set:
+            if getattr(self, field) is None:
+                raise ValueError(f"{field} 不能为空")
+        return self
 
 
 class ManagersIn(BaseModel):

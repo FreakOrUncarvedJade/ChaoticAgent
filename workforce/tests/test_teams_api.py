@@ -41,6 +41,25 @@ async def test_duplicate_name_conflicts(client):
     assert resp.status_code == 409
 
 
+async def test_patch_rejects_explicit_null(client):
+    created = await client.post("/workforce/api/teams", json={"name": "A店"})
+    team_id = created.json()["id"]
+    resp = await client.patch(f"/workforce/api/teams/{team_id}", json={"description": None})
+    assert resp.status_code == 422
+
+
+async def test_patch_updates_field(client):
+    created = await client.post("/workforce/api/teams", json={"name": "A店"})
+    team_id = created.json()["id"]
+    resp = await client.patch(
+        f"/workforce/api/teams/{team_id}", json={"description": "新描述", "active": False}
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["description"] == "新描述"
+    assert body["active"] is False
+
+
 async def test_manager_sees_only_own_teams(client, session):
     session.add(Team(id="t1", name="A店"))
     session.add(Team(id="t2", name="B店"))
