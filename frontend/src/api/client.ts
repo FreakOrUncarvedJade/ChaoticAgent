@@ -91,6 +91,12 @@ export function cancelSession(id: string) {
   return request<{ cancelled: boolean }>(`/v1/sessions/${id}/cancel`, { method: "POST" });
 }
 
+export function publishSession(id: string) {
+  return request<{ publication_id: string; version: number }>(`/v1/sessions/${id}/publish`, {
+    method: "POST",
+  });
+}
+
 export interface AuditDiff {
   from: number;
   to: number;

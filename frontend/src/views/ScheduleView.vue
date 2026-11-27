@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { publishSession } from "../api/client";
 import AiTemplatePanel from "../components/AiTemplatePanel.vue";
 import ReviewBar from "../components/ReviewBar.vue";
 import ScheduleGrid from "../components/ScheduleGrid.vue";
@@ -15,6 +16,7 @@ const toast = useToastStore();
 const assist = useAssistantStore();
 const requirement = ref("");
 const selected = ref("builtin:call_center");
+const publishing = ref(false);
 
 watch(selected, () => {
   if (selected.value !== "ai") assist.reset();
@@ -61,6 +63,19 @@ async function onSubmit(payload: { decision: "approve" | "reject"; comment?: str
     return;
   }
   await store.submitReview(gate.value.gate, payload);
+}
+
+async function onPublish(): Promise<void> {
+  if (!store.sessionId || publishing.value) return;
+  publishing.value = true;
+  try {
+    await publishSession(store.sessionId);
+    toast.push("success", "班表已发布，员工可在「我的班表」确认");
+  } catch (e) {
+    toast.push("error", e instanceof Error ? e.message : "发布失败");
+  } finally {
+    publishing.value = false;
+  }
 }
 
 function onToggleLock(value: Assignment) {
@@ -146,6 +161,10 @@ onMounted(() => {
       <span v-if="store.message">{{ store.message }}</span>
     </div>
 
+    <div v-if="store.detail?.team_id && store.detail.stage === 'published'" class="publish-bar">
+      <button class="btn btn-primary" :disabled="publishing" @click="onPublish">发布班表</button>
+    </div>
+
     <ScheduleGrid
       v-if="employees.length && dates.length"
       :employees="employees"
@@ -182,6 +201,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .manage-link { font-size: 12px; color: var(--primary); text-decoration: none; align-self: flex-start; }
 .manage-link:hover { text-decoration: underline; }
 .status { display: flex; flex-wrap: wrap; gap: 12px; font-size: 13px; color: var(--muted); }
+.publish-bar { display: flex; justify-content: flex-end; }
 .error { color: #b91c1c; }
 .warn { color: #b45309; }
 </style>
