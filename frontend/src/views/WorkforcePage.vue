@@ -1,18 +1,151 @@
 <script setup lang="ts">
+import { computed, onMounted, ref } from "vue";
+import * as api from "../api/workforce";
 import { useWorkforceStore } from "../stores/workforce";
+import AvailabilityPanel from "./workforce/AvailabilityPanel.vue";
+import EmployeesPanel from "./workforce/EmployeesPanel.vue";
+import TeamsPanel from "./workforce/TeamsPanel.vue";
 
-const wf = useWorkforceStore();
+type Tab = "teams" | "employees" | "availability";
+
+const store = useWorkforceStore();
+const tab = ref<Tab>("teams");
+const teams = ref<api.Team[]>([]);
+const activeTeamId = ref("");
+const employees = ref<api.Employee[]>([]);
+const selectedEmployeeId = ref("");
+const error = ref("");
+
+const isAdmin = computed(() => store.role === "admin");
+const activeTeam = computed(
+  () => teams.value.find((team) => team.id === activeTeamId.value) ?? null,
+);
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : "加载失败";
+}
+
+async function loadEmployees(): Promise<void> {
+  if (!activeTeamId.value) {
+    employees.value = [];
+    selectedEmployeeId.value = "";
+    return;
+  }
+  employees.value = (await api.listEmployees(activeTeamId.value)).items;
+  if (!employees.value.some((employee) => employee.id === selectedEmployeeId.value)) {
+    selectedEmployeeId.value = employees.value[0]?.id ?? "";
+  }
+}
+
+async function loadTeams(): Promise<void> {
+  if (!store.loaded) await store.load();
+  teams.value = (await api.listTeams()).items;
+  if (!teams.value.some((team) => team.id === activeTeamId.value)) {
+    activeTeamId.value = teams.value[0]?.id ?? "";
+    selectedEmployeeId.value = "";
+  }
+  await loadEmployees();
+}
+
+async function refreshTeams(): Promise<void> {
+  error.value = "";
+  try {
+    await loadTeams();
+  } catch (e) {
+    error.value = message(e);
+  }
+}
+
+async function refreshEmployees(): Promise<void> {
+  error.value = "";
+  try {
+    await loadEmployees();
+  } catch (e) {
+    error.value = message(e);
+  }
+}
+
+async function onTeamChange(event: Event): Promise<void> {
+  activeTeamId.value = (event.target as HTMLSelectElement).value;
+  selectedEmployeeId.value = "";
+  await refreshEmployees();
+}
+
+onMounted(refreshTeams);
 </script>
 
 <template>
-  <section class="card">
-    <h2>团队排班</h2>
-    <p class="hint">
-      当前管理 {{ wf.teams.length }} 个团队，团队与员工管理功能将在后续版本提供。
-    </p>
+  <section class="workforce">
+    <header class="head">
+      <div>
+        <h2>团队排班</h2>
+        <p class="hint">维护团队、员工档案与员工上下班偏好；开通账号后员工可在「我的排班」查看班表。</p>
+      </div>
+    </header>
+
+    <p v-if="error" class="form-error">{{ error }}</p>
+
+    <div class="tabs">
+      <button type="button" class="btn" :class="{ active: tab === 'teams' }" @click="tab = 'teams'">
+        团队
+      </button>
+      <button
+        type="button"
+        class="btn"
+        :class="{ active: tab === 'employees' }"
+        @click="tab = 'employees'"
+      >
+        员工
+      </button>
+      <button
+        type="button"
+        class="btn"
+        :class="{ active: tab === 'availability' }"
+        @click="tab = 'availability'"
+      >
+        偏好
+      </button>
+    </div>
+
+    <div v-if="tab !== 'teams' && teams.length" class="team-bar card">
+      <label class="field team-select">
+        当前团队
+        <select class="input" :value="activeTeamId" @change="onTeamChange">
+          <option v-for="team in teams" :key="team.id" :value="team.id">
+            {{ team.name }}（{{ team.employee_count }} 人）
+          </option>
+        </select>
+      </label>
+      <p class="hint">当前团队：{{ activeTeam?.name ?? "—" }}</p>
+    </div>
+
+    <TeamsPanel
+      v-if="tab === 'teams'"
+      :teams="teams"
+      :is-admin="isAdmin"
+      @changed="refreshTeams"
+    />
+    <EmployeesPanel
+      v-else-if="tab === 'employees'"
+      :team-id="activeTeamId"
+      :employees="employees"
+      @changed="refreshEmployees"
+    />
+    <AvailabilityPanel
+      v-else
+      :employees="employees"
+      :employee-id="selectedEmployeeId"
+      @employee="selectedEmployeeId = $event"
+    />
   </section>
 </template>
 
 <style scoped>
-h2 { margin: 0 0 12px; font-size: 18px; }
+.workforce { display: flex; flex-direction: column; gap: 14px; }
+.head h2 { margin: 0 0 4px; font-size: 18px; }
+.tabs { display: flex; gap: 8px; }
+.tabs .active { border-color: var(--primary); color: var(--primary); background: var(--primary-weak); }
+.team-bar { display: flex; align-items: flex-end; gap: 16px; padding: 12px 20px; }
+.team-bar .hint { margin: 0 0 10px; }
+.team-select { max-width: 320px; }
 </style>
