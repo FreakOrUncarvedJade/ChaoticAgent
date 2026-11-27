@@ -1,3 +1,5 @@
+from datetime import date
+
 import httpx
 import pytest
 from httpx import ASGITransport
@@ -6,7 +8,7 @@ from sqlalchemy import select
 from workforce.auth import Identity, get_identity
 from workforce.db import get_session as db_dep
 from workforce.main import app
-from workforce.models import CalendarToken, Employee, Team, TeamManager
+from workforce.models import Assignment, CalendarToken, Employee, Publication, Team, TeamManager
 
 
 @pytest.fixture
@@ -72,3 +74,78 @@ async def test_reset_other_team_is_404(client, session, as_identity):
     assert (
         await client.post("/workforce/api/employees/e1/calendar-token/reset")
     ).status_code == 404
+
+
+def _app_path(url: str) -> str:
+    # _url() returns the browser/proxy prefix; the ASGI app serves /workforce/api.
+    return url.replace("/workforce-api", "/workforce/api")
+
+
+async def _seed_schedule(session):
+    session.add(Publication(id="pub_v1", team_id="t1", session_id="s1", version=1,
+                            period_start=date(2026, 12, 7), days=3, status="superseded",
+                            result_hash="h1"))
+    session.add(Publication(id="pub_v2", team_id="t1", session_id="s2", version=2,
+                            period_start=date(2026, 12, 7), days=3, status="published",
+                            result_hash="h2"))
+    session.add(Employee(id="e2", team_id="t1", employee_no="E2", display_name="李四"))
+    session.add(Assignment(id="a1", publication_id="pub_v1", employee_id="e1",
+                           date=date(2026, 12, 7), shift_id="old", start_time="08:00", end_time="16:00"))
+    session.add(Assignment(id="a2", publication_id="pub_v2", employee_id="e1",
+                           date=date(2026, 12, 7), shift_id="morning", start_time="08:00", end_time="16:00"))
+    session.add(Assignment(id="a3", publication_id="pub_v2", employee_id="e2",
+                           date=date(2026, 12, 7), shift_id="morning", start_time="08:00", end_time="16:00"))
+    await session.commit()
+
+
+async def test_feed_returns_only_own_latest_published(client, session, as_identity):
+    await _seed(session)
+    await _seed_schedule(session)
+    as_identity(Identity("u1", "E1", False))
+    url = (await client.get("/workforce/api/me/calendar")).json()["url"]
+    assert url.startswith("/workforce-api/calendar/")
+    resp = await client.get(_app_path(url))
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/calendar")
+    assert resp.headers["cache-control"] == "no-cache"
+    assert "SUMMARY:班次 morning" in resp.text
+    assert "SUMMARY:班次 old" not in resp.text
+    assert "李四" not in resp.text
+
+
+async def test_feed_invalid_token_is_404(client):
+    assert (await client.get("/workforce/api/calendar/not-a-real-token.ics")).status_code == 404
+
+
+async def test_feed_old_token_after_reset_is_404(client, session, as_identity):
+    await _seed(session)
+    await _seed_schedule(session)
+    as_identity(Identity("u1", "E1", False))
+    old_url = (await client.get("/workforce/api/me/calendar")).json()["url"]
+    as_identity(Identity("u_mgr", "mgr", False))
+    new_url = (
+        await client.post("/workforce/api/employees/e1/calendar-token/reset")
+    ).json()["url"]
+    assert (await client.get(_app_path(old_url))).status_code == 404
+    assert (await client.get(_app_path(new_url))).status_code == 200
+
+
+async def test_feed_without_publication_is_empty_calendar(client, session, as_identity):
+    await _seed(session)
+    as_identity(Identity("u1", "E1", False))
+    url = (await client.get("/workforce/api/me/calendar")).json()["url"]
+    resp = await client.get(_app_path(url))
+    assert resp.status_code == 200
+    assert "BEGIN:VCALENDAR" in resp.text
+    assert "BEGIN:VEVENT" not in resp.text
+
+
+async def test_feed_invalid_timezone_is_500(client, session, as_identity):
+    await _seed(session)
+    await _seed_schedule(session)
+    team = await session.get(Team, "t1")
+    team.timezone = "Bad/Zone"
+    await session.commit()
+    as_identity(Identity("u1", "E1", False))
+    url = (await client.get("/workforce/api/me/calendar")).json()["url"]
+    assert (await client.get(_app_path(url))).status_code == 500

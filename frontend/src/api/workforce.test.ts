@@ -5,6 +5,8 @@ import {
   getPublication,
   humanizeWorkforceError,
   markNotificationRead,
+  myCalendarUrl,
+  resetCalendarToken,
   respondConfirmation,
   sendReminders,
 } from "./workforce";
@@ -116,5 +118,26 @@ describe("workforce operations endpoints", () => {
     );
 
     await expect(sendReminders("pub_1")).rejects.toThrow("该版本已被替换，无法提醒");
+  });
+});
+
+describe("workforce calendar endpoints", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("loads and resets the calendar URL", async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ url: "/workforce-api/calendar/t.ics" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await myCalendarUrl();
+    await resetCalendarToken("emp_1");
+    expect(fetchMock.mock.calls[0][0]).toBe("/workforce-api/me/calendar");
+    expect(fetchMock.mock.calls[1][0]).toBe("/workforce-api/employees/emp_1/calendar-token/reset");
+    expect(fetchMock.mock.calls[1][1]?.method).toBe("POST");
+    vi.unstubAllGlobals();
   });
 });

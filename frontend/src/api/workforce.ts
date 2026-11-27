@@ -266,3 +266,14 @@ export function sendReminders(publicationId: string, employeeIds?: string[]) {
     },
   );
 }
+
+export function myCalendarUrl() {
+  return request<{ url: string }>("/me/calendar");
+}
+
+export function resetCalendarToken(employeeId: string) {
+  return request<{ url: string }>(
+    `/employees/${encodeURIComponent(employeeId)}/calendar-token/reset`,
+    { method: "POST" },
+  );
+}

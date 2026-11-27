@@ -1,13 +1,19 @@
+import logging
 import secrets
 from typing import Annotated
+from zoneinfo import ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from workforce.audit import record_audit
 from workforce.auth import Identity, employee_for_user, get_identity, require_team_manager
 from workforce.db import get_session
-from workforce.models import CalendarToken, Employee
+from workforce.ics import build_calendar
+from workforce.models import Assignment, CalendarToken, Employee, Publication, Team
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/workforce/api", tags=["workforce-calendar"])
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
@@ -60,3 +66,64 @@ async def reset_calendar(
     )
     await session.commit()
     return {"url": _url(token)}
+
+
+@router.get("/calendar/{token}.ics")
+async def calendar_feed(token: str, session: SessionDep) -> Response:
+    row = await session.scalar(
+        select(CalendarToken).where(CalendarToken.token == token)
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="not_found")
+    employee = await session.get(Employee, row.employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="not_found")
+    team = await session.get(Team, employee.team_id)
+    if team is None:
+        raise HTTPException(status_code=404, detail="not_found")
+    publication = await session.scalar(
+        select(Publication)
+        .where(
+            Publication.team_id == team.id,
+            Publication.status == "published",
+        )
+        .order_by(Publication.published_at.desc(), Publication.version.desc())
+        .limit(1)
+    )
+    assignments = (
+        []
+        if publication is None
+        else (
+            await session.scalars(
+                select(Assignment)
+                .where(
+                    Assignment.publication_id == publication.id,
+                    Assignment.employee_id == employee.id,
+                )
+                .order_by(Assignment.date, Assignment.start_time)
+            )
+        ).all()
+    )
+    try:
+        body = build_calendar(
+            team_name=team.name,
+            timezone=team.timezone,
+            events=[
+                {
+                    "employee_id": item.employee_id,
+                    "date": item.date,
+                    "shift_id": item.shift_id,
+                    "start_time": item.start_time,
+                    "end_time": item.end_time,
+                }
+                for item in assignments
+            ],
+        )
+    except ZoneInfoNotFoundError:
+        logger.error("invalid team timezone team_id=%s timezone=%s", team.id, team.timezone)
+        raise HTTPException(status_code=500, detail="invalid_timezone") from None
+    return Response(
+        content=body,
+        media_type="text/calendar; charset=utf-8",
+        headers={"Cache-Control": "no-cache"},
+    )

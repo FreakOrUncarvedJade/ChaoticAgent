@@ -19,6 +19,7 @@ const notice = ref("");
 const inviteResult = ref("");
 const creating = ref(false);
 const invitingId = ref("");
+const resettingId = ref("");
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : "操作失败";
@@ -76,6 +77,21 @@ async function invite(id: string): Promise<void> {
     invitingId.value = "";
   }
 }
+
+async function resetCalendar(id: string): Promise<void> {
+  if (!window.confirm("重置后旧日历链接立即失效，确认重置？")) return;
+  error.value = "";
+  inviteResult.value = "";
+  resettingId.value = id;
+  try {
+    const data = await api.resetCalendarToken(id);
+    inviteResult.value = `新日历链接：${window.location.origin}${data.url}`;
+  } catch (e) {
+    error.value = message(e);
+  } finally {
+    resettingId.value = "";
+  }
+}
 </script>
 
 <template>
@@ -116,6 +132,15 @@ async function invite(id: string): Promise<void> {
               @click="invite(row.id)"
             >
               {{ invitingId === row.id ? "开通中…" : "开通账号" }}
+            </button>
+            <button
+              v-if="row.user_id"
+              type="button"
+              class="btn btn-sm"
+              :disabled="Boolean(resettingId)"
+              @click="resetCalendar(row.id)"
+            >
+              {{ resettingId === row.id ? "重置中…" : "重置日历" }}
             </button>
           </td>
         </tr>

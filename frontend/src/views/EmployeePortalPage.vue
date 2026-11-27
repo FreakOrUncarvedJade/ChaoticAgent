@@ -8,6 +8,8 @@ const message = ref("");
 const error = ref("");
 const loading = ref(false);
 const submitting = ref(false);
+const calendarUrl = ref("");
+const calendarError = ref("");
 
 const STATUS_LABELS: Record<string, string> = {
   pending: "待确认",
@@ -59,7 +61,24 @@ async function respond(action: "confirm" | "decline") {
   }
 }
 
-onMounted(load);
+async function loadCalendar(): Promise<void> {
+  calendarError.value = "";
+  try {
+    const data = await api.myCalendarUrl();
+    calendarUrl.value = `${window.location.origin}${data.url}`;
+  } catch (e) {
+    calendarError.value = e instanceof Error ? e.message : "日历订阅不可用";
+  }
+}
+
+async function copyCalendar(): Promise<void> {
+  await navigator.clipboard.writeText(calendarUrl.value);
+}
+
+onMounted(() => {
+  void load();
+  void loadCalendar();
+});
 </script>
 
 <template>
@@ -101,6 +120,17 @@ onMounted(load);
         <p v-else-if="schedule.confirmation" class="hint">当前状态：{{ confirmationLabel }}</p>
       </template>
     </template>
+    <div class="calendar card">
+      <h3>订阅日历</h3>
+      <p v-if="calendarError" class="form-error">{{ calendarError }}</p>
+      <template v-else-if="calendarUrl">
+        <input class="input" :value="calendarUrl" readonly />
+        <div class="actions">
+          <button type="button" class="btn" @click="copyCalendar">复制订阅链接</button>
+        </div>
+        <p class="hint">链接等同密码，只包含你的班次；泄露后请联系主管重置。</p>
+      </template>
+    </div>
   </section>
 </template>
 
