@@ -115,6 +115,42 @@ async def test_login_is_rate_limited(client, session):
     assert (await _login(client, password="wrong")).status_code == 429
 
 
+async def test_me_reports_admin_and_password_flag(client, session):
+    user = await _create_user(session)
+    user.must_change_password = True
+    await session.commit()
+    assert (await _login(client)).status_code == 204
+    me = await client.get("/v1/auth/me")
+    assert me.status_code == 200
+    assert me.json()["is_admin"] is True
+    assert me.json()["must_change_password"] is True
+    blocked = await client.get("/v1/templates")
+    assert blocked.status_code == 403
+    assert blocked.json()["detail"] == "password_change_required"
+
+
+async def test_change_password_clears_flag(client, session):
+    user = await _create_user(session)
+    user.must_change_password = True
+    await session.commit()
+    assert (await _login(client)).status_code == 204
+    resp = await client.post(
+        "/v1/auth/password",
+        json={"old_password": PASSWORD, "new_password": "new-secret-pass"},
+    )
+    assert resp.status_code == 204
+    me = await client.get("/v1/auth/me")
+    assert me.json()["must_change_password"] is False
+
+
+async def test_employee_cannot_change_llm_settings(client, session):
+    await _create_user(session, username="emp001")
+    assert (await _login(client, username="emp001")).status_code == 204
+    resp = await client.get("/v1/settings/llm")
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == "admin_required"
+
+
 async def test_ensure_admin_creates_once(session):
     await auth.ensure_admin(session)
     users = (await session.scalars(select(User))).all()

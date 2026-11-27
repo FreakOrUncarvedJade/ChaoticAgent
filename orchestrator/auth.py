@@ -63,6 +63,8 @@ def _user_payload(user: User) -> dict:
     return {
         "id": user.id,
         "username": user.username,
+        "is_admin": user.username == get_settings().admin_username,
+        "must_change_password": bool(user.must_change_password),
         "created_at": user.created_at.isoformat() if user.created_at else None,
         "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
     }
@@ -92,6 +94,15 @@ async def current_user(request: Request, session: SessionDep) -> User:
     user = await session.get(User, record.user_id)
     if user is None:
         raise HTTPException(status_code=401, detail="not authenticated")
+    allowed = {"/v1/auth/me", "/v1/auth/password", "/v1/auth/logout"}
+    if user.must_change_password and request.url.path not in allowed:
+        raise HTTPException(status_code=403, detail="password_change_required")
+    return user
+
+
+async def require_admin(user: Annotated[User, Depends(current_user)]) -> User:
+    if user.username != get_settings().admin_username:
+        raise HTTPException(status_code=403, detail="admin_required")
     return user
 
 
@@ -154,6 +165,7 @@ async def change_password(
     if not verify_password(body.old_password, user.password_hash):
         raise HTTPException(status_code=400, detail="原密码错误")
     user.password_hash = hash_password(body.new_password)
+    user.must_change_password = False
     token = request.cookies.get(SESSION_COOKIE) or ""
     await session.execute(
         delete(UserSession).where(
@@ -178,6 +190,7 @@ async def ensure_admin(session: AsyncSession) -> None:
             id=new_id("usr_"),
             username=cfg.admin_username,
             password_hash=hash_password(cfg.admin_password),
+            must_change_password=False,
         )
     )
     await session.commit()

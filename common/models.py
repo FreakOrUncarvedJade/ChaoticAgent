@@ -62,6 +62,7 @@ class ScheduleSession(Base):
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
     requirement_text: Mapped[str] = mapped_column(String(4000))
     scenario_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    team_id: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
     base_problem: Mapped[dict] = mapped_column(JSON, default=dict)
     stage: Mapped[str] = mapped_column(String(40), default="created")
     latest_job_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
@@ -100,6 +101,7 @@ class User(Base):
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

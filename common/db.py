@@ -23,6 +23,22 @@ async def init_db(engine: AsyncEngine) -> None:
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_ensure_columns)
+
+
+def _ensure_columns(sync_conn) -> None:
+    """为已存在的表补齐新增列（create_all 不会修改既有表结构）。"""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(sync_conn)
+    user_columns = {col["name"] for col in inspector.get_columns("users")}
+    if "must_change_password" not in user_columns:
+        sync_conn.execute(
+            text("ALTER TABLE users ADD COLUMN must_change_password BOOLEAN NOT NULL DEFAULT FALSE")
+        )
+    session_columns = {col["name"] for col in inspector.get_columns("schedule_sessions")}
+    if "team_id" not in session_columns:
+        sync_conn.execute(text("ALTER TABLE schedule_sessions ADD COLUMN team_id VARCHAR(40)"))
 
 
 _engine: AsyncEngine | None = None

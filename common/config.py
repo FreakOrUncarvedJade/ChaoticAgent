@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     solver_url: str = "http://localhost:8002"
     data_url: str = "http://localhost:8003"
     eval_url: str = "http://localhost:8004"
+    workforce_url: str = "http://localhost:8005"
+    service_token: str = ""
 
     llm_provider: Literal["mock", "dashscope", "openai"] = "mock"
     llm_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"

@@ -11,7 +11,7 @@ from common.errors import LlmError, ValidationError
 from common.llm import OpenAiLlm
 from common.models import AppSetting, User
 from common.security import encrypt_secret, mask_secret
-from orchestrator.auth import current_user
+from orchestrator.auth import require_admin
 from orchestrator.llm_runtime import (
     LLM_SETTING_KEY,
     LlmConfig,
@@ -22,7 +22,7 @@ from orchestrator.llm_runtime import (
 router = APIRouter(prefix="/v1/settings", tags=["settings"])
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
-UserDep = Annotated[User, Depends(current_user)]
+AdminDep = Annotated[User, Depends(require_admin)]
 
 
 class LlmSettingsIn(BaseModel):
@@ -57,12 +57,12 @@ def _payload(row: AppSetting | None) -> dict:
 
 
 @router.get("/llm")
-async def get_llm_settings(session: SessionDep, _user: UserDep) -> dict:
+async def get_llm_settings(session: SessionDep, _admin: AdminDep) -> dict:
     return _payload(await session.get(AppSetting, LLM_SETTING_KEY))
 
 
 @router.put("/llm")
-async def save_llm_settings(body: LlmSettingsIn, session: SessionDep, _user: UserDep) -> dict:
+async def save_llm_settings(body: LlmSettingsIn, session: SessionDep, _admin: AdminDep) -> dict:
     cfg = get_settings()
     row = await session.get(AppSetting, LLM_SETTING_KEY)
     current = dict(row.value or {}) if row is not None else {}
@@ -110,7 +110,7 @@ async def _probe(config: LlmConfig, timeout_s: float) -> None:
 
 
 @router.post("/llm/test")
-async def test_llm_settings(session: SessionDep, _user: UserDep) -> dict:
+async def test_llm_settings(session: SessionDep, _admin: AdminDep) -> dict:
     cfg = get_settings()
     config = await load_llm_config(session, use_cache=False)
     if config is None:
