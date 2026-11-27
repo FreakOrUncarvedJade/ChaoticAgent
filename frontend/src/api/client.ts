@@ -2,15 +2,48 @@ import type { Assignment, SessionDetail } from "../types";
 
 const BASE = import.meta.env.VITE_API_BASE ?? "/api";
 
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+let unauthorizedHandler: (() => void) | null = null;
+
+export function onUnauthorized(handler: () => void): void {
+  unauthorizedHandler = handler;
+}
+
+interface ErrorBody {
+  detail?: unknown;
+  message?: string;
+}
+
+function errorMessage(body: ErrorBody | null, status: number): string {
+  if (body) {
+    if (typeof body.detail === "string") return body.detail;
+    if (Array.isArray(body.detail)) return "请求参数校验失败";
+    if (typeof body.message === "string") return body.message;
+  }
+  return `请求失败 ${status}`;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(`${BASE}${path}`, {
-    headers: { "Content-Type": "application/json" },
+    credentials: "include",
     ...init,
+    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
   });
   if (!resp.ok) {
-    const body = await resp.json().catch(() => ({ message: resp.statusText }));
-    throw new Error(body.message ?? `请求失败 ${resp.status}`);
+    const body = (await resp.json().catch(() => null)) as ErrorBody | null;
+    if (resp.status === 401 && !path.startsWith("/v1/auth/login")) unauthorizedHandler?.();
+    throw new ApiError(resp.status, errorMessage(body, resp.status));
   }
+  if (resp.status === 204) return undefined as T;
   return (await resp.json()) as T;
 }
 
@@ -65,4 +98,59 @@ export function subscribeEvents(
   if (onError) source.onerror = () => onError();
   if (onOpen) source.onopen = () => onOpen();
   return () => source.close();
+}
+
+export interface UserInfo {
+  id: string;
+  username: string;
+  created_at: string | null;
+  last_login_at: string | null;
+}
+
+export interface LlmSettings {
+  provider: "mock" | "dashscope" | "openai";
+  base_url: string;
+  model: string;
+  api_key_masked: string;
+  updated_at: string | null;
+}
+
+export interface LlmTestResult {
+  ok: boolean;
+  latency_ms: number;
+  model: string;
+  message: string;
+}
+
+export function login(body: { username: string; password: string }) {
+  return request<void>("/v1/auth/login", { method: "POST", body: JSON.stringify(body) });
+}
+
+export function logout() {
+  return request<void>("/v1/auth/logout", { method: "POST" });
+}
+
+export function fetchMe() {
+  return request<UserInfo>("/v1/auth/me");
+}
+
+export function changePassword(body: { old_password: string; new_password: string }) {
+  return request<void>("/v1/auth/password", { method: "POST", body: JSON.stringify(body) });
+}
+
+export function getLlmSettings() {
+  return request<LlmSettings>("/v1/settings/llm");
+}
+
+export function saveLlmSettings(body: {
+  provider: LlmSettings["provider"];
+  base_url: string;
+  model: string;
+  api_key?: string;
+}) {
+  return request<LlmSettings>("/v1/settings/llm", { method: "PUT", body: JSON.stringify(body) });
+}
+
+export function testLlmSettings() {
+  return request<LlmTestResult>("/v1/settings/llm/test", { method: "POST" });
 }
