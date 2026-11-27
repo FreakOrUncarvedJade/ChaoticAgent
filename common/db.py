@@ -39,6 +39,11 @@ def _ensure_columns(sync_conn) -> None:
     session_columns = {col["name"] for col in inspector.get_columns("schedule_sessions")}
     if "team_id" not in session_columns:
         sync_conn.execute(text("ALTER TABLE schedule_sessions ADD COLUMN team_id VARCHAR(40)"))
+    index_names = {idx["name"] for idx in inspect(sync_conn).get_indexes("schedule_sessions")}
+    if "ix_schedule_sessions_team_id" not in index_names:
+        sync_conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_schedule_sessions_team_id ON schedule_sessions (team_id)")
+        )
 
 
 _engine: AsyncEngine | None = None

@@ -11,7 +11,7 @@ x-backend-env: &backend-env
   SSA_DATA_URL: http://data:8003
   SSA_EVAL_URL: http://eval:8004
   SSA_WORKFORCE_URL: http://workforce:8005
-  SSA_SERVICE_TOKEN: ${SSA_SERVICE_TOKEN:-ssa-internal-dev}
+  SSA_SERVICE_TOKEN: ${SSA_SERVICE_TOKEN:-}
   SSA_LLM_PROVIDER: ${SSA_LLM_PROVIDER:-mock}
   SSA_LLM_BASE_URL: ${SSA_LLM_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
   SSA_LLM_MODEL: ${SSA_LLM_MODEL:-qwen3.7-flash}

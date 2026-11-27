@@ -1,7 +1,8 @@
+import hmac
 import secrets
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +28,10 @@ class ServiceTokenInvalid(SsaError):
     code, http_status = "service_token_invalid", 401
 
 
+class UsernameExistsError(SsaError):
+    code, http_status = "username_exists", 409
+
+
 class CreateUserIn(BaseModel):
     username: str = Field(min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
 
@@ -37,7 +42,7 @@ async def require_service_token(
     expected = get_settings().service_token
     if not expected:
         raise ServiceTokenNotConfigured("服务令牌未配置，内部接口不可用")
-    if token != expected:
+    if not hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8")):
         raise ServiceTokenInvalid("服务令牌无效")
 
 
@@ -45,7 +50,7 @@ async def require_service_token(
 async def create_user(body: CreateUserIn, session: SessionDep) -> dict:
     exists = await session.scalar(select(User).where(User.username == body.username))
     if exists is not None:
-        raise HTTPException(status_code=409, detail="username_exists")
+        raise UsernameExistsError("用户名已存在", details={"username": body.username})
     temporary_password = secrets.token_urlsafe(12)
     user = User(
         id=new_id("usr_"),
