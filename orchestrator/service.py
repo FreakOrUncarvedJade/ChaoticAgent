@@ -10,6 +10,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
+from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,7 +21,7 @@ from common.errors import ConflictError, NotFoundError, SsaError, UpstreamError,
 from common.ids import new_id
 from common.jobs import TERMINAL, create_job, get_job, request_cancel
 from common.logging import setup_logging
-from common.models import SchedulePeriod, ScheduleSession
+from common.models import SchedulePeriod, ScheduleSession, ScheduleTemplate
 from constraints.dsl.models import Constraint, DemandInterval, ScheduleProblem
 from constraints.dsl.templates import load_template
 from orchestrator import auth, periods, reviews, settings_api, template_api
@@ -43,6 +44,7 @@ class StartIn(BaseModel):
     requirement_text: str = Field(min_length=1, max_length=4000)
     scenario_id: str | None = None
     template: str = "call_center"
+    template_id: str | None = None
     time_limit_s: float | None = Field(default=None, gt=0)
     # 启用后从数据服务拉取 Erlang C 需求区间，并按 30 分钟时间片覆盖求解
     demand_curve: bool = False
@@ -186,12 +188,16 @@ async def _load_problem(
     *,
     demand_curve: bool = False,
     arrival_scale: float = 1.0,
+    preload: ScheduleProblem | None = None,
 ) -> ScheduleProblem:
     """指定 scenario_id 时从 data 服务取场景 DSL；否则用内置模板。
 
+    ``preload`` 用于自定义模板：已解析的问题直接作为基线，跳过模板加载。
     ``demand_curve=True`` 时再拉取 Erlang C 需求区间并启用时间片覆盖。
     """
-    if not scenario_id:
+    if preload is not None:
+        problem = preload
+    elif not scenario_id:
         problem = load_template(template)
     else:
         settings = get_settings()
@@ -212,13 +218,35 @@ async def _load_problem(
     return _attach_demand_curve(problem, await _fetch_demand_intervals(arrival_scale))
 
 
+async def _resolve_preload(session: AsyncSession, body: StartIn) -> ScheduleProblem | None:
+    """Load a custom template payload as the scheduling baseline."""
+    if not body.template_id:
+        return None
+    row = await session.get(ScheduleTemplate, body.template_id)
+    if row is None:
+        raise NotFoundError("模板不存在", details={"template_id": body.template_id})
+    try:
+        problem = ScheduleProblem.model_validate(row.payload)
+    except PydanticValidationError as exc:
+        raise ValidationError(
+            "模板内容不是合法的排班问题", details={"template_id": row.id}
+        ) from exc
+    return problem.model_copy(update={"template": row.name})
+
+
 @app.post("/v1/sessions", status_code=202)
 async def start_session(body: StartIn, session: SessionDep) -> dict:
+    if body.template_id and body.scenario_id:
+        raise ValidationError("template_id 与 scenario_id 不能同时使用")
+    if body.template_id and "template" in body.model_fields_set:
+        raise ValidationError("使用自定义模板时不能再传 template")
+    preload = await _resolve_preload(session, body)
     base = await _load_problem(
         body.scenario_id,
         body.template,
         demand_curve=body.demand_curve,
         arrival_scale=body.arrival_scale,
+        preload=preload,
     )
     history, history_source = await _resolve_fairness_history(session, body, base)
     if history:

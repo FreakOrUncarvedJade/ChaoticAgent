@@ -6,7 +6,7 @@ from httpx import ASGITransport
 
 from common.db import get_session as db_dep
 from common.ids import new_id
-from common.models import ScheduleTemplate, User
+from common.models import ScheduleSession, ScheduleTemplate, User
 from common.security import hash_password
 from orchestrator import auth
 from orchestrator.service import app
@@ -165,3 +165,46 @@ async def test_list_tolerates_invalid_stored_payload(client, session):
     row = next(item for item in resp.json()["items"] if item["id"] == "tpl_bad")
     assert row["invalid"] is True
     assert row["stats"] is None
+
+
+async def test_start_session_from_custom_template(client, session):
+    payload = await _builtin_payload(client)
+    created = (
+        await client.post("/v1/templates", json={"name": "A", "payload": payload})
+    ).json()
+
+    resp = await client.post(
+        "/v1/sessions", json={"requirement_text": "夜班尽量平均", "template_id": created["id"]}
+    )
+    assert resp.status_code == 202
+    record = await session.get(ScheduleSession, resp.json()["session_id"])
+    assert record is not None
+    assert record.base_problem["template"] == "A"
+
+    detail = await client.get(f"/v1/sessions/{record.id}")
+    assert detail.status_code == 200
+
+
+async def test_start_session_rejects_ambiguous_template_sources(client):
+    payload = await _builtin_payload(client)
+    created = (
+        await client.post("/v1/templates", json={"name": "A", "payload": payload})
+    ).json()
+
+    both = await client.post(
+        "/v1/sessions",
+        json={"requirement_text": "x", "template_id": created["id"], "scenario_id": "scn_x"},
+    )
+    assert both.status_code == 422
+
+    explicit = await client.post(
+        "/v1/sessions",
+        json={"requirement_text": "x", "template_id": created["id"], "template": "call_center"},
+    )
+    assert explicit.status_code == 422
+
+    missing = await client.post(
+        "/v1/sessions", json={"requirement_text": "x", "template_id": "tpl_missing"}
+    )
+    assert missing.status_code == 404
+
