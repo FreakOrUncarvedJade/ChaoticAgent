@@ -1,0 +1,212 @@
+import json
+from typing import Literal
+
+from pydantic import BaseModel, Field
+from pydantic import ValidationError as PydanticValidationError
+
+from common.errors import ValidationError
+from common.llm import LlmClient
+from common.prompts import load_prompt
+from constraints.dsl.models import ScheduleProblem
+from constraints.dsl.templates import TEMPLATE_NAMES, load_template
+from constraints.validators.semantics import validate_problem
+
+_SYSTEM = load_prompt("template_assistant.system")
+_MAX_QUESTIONS = 3
+_MAX_DRAFT_BYTES = 64 * 1024
+
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+
+
+class AssistantRequest(BaseModel):
+    messages: list[ChatMessage] = Field(min_length=1, max_length=20)
+    draft: dict | None = None
+    base_template: str | None = None
+
+
+class AssistantQuestion(BaseModel):
+    id: str = Field(min_length=1, max_length=40)
+    prompt: str = Field(min_length=1, max_length=200)
+    options: list[str] = Field(default_factory=list)
+    allow_free_text: bool = True
+
+
+class AssistantGap(BaseModel):
+    field: str
+    label: str
+    blocking: bool
+
+
+class AssistantTurn(BaseModel):
+    reply: str = Field(min_length=1, max_length=1000)
+    questions: list[AssistantQuestion] = Field(default_factory=list)
+    draft: dict | None = None
+    assumptions: list[str] = Field(default_factory=list)
+
+
+class AssistantResponse(BaseModel):
+    reply: str
+    questions: list[AssistantQuestion]
+    draft: dict | None
+    gaps: list[AssistantGap]
+    assumptions: list[str]
+    ready: bool
+    validation: dict | None
+    assistant_version: str
+
+
+def _covers(employee, shift) -> bool:
+    if set(shift.required_skills) - set(employee.skills):
+        return False
+    return all(employee.attributes.get(key) == value for key, value in shift.requirements.items())
+
+
+def detect_gaps(problem: ScheduleProblem | None) -> list[AssistantGap]:
+    if problem is None:
+        return [
+            AssistantGap(field="horizon", label="排班周期", blocking=True),
+            AssistantGap(field="shifts", label="班次", blocking=True),
+            AssistantGap(field="employees", label="人员", blocking=True),
+        ]
+    gaps: list[AssistantGap] = []
+    if problem.horizon.days < 1:
+        gaps.append(AssistantGap(field="horizon", label="排班天数", blocking=True))
+    if not problem.shifts:
+        gaps.append(AssistantGap(field="shifts", label="班次", blocking=True))
+    if not problem.employees:
+        gaps.append(AssistantGap(field="employees", label="人员", blocking=True))
+    for shift in problem.shifts:
+        demand = sum(problem.demand_for(shift, day) for day in problem.dates())
+        if demand <= 0:
+            gaps.append(AssistantGap(field=f"demand:{shift.id}", label=f"班次 {shift.id} 需求人数", blocking=True))
+        if problem.employees and not any(_covers(employee, shift) for employee in problem.employees):
+            gaps.append(
+                AssistantGap(field=f"coverage:{shift.id}", label=f"班次 {shift.id} 无人满足技能/维度", blocking=True)
+            )
+    demand_hours = sum(
+        problem.hours_of(shift.id) * problem.demand_for(shift, day)
+        for shift in problem.shifts
+        for day in problem.dates()
+    )
+    capacity = sum(employee.max_weekly_hours for employee in problem.employees)
+    if problem.employees and demand_hours > capacity:
+        gaps.append(AssistantGap(field="capacity", label="总工时超过人员容量", blocking=False))
+    return gaps
+
+
+def _draft_report(draft: dict | None) -> tuple[dict | None, ScheduleProblem | None]:
+    if draft is None:
+        return None, None
+    if len(json.dumps(draft, ensure_ascii=False).encode("utf-8")) > _MAX_DRAFT_BYTES:
+        raise ValidationError("模板草稿超过 64KB，请精简后重试")
+    try:
+        problem = ScheduleProblem.model_validate(draft)
+    except PydanticValidationError as exc:
+        return (
+            {
+                "ok": False,
+                "issues": [
+                    {
+                        "code": "invalid_schema",
+                        "message": "模板结构不合法",
+                        "errors": exc.errors(include_url=False),
+                    }
+                ],
+            },
+            None,
+        )
+    report = validate_problem(problem).model_dump(mode="json")
+    return report, problem
+
+
+def _base_payload(request: AssistantRequest) -> dict | None:
+    if request.base_template in TEMPLATE_NAMES:
+        return load_template(request.base_template).model_dump(mode="json")
+    return None
+
+
+def _prompt(request: AssistantRequest, gaps: list[AssistantGap], report: dict | None) -> str:
+    lines = ["对话记录："]
+    for message in request.messages:
+        lines.append(f"{message.role}: {message.content}")
+    lines.append("")
+    lines.append("当前草稿：")
+    lines.append(json.dumps(request.draft, ensure_ascii=False) if request.draft else "无")
+    reference = _base_payload(request)
+    lines.append("")
+    lines.append("基准模板：")
+    lines.append(json.dumps(reference, ensure_ascii=False) if reference else "无")
+    lines.append("")
+    lines.append("已知缺口：")
+    lines.append(json.dumps([gap.model_dump() for gap in gaps], ensure_ascii=False))
+    lines.append("")
+    lines.append("上一次校验问题：")
+    lines.append(json.dumps(report, ensure_ascii=False) if report else "无")
+    return "\n".join(lines)
+
+
+def _limit_questions(questions: list[AssistantQuestion]) -> list[AssistantQuestion]:
+    seen: set[str] = set()
+    result: list[AssistantQuestion] = []
+    for question in questions:
+        key = question.id.strip().lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        options = [option for option in question.options if option.strip()][:4]
+        result.append(
+            AssistantQuestion(
+                id=key,
+                prompt=question.prompt,
+                options=options,
+                allow_free_text=question.allow_free_text or not options,
+            )
+        )
+        if len(result) == _MAX_QUESTIONS:
+            break
+    return result
+
+
+async def run_assistant(request: AssistantRequest, llm: LlmClient) -> AssistantResponse:
+    report, problem = _draft_report(request.draft)
+    if request.draft is not None and report is not None and not report["ok"] and problem is None:
+        raise ValidationError("模板草稿结构不合法", details=report)
+    gaps = detect_gaps(problem)
+    user = _prompt(request, gaps, report)
+    turn = await llm.complete_json(
+        system=_SYSTEM.text, user=user, schema=AssistantTurn, temperature=0.2
+    )
+    draft = turn.draft if turn.draft is not None else request.draft
+    report, problem = _draft_report(draft)
+    if draft is not None and report is not None and not report["ok"]:
+        repair = (
+            f"{user}\n\n你上一次的输出未通过校验，请修复后重新输出完整 JSON。\n"
+            f"校验错误：{json.dumps(report, ensure_ascii=False)}"
+        )
+        turn = await llm.complete_json(
+            system=_SYSTEM.text, user=repair, schema=AssistantTurn, temperature=0
+        )
+        draft = turn.draft if turn.draft is not None else draft
+        report, problem = _draft_report(draft)
+        if draft is None or report is None or not report["ok"]:
+            raise ValidationError("AI 生成的模板仍不合法，请改为手动编辑", details=report)
+    gaps = detect_gaps(problem)
+    ready = (
+        problem is not None
+        and report is not None
+        and bool(report.get("ok"))
+        and not any(gap.blocking for gap in gaps)
+    )
+    return AssistantResponse(
+        reply=turn.reply,
+        questions=_limit_questions(turn.questions),
+        draft=draft,
+        gaps=gaps,
+        assumptions=turn.assumptions,
+        ready=ready,
+        validation=report,
+        assistant_version=_SYSTEM.version,
+    )
