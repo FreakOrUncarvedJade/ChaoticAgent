@@ -185,7 +185,10 @@ def _route_after_result_gate(state: ScheduleState, *, deps: Deps) -> str:
         return "publish"
     if state.get("revision_round", 0) >= _max_rounds(deps):
         return "rounds_exceeded"
-    return "solve" if decision.get("locks") else "parse"
+    if decision.get("locks"):
+        return "solve"
+    # 已确认的问题不得回到 parse 重新解析，否则会覆盖用户确认的模板；改为重新校验后重排。
+    return "validate" if state.get("problem_confirmed") else "parse"
 
 
 async def publish_node(state: ScheduleState, *, deps: Deps) -> dict:
@@ -267,7 +270,13 @@ def build_graph(deps: Deps) -> _InterruptAwareGraph:
     graph.add_conditional_edges(
         "gate_result",
         partial(_route_after_result_gate, deps=deps),
-        {"publish": "publish", "solve": "solve", "parse": "parse", "rounds_exceeded": "rounds_exceeded"},
+        {
+            "publish": "publish",
+            "solve": "solve",
+            "parse": "parse",
+            "validate": "validate",
+            "rounds_exceeded": "rounds_exceeded",
+        },
     )
     graph.add_edge("publish", END)
     graph.add_edge("validation_failed", END)
