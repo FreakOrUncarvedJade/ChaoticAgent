@@ -27,6 +27,12 @@ const customTemplates = computed(() =>
 );
 
 const gate = computed(() => store.pendingGate);
+const aiConfirmed = computed(
+  () => Boolean(assist.confirmedSessionId && assist.confirmedSessionId === store.sessionId),
+);
+const rejectLabel = computed(() =>
+  gate.value?.gate === "result" && aiConfirmed.value ? "驳回并修改" : "驳回",
+);
 
 async function onStart() {
   if (!requirement.value.trim() || store.starting) return;
@@ -39,6 +45,21 @@ async function onStart() {
 
 async function onSubmit(payload: { decision: "approve" | "reject"; comment?: string }) {
   if (!gate.value) return;
+  if (
+    payload.decision === "reject" &&
+    gate.value.gate === "result" &&
+    aiConfirmed.value &&
+    assist.draft
+  ) {
+    await store.cancel();
+    await assist.revise(payload.comment ?? "");
+    if (assist.error) {
+      toast.push("error", assist.error);
+    } else {
+      toast.push("success", "已根据审核意见发起修改对话");
+    }
+    return;
+  }
   await store.submitReview(gate.value.gate, payload);
 }
 
@@ -135,7 +156,13 @@ onMounted(() => {
       @move="onMove"
     />
 
-    <ReviewBar v-if="gate" :gate="gate" :submitting="store.submitting" @submit="onSubmit" />
+    <ReviewBar
+      v-if="gate"
+      :gate="gate"
+      :submitting="store.submitting"
+      :reject-label="rejectLabel"
+      @submit="onSubmit"
+    />
   </section>
 </template>
 

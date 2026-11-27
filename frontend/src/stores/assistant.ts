@@ -36,6 +36,7 @@ export const useAssistantStore = defineStore("assistant", () => {
   const validation = ref<AssistantResponse["validation"]>(null);
   const loading = ref(false);
   const error = ref("");
+  const confirmedSessionId = ref<string | null>(null);
   // 每次 reset 递增，用于丢弃 reset 之前发出、reset 之后才返回的响应。
   const generation = ref(0);
 
@@ -74,6 +75,28 @@ export const useAssistantStore = defineStore("assistant", () => {
     }
   }
 
+  function markConfirmed(sessionId: string): void {
+    confirmedSessionId.value = sessionId || null;
+  }
+
+  async function revise(comment: string): Promise<void> {
+    const current = draft.value;
+    const text = comment.trim();
+    if (!current || !text) return;
+    generation.value += 1;
+    messages.value = [];
+    questions.value = [];
+    gaps.value = [];
+    assumptions.value = [];
+    ready.value = false;
+    validation.value = null;
+    loading.value = false;
+    error.value = "";
+    confirmedSessionId.value = null;
+    draft.value = current;
+    await send(`排班结果未通过审核，审核意见：${text}\n请据此修改模板。`);
+  }
+
   function reset(): void {
     generation.value += 1;
     messages.value = [];
@@ -85,6 +108,7 @@ export const useAssistantStore = defineStore("assistant", () => {
     validation.value = null;
     loading.value = false;
     error.value = "";
+    confirmedSessionId.value = null;
   }
 
   return {
@@ -98,8 +122,11 @@ export const useAssistantStore = defineStore("assistant", () => {
     validation,
     loading,
     error,
+    confirmedSessionId,
     canConfirm,
     send,
+    revise,
+    markConfirmed,
     reset,
   };
 });

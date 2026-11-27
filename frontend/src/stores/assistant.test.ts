@@ -139,4 +139,30 @@ describe("assistant store", () => {
     const positions = sent.map((message) => store.messages.indexOf(message));
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
   });
+
+  it("starts a revision conversation from the confirmed draft and review comment", async () => {
+    vi.mocked(api.assistantNext).mockResolvedValue(response({ draft, reply: "已生成" }));
+    const store = useAssistantStore();
+    await store.send("初始需求");
+    const confirmed = store.draft;
+
+    vi.mocked(api.assistantNext).mockResolvedValue(
+      response({ draft: { ...draft, template: "revised" }, reply: "已修改" }),
+    );
+    await store.revise("晚班太多，最多两人");
+
+    expect(store.messages[0].role).toBe("user");
+    expect(store.messages[0].content).toContain("晚班太多，最多两人");
+    expect(vi.mocked(api.assistantNext).mock.calls[1][0].draft).toEqual(confirmed);
+    expect(store.draft?.template).toBe("revised");
+    expect(store.confirmedSessionId).toBeNull();
+  });
+
+  it("tracks the confirmed session id and clears it on reset", () => {
+    const store = useAssistantStore();
+    store.markConfirmed("sess-1");
+    expect(store.confirmedSessionId).toBe("sess-1");
+    store.reset();
+    expect(store.confirmedSessionId).toBeNull();
+  });
 });

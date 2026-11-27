@@ -51,6 +51,7 @@ async function onConfirm(): Promise<void> {
     problem: assistant.draft,
     problem_confirmed: true,
   });
+  if (session.sessionId) assistant.markConfirmed(session.sessionId);
 }
 
 async function onSave(): Promise<void> {

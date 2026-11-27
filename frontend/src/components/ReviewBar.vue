@@ -2,7 +2,7 @@
 import { computed, ref, watch } from "vue";
 import type { PendingGate } from "../types";
 
-const props = defineProps<{ gate: PendingGate; submitting: boolean }>();
+const props = defineProps<{ gate: PendingGate; submitting: boolean; rejectLabel?: string }>();
 
 const emit = defineEmits<{ (e: "submit", value: { decision: "approve" | "reject"; comment?: string }): void }>();
 
@@ -71,7 +71,9 @@ function reject() {
     <textarea v-model="comment" rows="3" placeholder="驳回必须填写意见（不少于 4 个字）" />
     <div class="actions">
       <button type="button" :disabled="submitting" @click="approve">通过</button>
-      <button type="button" class="reject" :disabled="!canReject" @click="reject">驳回</button>
+      <button type="button" class="reject" :disabled="!canReject" @click="reject">
+        {{ rejectLabel ?? "驳回" }}
+      </button>
     </div>
     <p v-if="submitting" class="hint">已提交，等待流程状态更新…</p>
   </section>
