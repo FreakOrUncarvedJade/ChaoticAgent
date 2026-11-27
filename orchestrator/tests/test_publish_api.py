@@ -259,6 +259,19 @@ async def test_publish_rejects_other_team_manager(auth_client, session, monkeypa
     assert resp.json()["code"] == "not_found"
 
 
+async def test_publish_rejects_team_employee(auth_client, session, monkeypatch):
+    await _published_session(session)
+    monkeypatch.setattr(get_settings(), "workforce_url", "http://wf")
+    with respx.mock:
+        respx.get("http://wf/workforce/api/me/profile").mock(
+            return_value=httpx.Response(
+                200, json={"role": "employee", "teams": [{"id": "t1", "name": "A店"}]}
+            )
+        )
+        resp = await auth_client.post("/v1/sessions/ses_1/publish")
+    assert resp.status_code == 404
+
+
 async def test_publish_allows_team_manager_and_forwards_cookie(
     auth_client, session, monkeypatch
 ):

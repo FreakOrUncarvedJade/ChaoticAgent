@@ -18,7 +18,11 @@ async def my_profile(session: SessionDep, identity: IdentityDep) -> dict:
     employee = await session.scalar(select(Employee).where(Employee.user_id == identity.user_id))
     if identity.is_admin:
         role = "admin"
-        teams = (await session.scalars(select(Team).order_by(Team.name))).all()
+        teams = (
+            await session.scalars(
+                select(Team).where(Team.active.is_(True)).order_by(Team.name)
+            )
+        ).all()
     else:
         managed_ids = (
             await session.scalars(
@@ -29,7 +33,9 @@ async def my_profile(session: SessionDep, identity: IdentityDep) -> dict:
             role = "manager"
             teams = (
                 await session.scalars(
-                    select(Team).where(Team.id.in_(managed_ids)).order_by(Team.name)
+                    select(Team)
+                    .where(Team.id.in_(managed_ids), Team.active.is_(True))
+                    .order_by(Team.name)
                 )
             ).all()
         else:
@@ -37,7 +43,7 @@ async def my_profile(session: SessionDep, identity: IdentityDep) -> dict:
             teams = (
                 [await session.get(Team, employee.team_id)] if employee is not None else []
             )
-            teams = [team for team in teams if team is not None]
+            teams = [team for team in teams if team is not None and team.active]
     return {
         "role": role,
         "teams": [{"id": team.id, "name": team.name} for team in teams],

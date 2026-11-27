@@ -10,6 +10,7 @@ const detail = ref<api.PublicationDetail | null>(null);
 const loading = ref(false);
 const error = ref("");
 let requestToken = 0;
+let detailToken = 0;
 
 const statusLabels: Record<string, string> = {
   pending: "待确认",
@@ -21,16 +22,25 @@ const selected = computed(
   () => publications.value.find((item) => item.id === selectedId.value) ?? null,
 );
 
+// 上一版有班次、新版没有的员工只有确认行、没有 assignment，需要单独提示。
+const unassigned = computed(() => {
+  if (!detail.value) return [];
+  const assigned = new Set(detail.value.assignments.map((item) => item.employee_id));
+  return detail.value.confirmations.filter((item) => !assigned.has(item.employee_id));
+});
+
 function message(e: unknown): string {
   return e instanceof Error ? e.message : "加载失败";
 }
 
 async function loadDetail(publicationId: string): Promise<void> {
+  const token = ++detailToken;
   if (!publicationId) {
     detail.value = null;
     return;
   }
-  detail.value = await api.getPublication(publicationId);
+  const data = await api.getPublication(publicationId);
+  if (token === detailToken) detail.value = data;
 }
 
 async function load(): Promise<void> {
@@ -148,6 +158,16 @@ watch(
           </tbody>
         </table>
       </div>
+      <div v-if="unassigned.length" class="removed">
+        <p class="hint">本周期未排班（上一版有班次，需关注确认状态）</p>
+        <ul>
+          <li v-for="row in unassigned" :key="row.employee_id">
+            {{ row.employee_name || row.employee_id }}
+            <span class="badge" :class="row.status">{{ statusLabels[row.status] ?? row.status }}</span>
+            <span v-if="row.reason">· {{ row.reason }}</span>
+          </li>
+        </ul>
+      </div>
     </template>
     <p v-else-if="!loading && !error" class="hint">当前团队还没有发布过班表。</p>
   </section>
@@ -172,4 +192,5 @@ th { color: var(--muted); font-weight: 600; }
 .badge.confirmed { color: #15803d; background: #dcfce7; }
 .badge.declined { color: #b91c1c; background: #fee2e2; }
 .badge.pending { color: #b45309; background: #fef3c7; }
+.removed ul { margin: 6px 0 0; padding-left: 20px; font-size: 13px; line-height: 1.8; }
 </style>

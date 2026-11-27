@@ -66,7 +66,10 @@ async def assert_team_access(team_id: str, cookie: str) -> None:
     data = resp.json()
     if data.get("role") == "admin":
         return
-    if any(team.get("id") == team_id for team in data.get("teams") or []):
+    # 普通员工的 profile.teams 也包含本人团队，绝不能据此放行；只认 manager。
+    if data.get("role") == "manager" and any(
+        team.get("id") == team_id for team in data.get("teams") or []
+    ):
         return
     raise NotFoundError("团队不存在或无权访问", details={"team_id": team_id})
 

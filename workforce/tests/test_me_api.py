@@ -101,6 +101,18 @@ async def test_employee_profile_returns_team(client, session):
     }
 
 
+async def test_profile_excludes_inactive_teams(client, session):
+    session.add(Team(id="t1", name="A店", active=False))
+    session.add(Team(id="t2", name="B店"))
+    session.add(TeamManager(team_id="t1", user_id="u1"))
+    session.add(TeamManager(team_id="t2", user_id="u1"))
+    await session.commit()
+    resp = await client.get("/workforce/api/me/profile")
+    assert resp.status_code == 200
+    assert resp.json()["role"] == "manager"
+    assert [item["id"] for item in resp.json()["teams"]] == ["t2"]
+
+
 async def test_manager_profile_lists_managed_teams(client, session):
     session.add(Team(id="t1", name="A店"))
     session.add(Team(id="t2", name="B店"))
