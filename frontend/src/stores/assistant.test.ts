@@ -2,10 +2,34 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { useAssistantStore } from "./assistant";
 import * as api from "../api/client";
+import type { AssistantResponse, ScheduleProblemPayload } from "../types";
 
 vi.mock("../api/client", () => ({
   assistantNext: vi.fn(),
 }));
+
+const draft: ScheduleProblemPayload = {
+  version: "1",
+  template: "custom",
+  horizon: { start: "2026-12-01", days: 7 },
+  shifts: [],
+  employees: [],
+  constraints: [],
+};
+
+function response(overrides: Partial<AssistantResponse> = {}): AssistantResponse {
+  return {
+    reply: "继续",
+    questions: [],
+    draft: null,
+    gaps: [],
+    assumptions: [],
+    ready: false,
+    validation: null,
+    assistant_version: "1",
+    ...overrides,
+  };
+}
 
 describe("assistant store", () => {
   beforeEach(() => {
@@ -33,20 +57,66 @@ describe("assistant store", () => {
   });
 
   it("reset clears messages and draft", async () => {
-    vi.mocked(api.assistantNext).mockResolvedValue({
-      reply: "继续",
-      questions: [],
-      draft: null,
-      gaps: [],
-      assumptions: [],
-      ready: false,
-      validation: null,
-      assistant_version: "1",
-    });
+    vi.mocked(api.assistantNext).mockResolvedValue(response());
     const store = useAssistantStore();
     await store.send("排班");
     store.reset();
     expect(store.messages).toHaveLength(0);
     expect(store.draft).toBeNull();
+  });
+
+  it("canConfirm requires a ready draft, passing validation and no in-flight request", async () => {
+    const store = useAssistantStore();
+    store.draft = draft;
+    store.ready = true;
+    store.validation = { ok: true, issues: [], stats: {} };
+    expect(store.canConfirm).toBe(true);
+
+    store.validation = { ok: false, issues: [], stats: {} };
+    expect(store.canConfirm).toBe(false);
+
+    store.validation = null;
+    expect(store.canConfirm).toBe(false);
+
+    store.validation = { ok: true, issues: [], stats: {} };
+    let resolveResponse: (value: AssistantResponse) => void = () => {};
+    vi.mocked(api.assistantNext).mockReturnValue(
+      new Promise<AssistantResponse>((resolve) => {
+        resolveResponse = resolve;
+      }),
+    );
+    const pending = store.send("再补充一点");
+    expect(store.loading).toBe(true);
+    expect(store.canConfirm).toBe(false);
+    resolveResponse(response({ draft, ready: true, validation: { ok: true, issues: [], stats: {} } }));
+    await pending;
+    expect(store.canConfirm).toBe(true);
+  });
+
+  it("discards a response that arrives after reset", async () => {
+    let resolveResponse: (value: AssistantResponse) => void = () => {};
+    vi.mocked(api.assistantNext).mockReturnValue(
+      new Promise<AssistantResponse>((resolve) => {
+        resolveResponse = resolve;
+      }),
+    );
+    const store = useAssistantStore();
+    const pending = store.send("咖啡店排班");
+    store.reset();
+    resolveResponse(response({ reply: "迟到的回复", draft, ready: true }));
+    await pending;
+    expect(store.messages).toHaveLength(0);
+    expect(store.draft).toBeNull();
+    expect(store.ready).toBe(false);
+    expect(store.loading).toBe(false);
+  });
+
+  it("removes the pending user message when the request fails", async () => {
+    vi.mocked(api.assistantNext).mockRejectedValue(new Error("网络错误"));
+    const store = useAssistantStore();
+    await store.send("咖啡店排班");
+    expect(store.messages).toHaveLength(0);
+    expect(store.error).toBe("网络错误");
+    expect(store.loading).toBe(false);
   });
 });

@@ -22,12 +22,18 @@ export const useAssistantStore = defineStore("assistant", () => {
   const validation = ref<AssistantResponse["validation"]>(null);
   const loading = ref(false);
   const error = ref("");
+  // 每次 reset 递增，用于丢弃 reset 之前发出、reset 之后才返回的响应。
+  const generation = ref(0);
 
   const blockingGaps = computed(() => gaps.value.filter((gap) => gap.blocking));
+  const canConfirm = computed(
+    () => Boolean(draft.value) && ready.value && validation.value?.ok === true && !loading.value,
+  );
 
   async function send(content: string): Promise<void> {
     const text = content.trim();
     if (!text || loading.value) return;
+    const current = generation.value;
     messages.value.push({ role: "user", content: text });
     loading.value = true;
     error.value = "";
@@ -36,6 +42,7 @@ export const useAssistantStore = defineStore("assistant", () => {
         messages: messages.value,
         draft: draft.value,
       });
+      if (current !== generation.value) return;
       messages.value.push({ role: "assistant", content: resp.reply });
       questions.value = resp.questions;
       draft.value = resp.draft;
@@ -44,13 +51,17 @@ export const useAssistantStore = defineStore("assistant", () => {
       ready.value = resp.ready;
       validation.value = resp.validation;
     } catch (e) {
+      if (current !== generation.value) return;
+      // 失败时撤回刚追加的用户消息，重试不会重复。
+      messages.value.pop();
       error.value = toMessage(e);
     } finally {
-      loading.value = false;
+      if (current === generation.value) loading.value = false;
     }
   }
 
   function reset(): void {
+    generation.value += 1;
     messages.value = [];
     questions.value = [];
     draft.value = null;
@@ -58,6 +69,7 @@ export const useAssistantStore = defineStore("assistant", () => {
     assumptions.value = [];
     ready.value = false;
     validation.value = null;
+    loading.value = false;
     error.value = "";
   }
 
@@ -72,6 +84,7 @@ export const useAssistantStore = defineStore("assistant", () => {
     validation,
     loading,
     error,
+    canConfirm,
     send,
     reset,
   };

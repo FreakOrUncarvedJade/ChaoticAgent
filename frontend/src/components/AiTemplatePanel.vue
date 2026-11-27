@@ -16,15 +16,17 @@ const handoff = useDraftHandoffStore();
 const router = useRouter();
 const input = ref("");
 const saveName = ref("");
+const freeAnswers = ref<Record<string, string>>({});
 
-const canConfirm = computed(
-  () => Boolean(assistant.draft) && assistant.ready && assistant.validation?.ok === true,
-);
 const defaultName = computed(() => {
   const now = new Date();
   const mmdd = `${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
   return `AI生成-${assistant.draft?.template || "custom"}-${mmdd}`;
 });
+
+function answerMessage(prompt: string, value: string): string {
+  return `${prompt.replace(/[？?：:]\s*$/, "")}：${value}`;
+}
 
 async function onSend(): Promise<void> {
   const text = input.value;
@@ -32,22 +34,26 @@ async function onSend(): Promise<void> {
   await assistant.send(text);
 }
 
-async function onAnswer(questionId: string, value: string): Promise<void> {
-  if (!value) return;
-  await assistant.send(`${questionId}: ${value}`);
+async function onAnswer(questionId: string, prompt: string, value: string): Promise<void> {
+  const text = value.trim();
+  if (!text || assistant.loading) return;
+  await assistant.send(answerMessage(prompt, text));
+  if (!assistant.error) {
+    freeAnswers.value = { ...freeAnswers.value, [questionId]: "" };
+  }
 }
 
 async function onConfirm(): Promise<void> {
-  if (!assistant.draft || !canConfirm.value) return;
-  const lastUser = [...assistant.messages].reverse().find((m) => m.role === "user");
-  await session.start(lastUser?.content || "AI 生成模板", {
+  if (!assistant.draft || !assistant.canConfirm) return;
+  const firstUser = assistant.messages.find((m) => m.role === "user");
+  await session.start(firstUser?.content || "AI 生成模板", {
     problem: assistant.draft,
     problem_confirmed: true,
   });
 }
 
 async function onSave(): Promise<void> {
-  if (!assistant.draft) return;
+  if (!assistant.draft || assistant.loading) return;
   try {
     await templates.create(saveName.value.trim() || defaultName.value, assistant.draft);
     toast.push("success", "模板已保存");
@@ -57,7 +63,7 @@ async function onSave(): Promise<void> {
 }
 
 function onManual(): void {
-  if (!assistant.draft) return;
+  if (!assistant.draft || assistant.loading) return;
   handoff.set({ name: saveName.value.trim() || defaultName.value, payload: assistant.draft });
   void router.push("/templates");
 }
@@ -75,13 +81,21 @@ function onManual(): void {
     </div>
     <div v-for="question in assistant.questions" :key="question.id" class="question">
       <span>{{ question.prompt }}</span>
-      <button v-for="option in question.options" :key="option" type="button" @click="onAnswer(question.id, option)">
+      <button
+        v-for="option in question.options"
+        :key="option"
+        type="button"
+        :disabled="assistant.loading"
+        @click="onAnswer(question.id, question.prompt, option)"
+      >
         {{ option }}
       </button>
       <input
         v-if="question.allow_free_text"
-        :placeholder="`输入${question.id}`"
-        @keyup.enter="onAnswer(question.id, ($event.target as HTMLInputElement).value)"
+        v-model="freeAnswers[question.id]"
+        :disabled="assistant.loading"
+        placeholder="输入你的回答"
+        @keyup.enter="onAnswer(question.id, question.prompt, freeAnswers[question.id] ?? '')"
       />
     </div>
     <TemplateDraftPreview
@@ -98,10 +112,10 @@ function onManual(): void {
     </form>
     <p v-if="assistant.error" class="error">{{ assistant.error }}</p>
     <div class="confirm">
-      <input v-model="saveName" :placeholder="defaultName" />
-      <button type="button" :disabled="!assistant.draft" @click="onSave">保存为模板</button>
-      <button type="button" :disabled="!assistant.draft" @click="onManual">转手动编辑</button>
-      <button type="button" class="primary" :disabled="!canConfirm || session.starting" @click="onConfirm">
+      <input v-model="saveName" :disabled="assistant.loading" :placeholder="defaultName" />
+      <button type="button" :disabled="!assistant.draft || assistant.loading" @click="onSave">保存为模板</button>
+      <button type="button" :disabled="!assistant.draft || assistant.loading" @click="onManual">转手动编辑</button>
+      <button type="button" class="primary" :disabled="!assistant.canConfirm || session.starting" @click="onConfirm">
         确认并排班
       </button>
     </div>
