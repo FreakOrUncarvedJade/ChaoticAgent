@@ -376,3 +376,21 @@ async def test_attribute_match_soft_wording_becomes_soft():
     attribute = next(c for c in outcome.problem.constraints if c.type == "attribute_match")
     assert attribute.level == "soft"
     assert attribute.weight >= 5
+
+
+async def test_mixed_wording_keeps_hard_attribute_constraint():
+    base = load_template("call_center")
+    llm = MockLlm(
+        {
+            "constraints": [
+                {"type": "coverage", "level": "hard"},
+                {"type": "attribute_match", "level": "hard", "params": {}},
+                {"type": "fairness", "level": "soft", "weight": 6, "params": {"metric": "night_shift_variance"}},
+            ]
+        }
+    )
+    outcome = await parse_requirement("早班只能安排门店 A 的员工；夜班尽量平均", base, llm)
+    attribute = next(c for c in outcome.problem.constraints if c.type == "attribute_match")
+    fairness = next(c for c in outcome.problem.constraints if c.type == "fairness")
+    assert attribute.level == "hard"
+    assert fairness.level == "soft"

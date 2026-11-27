@@ -94,7 +94,7 @@ class ParseOutcome(BaseModel):
 
 SYSTEM = _PARSE_SYSTEM.text  # 兼容既有引用；事实源见 common/prompts/parse_requirement.system.md
 
-HARD_WORDS = ("必须", "不能", "至少", "最多", "严禁", "不得", "一定要")
+HARD_WORDS = ("必须", "不能", "至少", "最多", "严禁", "不得", "一定要", "只能", "仅限", "只排", "只安排")
 SOFT_WORDS = ("尽量", "最好", "希望", "优先", "公平", "平均", "均衡")
 SOFT_TYPES = {"fairness", "preference_satisfaction"}
 
