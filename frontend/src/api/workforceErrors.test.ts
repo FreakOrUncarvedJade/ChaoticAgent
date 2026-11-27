@@ -1,0 +1,54 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { createTeam, humanizeWorkforceError } from "./workforce";
+
+describe("humanizeWorkforceError", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("maps known backend error codes", () => {
+    expect(humanizeWorkforceError("employee_no_exists")).toBe("工号已存在");
+    expect(humanizeWorkforceError("team_name_exists")).toBe("团队名称已存在");
+    expect(humanizeWorkforceError("availability_overlap")).toBe(
+      "该员工在该日期已有可用性记录",
+    );
+    expect(humanizeWorkforceError("account_exists")).toBe("该员工已开通账号");
+    expect(humanizeWorkforceError("not_found")).toBe("资源不存在或无权访问");
+    expect(humanizeWorkforceError("invalid_time")).toBe("时间格式或时段无效");
+    expect(humanizeWorkforceError("employee_not_in_team")).toBe("员工不属于该团队");
+    expect(humanizeWorkforceError("empty_schedule")).toBe("班表为空，无法发布");
+  });
+
+  it("maps a FastAPI 422 array detail to a form hint", () => {
+    expect(
+      humanizeWorkforceError([
+        {
+          loc: ["body", "employee_no"],
+          msg: "field required",
+          type: "value_error.missing",
+        },
+      ]),
+    ).toBe("输入有误，请检查表单");
+  });
+
+  it("falls back for unknown or missing detail", () => {
+    expect(humanizeWorkforceError("unknown_code")).toBe("操作失败，请稍后重试");
+    expect(humanizeWorkforceError(undefined)).toBe("操作失败，请稍后重试");
+    expect(humanizeWorkforceError(null)).toBe("操作失败，请稍后重试");
+    expect(humanizeWorkforceError({ message: "boom" })).toBe("操作失败，请稍后重试");
+  });
+
+  it("throws a humanized WorkforceApiError from the request layer", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ detail: "team_name_exists" }), {
+            status: 409,
+            headers: { "Content-Type": "application/json" },
+          }),
+      ),
+    );
+
+    await expect(createTeam({ name: "A 店" })).rejects.toThrow("团队名称已存在");
+  });
+});

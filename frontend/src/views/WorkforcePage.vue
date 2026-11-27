@@ -15,6 +15,7 @@ const activeTeamId = ref("");
 const employees = ref<api.Employee[]>([]);
 const selectedEmployeeId = ref("");
 const error = ref("");
+let employeeRequestToken = 0;
 
 const isAdmin = computed(() => store.role === "admin");
 const activeTeam = computed(
@@ -26,14 +27,25 @@ function message(e: unknown): string {
 }
 
 async function loadEmployees(): Promise<void> {
+  const token = ++employeeRequestToken;
   if (!activeTeamId.value) {
     employees.value = [];
     selectedEmployeeId.value = "";
     return;
   }
-  employees.value = (await api.listEmployees(activeTeamId.value)).items;
-  if (!employees.value.some((employee) => employee.id === selectedEmployeeId.value)) {
-    selectedEmployeeId.value = employees.value[0]?.id ?? "";
+  try {
+    const data = await api.listEmployees(activeTeamId.value);
+    if (token !== employeeRequestToken) return;
+    employees.value = data.items;
+    if (!employees.value.some((employee) => employee.id === selectedEmployeeId.value)) {
+      selectedEmployeeId.value = employees.value[0]?.id ?? "";
+    }
+  } catch (e) {
+    if (token === employeeRequestToken) {
+      employees.value = [];
+      selectedEmployeeId.value = "";
+    }
+    throw e;
   }
 }
 
@@ -42,6 +54,7 @@ async function loadTeams(): Promise<void> {
   teams.value = (await api.listTeams()).items;
   if (!teams.value.some((team) => team.id === activeTeamId.value)) {
     activeTeamId.value = teams.value[0]?.id ?? "";
+    employees.value = [];
     selectedEmployeeId.value = "";
   }
   await loadEmployees();
@@ -67,6 +80,7 @@ async function refreshEmployees(): Promise<void> {
 
 async function onTeamChange(event: Event): Promise<void> {
   activeTeamId.value = (event.target as HTMLSelectElement).value;
+  employees.value = [];
   selectedEmployeeId.value = "";
   await refreshEmployees();
 }
@@ -83,7 +97,7 @@ onMounted(refreshTeams);
       </div>
     </header>
 
-    <p v-if="error" class="form-error">{{ error }}</p>
+    <p v-if="error" class="form-error" role="alert">{{ error }}</p>
 
     <div class="tabs">
       <button type="button" class="btn" :class="{ active: tab === 'teams' }" @click="tab = 'teams'">

@@ -12,6 +12,28 @@ export class WorkforceApiError extends Error {
   }
 }
 
+const WORKFORCE_ERROR_MESSAGES: Record<string, string> = {
+  employee_no_exists: "工号已存在",
+  team_name_exists: "团队名称已存在",
+  availability_overlap: "该员工在该日期已有可用性记录",
+  account_exists: "该员工已开通账号",
+  not_found: "资源不存在或无权访问",
+  invalid_time: "时间格式或时段无效",
+  employee_not_in_team: "员工不属于该团队",
+  empty_schedule: "班表为空，无法发布",
+};
+
+const WORKFORCE_VALIDATION_MESSAGE = "输入有误，请检查表单";
+const WORKFORCE_FALLBACK_MESSAGE = "操作失败，请稍后重试";
+
+export function humanizeWorkforceError(detail: unknown): string {
+  if (typeof detail === "string") {
+    return WORKFORCE_ERROR_MESSAGES[detail] ?? WORKFORCE_FALLBACK_MESSAGE;
+  }
+  if (Array.isArray(detail)) return WORKFORCE_VALIDATION_MESSAGE;
+  return WORKFORCE_FALLBACK_MESSAGE;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(`${BASE}${path}`, {
     credentials: "include",
@@ -21,9 +43,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!resp.ok) {
     if (resp.status === 401) notifyUnauthorized();
     const body = await resp.json().catch(() => null);
-    const message =
-      typeof body?.detail === "string" ? body.detail : `请求失败 ${resp.status}`;
-    throw new WorkforceApiError(resp.status, message);
+    throw new WorkforceApiError(resp.status, humanizeWorkforceError(body?.detail));
   }
   if (resp.status === 204) return undefined as T;
   return (await resp.json()) as T;

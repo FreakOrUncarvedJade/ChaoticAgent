@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from "vue";
 import * as api from "../../api/workforce";
-import { toEmployeePayload } from "./employeeForm";
+import { toEmployeePayload, validateEmployeeForm } from "./employeeForm";
 
 const props = defineProps<{ teamId: string; employees: api.Employee[] }>();
 const emit = defineEmits<{ changed: [] }>();
@@ -41,11 +41,12 @@ async function create(): Promise<void> {
     error.value = "请先选择团队";
     return;
   }
-  const payload = toEmployeePayload(form, props.teamId);
-  if (!payload.employee_no || !payload.display_name) {
-    error.value = "工号与姓名不能为空";
+  const issue = validateEmployeeForm(form);
+  if (issue) {
+    error.value = issue;
     return;
   }
+  const payload = toEmployeePayload(form, props.teamId);
   creating.value = true;
   try {
     await api.createEmployee(payload);
@@ -60,6 +61,7 @@ async function create(): Promise<void> {
 }
 
 async function invite(id: string): Promise<void> {
+  if (invitingId.value) return;
   error.value = "";
   notice.value = "";
   inviteResult.value = "";
@@ -78,7 +80,7 @@ async function invite(id: string): Promise<void> {
 
 <template>
   <div class="employees-panel">
-    <p v-if="error" class="form-error">{{ error }}</p>
+    <p v-if="error" class="form-error" role="alert">{{ error }}</p>
     <p v-if="notice" class="hint notice">{{ notice }}</p>
     <p v-if="inviteResult" class="hint invite">{{ inviteResult }}</p>
 
@@ -110,7 +112,7 @@ async function invite(id: string): Promise<void> {
               v-if="!row.user_id"
               type="button"
               class="btn btn-sm"
-              :disabled="invitingId === row.id"
+              :disabled="Boolean(invitingId)"
               @click="invite(row.id)"
             >
               {{ invitingId === row.id ? "开通中…" : "开通账号" }}

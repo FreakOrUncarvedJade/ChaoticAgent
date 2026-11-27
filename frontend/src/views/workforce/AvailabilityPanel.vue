@@ -26,6 +26,7 @@ const error = ref("");
 const notice = ref("");
 const loading = ref(false);
 const saving = ref(false);
+let loadToken = 0;
 
 const KIND_LABELS: Record<string, string> = {
   unavailable: "不可用（请假）",
@@ -45,19 +46,23 @@ function timeRange(row: api.Availability): string {
 }
 
 async function load(): Promise<void> {
+  const token = ++loadToken;
   error.value = "";
   items.value = [];
+  loading.value = false;
   if (!props.employeeId || !form.start_date || !form.end_date) return;
   if (form.end_date < form.start_date) return;
   loading.value = true;
   try {
-    items.value = (
-      await api.listAvailability(props.employeeId, form.start_date, form.end_date)
-    ).items;
+    const data = await api.listAvailability(props.employeeId, form.start_date, form.end_date);
+    if (token !== loadToken) return;
+    items.value = data.items;
   } catch (e) {
+    if (token !== loadToken) return;
+    items.value = [];
     error.value = message(e);
   } finally {
-    loading.value = false;
+    if (token === loadToken) loading.value = false;
   }
 }
 
@@ -118,7 +123,7 @@ watch(
 
 <template>
   <div class="availability-panel">
-    <p v-if="error" class="form-error">{{ error }}</p>
+    <p v-if="error" class="form-error" role="alert">{{ error }}</p>
     <p v-if="notice" class="hint notice">{{ notice }}</p>
 
     <p v-if="!employees.length" class="hint">该团队暂无员工，请先在「员工」页签新增。</p>

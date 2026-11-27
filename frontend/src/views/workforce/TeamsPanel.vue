@@ -72,7 +72,7 @@ async function saveManagers(team: api.Team): Promise<void> {
 
 <template>
   <div class="teams-panel">
-    <p v-if="error" class="form-error">{{ error }}</p>
+    <p v-if="error" class="form-error" role="alert">{{ error }}</p>
     <p v-if="notice" class="hint notice">{{ notice }}</p>
 
     <p v-if="!teams.length" class="hint">暂无团队。{{ isAdmin ? "请先创建团队。" : "请联系管理员创建团队。" }}</p>
