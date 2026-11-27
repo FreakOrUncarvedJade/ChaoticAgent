@@ -95,6 +95,13 @@ docker compose down -v
 - 国内网络构建慢时可换 PyPI 镜像：`docker compose build --build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple`。
 - 表结构沿用 `init_db` + `create_all` 自动创建，无迁移脚本。
 
+### 登录与模型配置
+
+- 首次启动时空表会按 `SSA_ADMIN_USERNAME` / `SSA_ADMIN_PASSWORD` 创建管理员，用该账号登录前端（默认 `admin` / `ssa-admin-dev`，生产必须改）。
+- 登录后进入「API 配置」填写 provider、base_url、model、api_key，保存后全局生效、无需重启。
+- 保存需要配置 `SSA_SETTINGS_KEY`（Fernet 密钥）；API Key 加密存库，接口只返回脱敏值（如 `sk-1****cdef`），不会回显明文。
+- HTTPS 部署时将 `SSA_COOKIE_SECURE=1`，会话 Cookie 只在加密连接下发送。
+
 ## 部署说明
 
 本期验收形态有两种，均纳入验收：① 本地多进程（`scripts/start_local.ps1`，后端 8000–8004 + 前端 8080）；② Docker Compose（`docker compose up -d --build`，7 个容器）。
