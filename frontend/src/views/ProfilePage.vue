@@ -1,15 +1,19 @@
 <script setup lang="ts">
-import { reactive, ref } from "vue";
-import { useRouter } from "vue-router";
+import { computed, reactive, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { useAuthStore } from "../stores/auth";
 import { useToastStore } from "../stores/toast";
 
 const auth = useAuthStore();
 const toast = useToastStore();
+const route = useRoute();
 const router = useRouter();
 const form = reactive({ old_password: "", new_password: "", confirm: "" });
 const error = ref("");
 const saving = ref(false);
+const forceChange = computed(
+  () => route.query.force === "1" && auth.user?.must_change_password === true,
+);
 
 async function onChangePassword(): Promise<void> {
   error.value = "";
@@ -58,6 +62,7 @@ async function onLogout(): Promise<void> {
 
     <section class="card">
       <h2>修改密码</h2>
+      <p v-if="forceChange" class="force-notice">请先修改临时密码后再继续使用系统。</p>
       <form class="password-form" @submit.prevent="onChangePassword">
         <label class="field">
           当前密码
@@ -87,4 +92,12 @@ dl { display: grid; grid-template-columns: 96px 1fr; gap: 8px; margin: 0 0 16px;
 dt { color: var(--muted); }
 dd { margin: 0; }
 .password-form { display: flex; flex-direction: column; gap: 12px; }
+.force-notice {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--primary-weak);
+  color: var(--primary);
+  font-size: 13px;
+}
 </style>

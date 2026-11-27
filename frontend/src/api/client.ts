@@ -26,6 +26,10 @@ export function onUnauthorized(handler: () => void): void {
   unauthorizedHandler = handler;
 }
 
+export function notifyUnauthorized(): void {
+  unauthorizedHandler?.();
+}
+
 interface ErrorBody {
   detail?: unknown;
   message?: string;
@@ -48,7 +52,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!resp.ok) {
     const body = (await resp.json().catch(() => null)) as ErrorBody | null;
-    if (resp.status === 401 && !path.startsWith("/v1/auth/login")) unauthorizedHandler?.();
+    if (resp.status === 401 && !path.startsWith("/v1/auth/login")) notifyUnauthorized();
     throw new ApiError(resp.status, errorMessage(body, resp.status));
   }
   if (resp.status === 204) return undefined as T;

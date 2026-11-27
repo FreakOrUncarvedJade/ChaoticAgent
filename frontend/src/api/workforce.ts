@@ -1,3 +1,5 @@
+import { notifyUnauthorized } from "./client";
+
 const BASE = import.meta.env.VITE_WORKFORCE_API_BASE ?? "/workforce-api";
 
 export class WorkforceApiError extends Error {
@@ -17,6 +19,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
   });
   if (!resp.ok) {
+    if (resp.status === 401) notifyUnauthorized();
     const body = await resp.json().catch(() => null);
     const message =
       typeof body?.detail === "string" ? body.detail : `请求失败 ${resp.status}`;

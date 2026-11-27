@@ -39,23 +39,29 @@ export const router = createRouter({
 
 router.beforeEach(async (to) => {
   const auth = useAuthStore();
+  const wf = useWorkforceStore();
   if (!auth.loaded) await auth.fetchMe();
-  if (!to.meta.public && !auth.user) {
+  if (!auth.user) {
+    workforceOwnerId = null;
+    wf.reset();
+    if (to.meta.public) return true;
     return { name: "login", query: to.fullPath === "/" ? {} : { redirect: to.fullPath } };
   }
-  if (to.meta.public && auth.user) return { name: "workspace" };
-  if (auth.user) {
-    const wf = useWorkforceStore();
-    // Reload the workforce profile when the signed-in user changes, so a previous user's role is never reused.
-    if (workforceOwnerId !== auth.user.id) {
-      await wf.load();
-      workforceOwnerId = auth.user.id;
-    }
+  if (to.meta.public) return { name: "workspace" };
+  const user = auth.user;
+  // Reload the workforce profile when the signed-in user changes, so a previous user's role is never reused.
+  // A failed load stays uncached: owner id is only recorded on success so the next navigation retries.
+  if (workforceOwnerId !== user.id) {
+    if (await wf.load()) workforceOwnerId = user.id;
+  }
+  // The profile call may have hit a 401 and cleared the session.
+  if (!auth.user) return { name: "login" };
+  if (wf.loaded) {
     if (to.name === "me" && wf.role !== "employee") return { name: "workforce" };
     if (to.name === "workforce" && wf.role === "employee") return { name: "me" };
-    if (auth.user.must_change_password && to.name !== "settings-profile") {
-      return { name: "settings-profile", query: { force: "1" } };
-    }
+  }
+  if (user.must_change_password && to.name !== "settings-profile") {
+    return { name: "settings-profile", query: { force: "1" } };
   }
   return true;
 });

@@ -38,6 +38,7 @@ export const useAuthStore = defineStore("auth", () => {
 
   async function changePassword(oldPassword: string, newPassword: string): Promise<void> {
     await api.changePassword({ old_password: oldPassword, new_password: newPassword });
+    user.value = await api.fetchMe();
   }
 
   function clear(): void {

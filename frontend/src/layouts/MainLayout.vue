@@ -29,6 +29,7 @@ async function onLogout(): Promise<void> {
           to="/workforce"
           class="nav-item"
           :class="{ active: route.name === 'workforce' }"
+          :aria-current="route.name === 'workforce' ? 'page' : undefined"
         >
           团队排班
         </router-link>
@@ -37,6 +38,7 @@ async function onLogout(): Promise<void> {
           to="/me"
           class="nav-item"
           :class="{ active: route.name === 'me' }"
+          :aria-current="route.name === 'me' ? 'page' : undefined"
         >
           我的班表
         </router-link>
