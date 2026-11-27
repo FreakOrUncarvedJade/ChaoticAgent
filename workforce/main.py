@@ -5,6 +5,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
 from common.errors import SsaError
+from workforce import teams_api
 from workforce.db import init_db, make_engine
 
 
@@ -17,6 +18,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="SSA Workforce", version="0.1.0", lifespan=lifespan)
+app.include_router(teams_api.router)
 
 
 @app.exception_handler(SsaError)
