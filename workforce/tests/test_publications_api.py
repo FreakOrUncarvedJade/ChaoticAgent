@@ -1,5 +1,6 @@
 import hashlib
 import json
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -45,6 +46,11 @@ def _body(session_id: str) -> dict:
             {"employee_id": "emp_2", "date": "2026-12-07", "shift_id": "morning"},
         ]
     }
+    return _body_for(solution["assignments"], session_id)
+
+
+def _body_for(assignments: list[dict], session_id: str) -> dict:
+    solution = {"assignments": assignments}
     raw = json.dumps(solution, sort_keys=True).encode()
     return {
         "team_id": "t1",
@@ -80,6 +86,7 @@ async def test_new_version_supersedes_old_and_inherits_confirmed(client, session
         Confirmation, {"publication_id": first_id, "employee_id": "emp_1"}
     )
     row.status = "confirmed"
+    row.responded_at = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
     await session.commit()
 
     body = _body("ses_2")
@@ -99,3 +106,118 @@ async def test_new_version_supersedes_old_and_inherits_confirmed(client, session
     )
     assert inherited.status == "confirmed"
     assert pending.status == "pending"
+    original = await session.get(
+        Confirmation, {"publication_id": first_id, "employee_id": "emp_1"}
+    )
+    assert inherited.responded_at is not None
+    assert inherited.responded_at.replace(tzinfo=None) == original.responded_at.replace(tzinfo=None)
+
+
+@pytest.mark.parametrize(
+    "override", [{"team_id": "t2"}, {"period_start": "2026-12-14"}]
+)
+async def test_same_hash_with_different_scope_conflicts(client, session, override):
+    await _seed(session)
+    assert (await client.post("/internal/publications", json=_body("ses_1"), headers=TOKEN)).status_code == 201
+    resp = await client.post("/internal/publications", json={**_body("ses_1"), **override}, headers=TOKEN)
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "result_hash_conflict"
+
+
+async def test_repeat_of_superseded_hash_conflicts(client, session):
+    await _seed(session)
+    assert (await client.post("/internal/publications", json=_body("ses_1"), headers=TOKEN)).status_code == 201
+    newer = _body("ses_2")
+    newer["result_hash"] = "other-hash-123456"
+    assert (await client.post("/internal/publications", json=newer, headers=TOKEN)).status_code == 201
+
+    resp = await client.post("/internal/publications", json=_body("ses_1"), headers=TOKEN)
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "publication_superseded"
+
+
+async def test_changed_assignment_resets_only_affected_employee(client, session):
+    await _seed(session)
+    emp_2_account = await session.get(Employee, "emp_2")
+    emp_2_account.user_id = "u2"
+    await session.commit()
+    first = await client.post("/internal/publications", json=_body("ses_1"), headers=TOKEN)
+    assert first.status_code == 201
+    first_id = first.json()["publication_id"]
+    confirmed = await session.get(
+        Confirmation, {"publication_id": first_id, "employee_id": "emp_1"}
+    )
+    confirmed.status = "confirmed"
+    await session.commit()
+
+    assignments = [
+        {"employee_id": "emp_1", "date": "2026-12-07", "shift_id": "morning"},
+        {"employee_id": "emp_2", "date": "2026-12-07", "shift_id": "morning"},
+        {"employee_id": "emp_2", "date": "2026-12-08", "shift_id": "morning"},
+    ]
+    second = await client.post(
+        "/internal/publications", json=_body_for(assignments, "ses_2"), headers=TOKEN
+    )
+    assert second.status_code == 201
+    second_id = second.json()["publication_id"]
+    emp_1 = await session.get(
+        Confirmation, {"publication_id": second_id, "employee_id": "emp_1"}
+    )
+    emp_2 = await session.get(
+        Confirmation, {"publication_id": second_id, "employee_id": "emp_2"}
+    )
+    assert emp_1.status == "confirmed"
+    assert emp_2.status == "pending"
+
+    notifications = (await session.scalars(select(Notification))).all()
+    assert [row.user_id for row in notifications if row.user_id == "u1"] == ["u1"]
+    assert len([row.user_id for row in notifications if row.user_id == "u2"]) == 2
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        pytest.param(
+            lambda body: body["solution"]["assignments"][0].update({"shift_id": "night"}),
+            id="unknown-shift",
+        ),
+        pytest.param(
+            lambda body: body["solution"]["assignments"][0].update({"date": "2026-13-01"}),
+            id="invalid-date",
+        ),
+        pytest.param(
+            lambda body: body["solution"]["assignments"].append(
+                dict(body["solution"]["assignments"][0])
+            ),
+            id="duplicate-assignment",
+        ),
+    ],
+)
+async def test_invalid_assignment_payload_is_rejected(client, session, mutate):
+    await _seed(session)
+    body = _body("ses_1")
+    mutate(body)
+    raw = json.dumps(body["solution"], sort_keys=True).encode()
+    body["result_hash"] = hashlib.sha256(raw).hexdigest()
+    resp = await client.post("/internal/publications", json=body, headers=TOKEN)
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "validation_error"
+    assert (await session.scalars(select(Publication))).all() == []
+    assert (await session.scalars(select(Assignment))).all() == []
+
+
+async def test_assignment_from_other_team_is_rejected(client, session):
+    await _seed(session)
+    session.add(Employee(id="emp_9", user_id="u9", team_id="t2", employee_no="E9", display_name="王五"))
+    await session.commit()
+    assignments = [
+        {"employee_id": "emp_1", "date": "2026-12-07", "shift_id": "morning"},
+        {"employee_id": "emp_9", "date": "2026-12-07", "shift_id": "morning"},
+    ]
+    body = _body_for(assignments, "ses_1")
+    resp = await client.post("/internal/publications", json=body, headers=TOKEN)
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "validation_error"
+    assert "employee_not_in_team" in resp.text
+    assert (await session.scalars(select(Publication))).all() == []
+    assert (await session.scalars(select(Notification))).all() == []

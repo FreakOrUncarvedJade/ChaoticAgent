@@ -106,3 +106,21 @@ async def test_manager_profile_lists_managed_teams(client, session):
     assert resp.json()["role"] == "manager"
     assert [item["id"] for item in resp.json()["teams"]] == ["t1"]
     assert resp.json()["employee_id"] is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"action": "confirm"}, {"action": "decline", "reason": "家里有事"}],
+)
+async def test_cannot_respond_to_superseded_publication(client, session, body):
+    await _published(session)
+    session.add(TeamManager(team_id="t1", user_id="mgr_1"))
+    publication = await session.get(Publication, "pub_1")
+    publication.status = "superseded"
+    await session.commit()
+    resp = await client.post(
+        "/workforce/api/publications/pub_1/confirmations", json=body
+    )
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "publication_superseded"
+    assert (await session.scalars(select(Notification))).all() == []

@@ -1,11 +1,13 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from common.errors import ConflictError, ValidationError
 from common.ids import new_id
 from workforce.auth import Identity, get_identity, require_team_manager
 from workforce.db import get_session
@@ -26,14 +28,14 @@ IdentityDep = Annotated[Identity, Depends(get_identity)]
 
 
 class PublishIn(BaseModel):
-    team_id: str
-    session_id: str
+    team_id: str = Field(min_length=1, max_length=40)
+    session_id: str = Field(min_length=1, max_length=40)
     period_start: date
     days: int = Field(ge=1, le=56)
     problem: dict
     solution: dict
     result_hash: str = Field(min_length=8, max_length=64)
-    published_by: str = Field(default="")
+    published_by: str = Field(default="", max_length=40)
 
 
 class ConfirmationIn(BaseModel):
@@ -54,6 +56,102 @@ def _payload(row: Publication) -> dict:
     }
 
 
+def _validate_payload(
+    body: PublishIn,
+) -> tuple[dict[str, tuple[str, str]], list[dict], list[dict]]:
+    """Validate shifts and assignments without touching the database."""
+    errors: list[dict] = []
+    shifts: dict[str, tuple[str, str]] = {}
+    raw_shifts = body.problem.get("shifts", [])
+    if not isinstance(raw_shifts, list):
+        errors.append({"field": "problem.shifts", "message": "must_be_list"})
+        raw_shifts = []
+    for index, shift in enumerate(raw_shifts):
+        if not isinstance(shift, dict):
+            errors.append({"field": f"problem.shifts[{index}]", "message": "must_be_object"})
+            continue
+        shift_id = str(shift.get("id") or "")
+        start = shift.get("start")
+        end = shift.get("end")
+        if not shift_id:
+            errors.append({"field": f"problem.shifts[{index}].id", "message": "required"})
+        if not isinstance(start, str) or len(start) > 5:
+            errors.append({"field": f"problem.shifts[{index}].start", "message": "invalid_time"})
+            continue
+        if not isinstance(end, str) or len(end) > 5:
+            errors.append({"field": f"problem.shifts[{index}].end", "message": "invalid_time"})
+            continue
+        if shift_id:
+            shifts[shift_id] = (start, end)
+
+    raw_assignments = body.solution.get("assignments", [])
+    if not isinstance(raw_assignments, list):
+        errors.append({"field": "solution.assignments", "message": "must_be_list"})
+        raw_assignments = []
+    parsed: list[dict] = []
+    seen: set[tuple[str, str, str]] = set()
+    for index, item in enumerate(raw_assignments):
+        if not isinstance(item, dict):
+            errors.append(
+                {"field": f"solution.assignments[{index}]", "message": "must_be_object"}
+            )
+            continue
+        employee_id = item.get("employee_id")
+        shift_id = item.get("shift_id")
+        raw_date = item.get("date")
+        errors_before = len(errors)
+        if not isinstance(employee_id, str) or not employee_id:
+            errors.append(
+                {
+                    "field": f"solution.assignments[{index}].employee_id",
+                    "message": "required",
+                }
+            )
+        if not isinstance(shift_id, str) or not shift_id:
+            errors.append(
+                {"field": f"solution.assignments[{index}].shift_id", "message": "required"}
+            )
+        elif shift_id not in shifts:
+            errors.append(
+                {
+                    "field": f"solution.assignments[{index}].shift_id",
+                    "message": "unknown_shift_id",
+                    "value": shift_id,
+                }
+            )
+        if not isinstance(raw_date, str) or not raw_date:
+            errors.append(
+                {"field": f"solution.assignments[{index}].date", "message": "required"}
+            )
+        else:
+            try:
+                assigned_date = date.fromisoformat(raw_date)
+            except ValueError:
+                errors.append(
+                    {"field": f"solution.assignments[{index}].date", "message": "invalid_date"}
+                )
+        if len(errors) != errors_before:
+            continue
+        key = (employee_id, assigned_date.isoformat(), shift_id)
+        if key in seen:
+            errors.append(
+                {"field": f"solution.assignments[{index}]", "message": "duplicate_assignment"}
+            )
+            continue
+        seen.add(key)
+        start, end = shifts[shift_id]
+        parsed.append(
+            {
+                "employee_id": employee_id,
+                "date": assigned_date,
+                "shift_id": shift_id,
+                "start": start,
+                "end": end,
+            }
+        )
+    return shifts, parsed, errors
+
+
 @router.post(
     "/internal/publications",
     status_code=201,
@@ -64,12 +162,34 @@ async def publish(body: PublishIn, session: SessionDep, response: Response) -> d
         select(Publication).where(Publication.result_hash == body.result_hash)
     )
     if existing is not None:
+        if (
+            existing.team_id != body.team_id
+            or existing.session_id != body.session_id
+            or existing.period_start != body.period_start
+        ):
+            raise HTTPException(status_code=409, detail="result_hash_conflict")
+        if existing.status != "published":
+            raise HTTPException(status_code=409, detail="publication_superseded")
         response.status_code = 200
         return {"publication_id": existing.id, "version": existing.version}
-    shifts = {
-        str(shift["id"]): (str(shift["start"]), str(shift["end"]))
-        for shift in body.problem.get("shifts", [])
-    }
+
+    _, parsed_assignments, errors = _validate_payload(body)
+    team_employees = (
+        await session.scalars(select(Employee).where(Employee.team_id == body.team_id))
+    ).all()
+    employees_by_id = {employee.id: employee for employee in team_employees}
+    for employee_id in sorted({item["employee_id"] for item in parsed_assignments}):
+        if employee_id not in employees_by_id:
+            errors.append(
+                {
+                    "field": "solution.assignments",
+                    "message": "employee_not_in_team",
+                    "value": employee_id,
+                }
+            )
+    if errors:
+        raise ValidationError("invalid_publication", details={"errors": errors})
+
     version = int(
         await session.scalar(
             select(func.max(Publication.version)).where(
@@ -91,6 +211,7 @@ async def publish(body: PublishIn, session: SessionDep, response: Response) -> d
     )
     previous_assignments: dict[str, list[tuple[str, str]]] = {}
     previous_confirmations: dict[str, str] = {}
+    previous_responded_at: dict[str, datetime | None] = {}
     if previous is not None:
         prev_assignment_rows = (
             await session.scalars(
@@ -104,6 +225,9 @@ async def publish(body: PublishIn, session: SessionDep, response: Response) -> d
         ).all()
         previous_confirmations = {
             row.employee_id: row.status for row in prev_confirmation_rows
+        }
+        previous_responded_at = {
+            row.employee_id: row.responded_at for row in prev_confirmation_rows
         }
         for row in prev_assignment_rows:
             previous_assignments.setdefault(row.employee_id, []).append(
@@ -123,29 +247,25 @@ async def publish(body: PublishIn, session: SessionDep, response: Response) -> d
     )
     session.add(publication)
     await session.flush()
-    employee_ids: set[str] = set()
     new_assignments: dict[str, list[tuple[str, str]]] = {}
-    for item in body.solution.get("assignments", []):
-        shift_id = str(item["shift_id"])
-        employee_id = str(item["employee_id"])
-        start, end = shifts[shift_id]
+    for item in parsed_assignments:
+        employee_id = item["employee_id"]
         session.add(
             Assignment(
                 id=new_id("as_"),
                 publication_id=publication.id,
                 employee_id=employee_id,
-                date=date.fromisoformat(str(item["date"])),
-                shift_id=shift_id,
-                start_time=start,
-                end_time=end,
+                date=item["date"],
+                shift_id=item["shift_id"],
+                start_time=item["start"],
+                end_time=item["end"],
             )
         )
-        new_assignments.setdefault(employee_id, []).append((str(item["date"]), shift_id))
-        employee_ids.add(employee_id)
-    employees = (
-        await session.scalars(select(Employee).where(Employee.id.in_(employee_ids)))
-    ).all()
-    for employee in employees:
+        new_assignments.setdefault(employee_id, []).append(
+            (item["date"].isoformat(), item["shift_id"])
+        )
+    for employee_id in sorted(new_assignments):
+        employee = employees_by_id[employee_id]
         # 未受影响（班次集合不变）且上一版本已确认的员工继承确认；其余重置为 pending。
         inherited = (
             previous is not None
@@ -158,7 +278,7 @@ async def publish(body: PublishIn, session: SessionDep, response: Response) -> d
                 publication_id=publication.id,
                 employee_id=employee.id,
                 status="confirmed" if inherited else "pending",
-                responded_at=utcnow() if inherited else None,
+                responded_at=previous_responded_at.get(employee.id) if inherited else None,
             )
         )
         if employee.user_id and not inherited:
@@ -172,7 +292,23 @@ async def publish(body: PublishIn, session: SessionDep, response: Response) -> d
                     link="/me",
                 )
             )
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        # 并发同 hash 发布：回滚后按 hash 重查，命中即幂等返回，否则显式 409。
+        await session.rollback()
+        existing = await session.scalar(
+            select(Publication).where(Publication.result_hash == body.result_hash)
+        )
+        if (
+            existing is not None
+            and existing.team_id == body.team_id
+            and existing.session_id == body.session_id
+            and existing.period_start == body.period_start
+        ):
+            response.status_code = 200
+            return {"publication_id": existing.id, "version": existing.version}
+        raise ConflictError("publication_conflict") from None
     return {"publication_id": publication.id, "version": publication.version}
 
 
@@ -190,36 +326,6 @@ async def list_publications(
     return {"items": [_payload(row) for row in rows]}
 
 
-@router.get("/workforce/api/publications/{publication_id}")
-async def publication_detail(
-    publication_id: str, session: SessionDep, identity: IdentityDep
-) -> dict:
-    publication = await session.get(Publication, publication_id)
-    if publication is None:
-        raise HTTPException(status_code=404, detail="not_found")
-    await require_team_manager(session, identity, publication.team_id)
-    assignments = (
-        await session.scalars(
-            select(Assignment).where(Assignment.publication_id == publication_id)
-            .order_by(Assignment.date, Assignment.start_time)
-        )
-    ).all()
-    return {
-        **_payload(publication),
-        "assignments": [
-            {
-                "id": row.id,
-                "employee_id": row.employee_id,
-                "date": row.date.isoformat(),
-                "shift_id": row.shift_id,
-                "start_time": row.start_time,
-                "end_time": row.end_time,
-            }
-            for row in assignments
-        ],
-    }
-
-
 @router.post("/workforce/api/publications/{publication_id}/confirmations")
 async def confirm(
     publication_id: str,
@@ -227,6 +333,11 @@ async def confirm(
     session: SessionDep,
     identity: IdentityDep,
 ) -> dict:
+    publication = await session.get(Publication, publication_id)
+    if publication is None:
+        raise HTTPException(status_code=404, detail="not_found")
+    if publication.status != "published":
+        raise HTTPException(status_code=409, detail="publication_superseded")
     employee = await session.scalar(select(Employee).where(Employee.user_id == identity.user_id))
     if employee is None:
         raise HTTPException(status_code=404, detail="not_found")
@@ -241,28 +352,24 @@ async def confirm(
     row.reason = body.reason.strip()
     row.responded_at = utcnow()
     if row.status == "declined":
-        publication = await session.get(Publication, publication_id)
-        if publication is not None:
-            manager_ids = (
-                await session.scalars(
-                    select(TeamManager.user_id).where(
-                        TeamManager.team_id == publication.team_id
-                    )
+        manager_ids = (
+            await session.scalars(
+                select(TeamManager.user_id).where(TeamManager.team_id == publication.team_id)
+            )
+        ).all()
+        for manager_id in manager_ids:
+            session.add(
+                Notification(
+                    id=new_id("ntf_"),
+                    user_id=manager_id,
+                    type="decline",
+                    title="员工拒绝了班表",
+                    body=(
+                        f"{employee.display_name} 拒绝了 "
+                        f"{publication.period_start.isoformat()} 起的班表：{row.reason}"
+                    ),
+                    link="/workforce",
                 )
-            ).all()
-            for manager_id in manager_ids:
-                session.add(
-                    Notification(
-                        id=new_id("ntf_"),
-                        user_id=manager_id,
-                        type="decline",
-                        title="员工拒绝了班表",
-                        body=(
-                            f"{employee.display_name} 拒绝了 "
-                            f"{publication.period_start.isoformat()} 起的班表：{row.reason}"
-                        ),
-                        link="/workforce",
-                    )
-                )
+            )
     await session.commit()
     return {"publication_id": publication_id, "status": row.status, "reason": row.reason}

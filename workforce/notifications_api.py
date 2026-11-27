@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from workforce.auth import Identity, get_identity
@@ -23,6 +23,11 @@ async def list_notifications(session: SessionDep, identity: IdentityDep) -> dict
             .limit(50)
         )
     ).all()
+    unread = await session.scalar(
+        select(func.count())
+        .select_from(Notification)
+        .where(Notification.user_id == identity.user_id, Notification.read_at.is_(None))
+    )
     return {
         "items": [
             {
@@ -36,7 +41,7 @@ async def list_notifications(session: SessionDep, identity: IdentityDep) -> dict
             }
             for row in rows
         ],
-        "unread": sum(1 for row in rows if row.read_at is None),
+        "unread": int(unread or 0),
     }
 
 

@@ -71,3 +71,21 @@ async def test_mark_read_rejects_other_users_notification(client, session):
 async def test_mark_read_unknown_notification_returns_404(client):
     resp = await client.post("/workforce/api/notifications/ntf_missing/read")
     assert resp.status_code == 404
+
+
+async def test_unread_counts_across_all_rows(client, session):
+    now = datetime.now(UTC)
+    for index in range(55):
+        session.add(
+            Notification(id=f"ntf_{index:03d}", user_id="u1", type="publication",
+                         title="班表已发布", body="待确认", created_at=now - timedelta(seconds=index))
+        )
+    session.add(
+        Notification(id="ntf_read", user_id="u1", type="publication", title="班表已发布",
+                     body="已读", read_at=now, created_at=now)
+    )
+    await session.commit()
+    resp = await client.get("/workforce/api/notifications")
+    assert resp.status_code == 200
+    assert len(resp.json()["items"]) == 50
+    assert resp.json()["unread"] == 55
