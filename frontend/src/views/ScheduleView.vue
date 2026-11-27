@@ -1,22 +1,33 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import ReviewBar from "../components/ReviewBar.vue";
 import ScheduleGrid from "../components/ScheduleGrid.vue";
 import { useSessionStore } from "../stores/session";
+import { useTemplatesStore } from "../stores/templates";
+import { useToastStore } from "../stores/toast";
 import type { Assignment } from "../types";
 
 const store = useSessionStore();
+const templates = useTemplatesStore();
+const toast = useToastStore();
 const requirement = ref("");
-const template = ref("call_center");
+const selected = ref("builtin:call_center");
 
 const employees = computed(() => store.employeeIds);
 const dates = computed(() => store.dates);
+const customTemplates = computed(() =>
+  templates.items.filter((item) => item.source === "custom" && !item.invalid),
+);
 
 const gate = computed(() => store.pendingGate);
 
 async function onStart() {
   if (!requirement.value.trim() || store.starting) return;
-  await store.start(requirement.value.trim(), { template: template.value });
+  const [kind, value] = selected.value.split(":", 2);
+  await store.start(
+    requirement.value.trim(),
+    kind === "custom" ? { template_id: value } : { template: value },
+  );
 }
 
 async function onSubmit(payload: { decision: "approve" | "reject"; comment?: string }) {
@@ -33,6 +44,12 @@ function onMove(value: { from: Assignment; to: Assignment }) {
 }
 
 onBeforeUnmount(() => store.stop());
+
+onMounted(() => {
+  void templates.load().catch(() => {
+    toast.push("error", "自定义模板加载失败，本次仅可使用内置模板");
+  });
+});
 </script>
 
 <template>
@@ -48,11 +65,20 @@ onBeforeUnmount(() => store.stop());
       </label>
       <label>
         模板
-        <select v-model="template">
-          <option value="call_center">呼叫中心</option>
-          <option value="hospital">医院</option>
-          <option value="chain_store">连锁门店</option>
+        <select v-model="selected">
+          <optgroup label="内置模板">
+            <option value="builtin:call_center">呼叫中心</option>
+            <option value="builtin:hospital">医院</option>
+            <option value="builtin:chain_store">连锁门店</option>
+          </optgroup>
+          <optgroup label="自定义模板">
+            <option v-if="!customTemplates.length" disabled value="">暂无自定义模板</option>
+            <option v-for="item in customTemplates" :key="item.id" :value="`custom:${item.id}`">
+              {{ item.name }}
+            </option>
+          </optgroup>
         </select>
+        <router-link to="/templates" class="manage-link">管理模板 →</router-link>
       </label>
       <div class="actions">
         <button type="submit" class="btn-start" :disabled="store.starting || !requirement.trim()">
@@ -105,6 +131,8 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .btn-start:hover:not(:disabled) { filter: brightness(1.08); }
 .btn-cancel { border-color: var(--danger); background: transparent; color: var(--danger); }
 .btn-cancel:hover:not(:disabled) { background: var(--danger); color: var(--primary-contrast); }
+.manage-link { font-size: 12px; color: var(--primary); text-decoration: none; align-self: flex-start; }
+.manage-link:hover { text-decoration: underline; }
 .status { display: flex; flex-wrap: wrap; gap: 12px; font-size: 13px; color: var(--muted); }
 .error { color: #b91c1c; }
 .warn { color: #b45309; }
