@@ -16,7 +16,7 @@ const gate = computed(() => store.pendingGate);
 
 async function onStart() {
   if (!requirement.value.trim() || store.starting) return;
-  await store.start(requirement.value.trim(), template.value);
+  await store.start(requirement.value.trim(), { template: template.value });
 }
 
 async function onSubmit(payload: { decision: "approve" | "reject"; comment?: string }) {

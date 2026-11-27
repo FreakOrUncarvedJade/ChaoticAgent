@@ -9,6 +9,8 @@ export interface Shift {
   start: string;
   end: string;
   demand?: number;
+  required_skills?: string[];
+  demand_by_weekday?: Record<number, number> | null;
 }
 
 export interface Employee {
@@ -18,6 +20,52 @@ export interface Employee {
   max_weekly_hours?: number;
   min_weekly_hours?: number;
   unavailable?: string[];
+  preferences?: { avoid_shifts?: string[] } & Record<string, unknown>;
+}
+
+export interface Horizon {
+  start: string;
+  days: number;
+}
+
+export interface ConstraintSetting {
+  type: string;
+  level: "hard" | "soft";
+  weight: number;
+  params: Record<string, unknown>;
+}
+
+export interface ScheduleProblemPayload {
+  version: string;
+  template: string;
+  horizon: Horizon;
+  shifts: Shift[];
+  employees: Employee[];
+  constraints: ConstraintSetting[];
+  demand_intervals?: unknown[];
+  prior_assignments?: unknown[];
+}
+
+export interface TemplateStats {
+  shifts: number;
+  employees: number;
+  constraints: number;
+  days: number;
+}
+
+export interface TemplateItem {
+  id: string;
+  name: string;
+  source: "builtin" | "custom";
+  read_only: boolean;
+  stats: TemplateStats | null;
+  updated_at: string | null;
+  created_by: string;
+  invalid: boolean;
+}
+
+export interface TemplateDetail extends TemplateItem {
+  payload: ScheduleProblemPayload;
 }
 
 export interface ValidationIssue {

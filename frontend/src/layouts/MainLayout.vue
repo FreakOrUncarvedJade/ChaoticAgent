@@ -23,6 +23,13 @@ async function onLogout(): Promise<void> {
           工作台
         </router-link>
         <router-link
+          to="/templates"
+          class="nav-item"
+          :class="{ active: route.name === 'templates' }"
+        >
+          排班模板
+        </router-link>
+        <router-link
           to="/settings/api"
           class="nav-item"
           :class="{ active: route.name === 'settings-api' }"

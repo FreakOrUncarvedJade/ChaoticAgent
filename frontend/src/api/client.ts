@@ -1,4 +1,11 @@
-import type { Assignment, SessionDetail } from "../types";
+import type {
+  Assignment,
+  ScheduleProblemPayload,
+  SessionDetail,
+  TemplateDetail,
+  TemplateItem,
+  ValidationReport,
+} from "../types";
 
 const BASE = import.meta.env.VITE_API_BASE ?? "/api";
 
@@ -51,6 +58,7 @@ export function startSession(body: {
   requirement_text: string;
   scenario_id?: string;
   template?: string;
+  template_id?: string;
 }) {
   return request<{ session_id: string; job_id: string }>("/v1/sessions", {
     method: "POST",
@@ -153,4 +161,40 @@ export function saveLlmSettings(body: {
 
 export function testLlmSettings() {
   return request<LlmTestResult>("/v1/settings/llm/test", { method: "POST" });
+}
+
+export function listTemplates() {
+  return request<{ items: TemplateItem[] }>("/v1/templates");
+}
+
+export function getTemplate(id: string) {
+  return request<TemplateDetail>(`/v1/templates/${encodeURIComponent(id)}`);
+}
+
+export function createTemplate(body: { name: string; payload: ScheduleProblemPayload }) {
+  return request<TemplateDetail>("/v1/templates", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function updateTemplate(
+  id: string,
+  body: { name?: string; payload?: ScheduleProblemPayload },
+) {
+  return request<TemplateDetail>(`/v1/templates/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
+export function deleteTemplate(id: string) {
+  return request<void>(`/v1/templates/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export function validateTemplate(payload: ScheduleProblemPayload) {
+  return request<ValidationReport>("/v1/templates/validate", {
+    method: "POST",
+    body: JSON.stringify({ payload }),
+  });
 }

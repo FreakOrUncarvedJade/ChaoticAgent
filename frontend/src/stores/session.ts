@@ -148,7 +148,10 @@ export const useSessionStore = defineStore("session", () => {
     );
   }
 
-  async function start(requirementText: string, template = "call_center"): Promise<void> {
+  async function start(
+    requirementText: string,
+    opts: { template?: string; template_id?: string } = { template: "call_center" },
+  ): Promise<void> {
     stop();
     sid.value = null;
     detail.value = null;
@@ -163,7 +166,7 @@ export const useSessionStore = defineStore("session", () => {
     streamError.value = null;
     starting.value = true;
     try {
-      const resp = await api.startSession({ requirement_text: requirementText, template });
+      const resp = await api.startSession({ requirement_text: requirementText, ...opts });
       sid.value = resp.session_id;
       await refresh();
       subscribe();
