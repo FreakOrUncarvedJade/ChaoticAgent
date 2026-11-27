@@ -64,6 +64,8 @@ async function refreshTeams(): Promise<void> {
   error.value = "";
   try {
     await loadTeams();
+    // 新建团队后同步 profile 内的团队列表，工作台的团队下拉才不会停留在旧数据。
+    await store.load();
   } catch (e) {
     error.value = message(e);
   }

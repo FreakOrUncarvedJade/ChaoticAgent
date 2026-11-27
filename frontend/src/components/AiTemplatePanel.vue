@@ -8,6 +8,8 @@ import { useToastStore } from "../stores/toast";
 import { useDraftHandoffStore } from "../stores/draftHandoff";
 import TemplateDraftPreview from "./TemplateDraftPreview.vue";
 
+const props = defineProps<{ teamId?: string; requireTeam?: boolean }>();
+
 const assistant = useAssistantStore();
 const session = useSessionStore();
 const templates = useTemplatesStore();
@@ -46,10 +48,15 @@ async function onAnswer(questionId: string, prompt: string, value: string): Prom
 
 async function onConfirm(): Promise<void> {
   if (!assistant.draft || !assistant.canConfirm) return;
+  if (props.requireTeam && !props.teamId) {
+    toast.push("error", "请先选择团队");
+    return;
+  }
   const lastUser = [...assistant.messages].reverse().find((m) => m.role === "user");
   await session.start(lastUser?.content || "AI 生成模板", {
     problem: assistant.draft,
     problem_confirmed: true,
+    ...(props.teamId ? { team_id: props.teamId } : {}),
   });
   if (session.sessionId) assistant.markConfirmed(session.sessionId);
 }

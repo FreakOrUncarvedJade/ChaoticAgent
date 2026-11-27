@@ -113,6 +113,8 @@ onMounted(() => {
   void templates.load().catch(() => {
     toast.push("error", "自定义模板加载失败，本次仅可使用内置模板");
   });
+  // 路由守卫可能已缓存过旧的 profile（例如刚在别的标签页建了团队），进入工作台时自愈一次。
+  if (needsTeam.value) void wf.load().catch(() => {});
 });
 </script>
 
@@ -172,7 +174,7 @@ onMounted(() => {
       </div>
     </form>
 
-    <AiTemplatePanel v-if="selected === 'ai'" />
+    <AiTemplatePanel v-if="selected === 'ai'" :team-id="teamId" :require-team="needsTeam" />
 
     <p v-if="store.error" class="error">{{ store.error }}</p>
     <p v-if="store.streamError" class="warn">{{ store.streamError }}</p>
