@@ -10,6 +10,8 @@ x-backend-env: &backend-env
   SSA_SOLVER_URL: http://solver:8002
   SSA_DATA_URL: http://data:8003
   SSA_EVAL_URL: http://eval:8004
+  SSA_WORKFORCE_URL: http://workforce:8005
+  SSA_SERVICE_TOKEN: ${SSA_SERVICE_TOKEN:-ssa-internal-dev}
   SSA_LLM_PROVIDER: ${SSA_LLM_PROVIDER:-mock}
   SSA_LLM_BASE_URL: ${SSA_LLM_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
   SSA_LLM_MODEL: ${SSA_LLM_MODEL:-qwen3.7-flash}
@@ -62,6 +64,24 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  workforce-db:
+    image: postgres:16-alpine
+    container_name: ssa-workforce-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: workforce
+      POSTGRES_PASSWORD: ${WORKFORCE_POSTGRES_PASSWORD:-workforce}
+      POSTGRES_DB: workforce
+    ports:
+      - "55433:5432"
+    volumes:
+      - ssa_workforce_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U workforce -d workforce"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   data:
     <<: *backend-base
@@ -151,6 +171,33 @@ services:
       retries: 12
       start_period: 20s
 
+  workforce:
+    <<: *backend-base
+    container_name: ssa-workforce
+    command: ["python", "-m", "uvicorn", "workforce.main:app", "--host", "0.0.0.0", "--port", "8005"]
+    environment:
+      <<: *backend-env
+      SSA_WORKFORCE_DATABASE_URL: postgresql+asyncpg://workforce:${WORKFORCE_POSTGRES_PASSWORD:-workforce}@workforce-db:5432/workforce
+      SSA_ORCHESTRATOR_URL: http://orchestrator:8000
+    ports:
+      - "8005:8005"
+    depends_on:
+      workforce-db:
+        condition: service_healthy
+      orchestrator:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8005/healthz', timeout=2).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   frontend:
     build:
       context: ./frontend
@@ -162,6 +209,8 @@ services:
       - "8080:80"
     depends_on:
       orchestrator:
+        condition: service_healthy
+      workforce:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
@@ -178,5 +227,7 @@ services:
 volumes:
   ssa_pgdata:
     name: ssa_pgdata
+  ssa_workforce_pgdata:
+    name: ssa_workforce_pgdata
   ssa_artifacts:
     name: ssa_artifacts

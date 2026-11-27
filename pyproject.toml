@@ -26,7 +26,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["common*", "constraints*", "solver*", "data_service*", "evalsvc*", "orchestrator*"]
+include = ["common*", "constraints*", "solver*", "data_service*", "evalsvc*", "orchestrator*", "workforce*"]
 exclude = ["*tests*"]
 
 [tool.setuptools.package-data]

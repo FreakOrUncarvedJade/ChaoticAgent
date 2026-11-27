@@ -1,0 +1,29 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
+
+from common.errors import SsaError
+from workforce.db import init_db, make_engine
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    engine = make_engine()
+    await init_db(engine)
+    yield
+    await engine.dispose()
+
+
+app = FastAPI(title="SSA Workforce", version="0.1.0", lifespan=lifespan)
+
+
+@app.exception_handler(SsaError)
+async def _ssa_error_handler(_request: Request, exc: SsaError) -> JSONResponse:
+    return JSONResponse(status_code=exc.http_status, content=jsonable_encoder(exc.to_payload()))
+
+
+@app.get("/healthz")
+async def healthz() -> dict:
+    return {"status": "ok", "service": "workforce"}
