@@ -158,6 +158,23 @@ class LeaveRequest(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ShiftNote(Base):
+    __tablename__ = "shift_notes"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    team_id: Mapped[str] = mapped_column(String(40), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    note_date: Mapped[date] = mapped_column(Date)
+    shift_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    author_user_id: Mapped[str] = mapped_column(String(40), index=True)
+    content: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(16), default="final")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
 class SwapRequest(Base):
     __tablename__ = "swap_requests"
 
