@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
@@ -138,6 +138,85 @@ async def test_feed_returns_only_own_latest_published(client, session, as_identi
     assert "SUMMARY:班次 afternoon" not in resp.text
     assert resp.text.count("BEGIN:VEVENT") == 1
     assert "e2-2026-12-07" not in resp.text
+
+
+async def test_feed_merges_upcoming_published_periods(client, session, as_identity):
+    await _seed(session)
+    today = datetime.now(UTC).date()
+    first_start = today + timedelta(days=1)
+    second_start = today + timedelta(days=8)
+    session.add(Publication(id="pub_next", team_id="t1", session_id="s_next", version=1,
+                            period_start=first_start, days=3, status="published",
+                            result_hash="h_next"))
+    session.add(Publication(id="pub_later", team_id="t1", session_id="s_later", version=1,
+                            period_start=second_start, days=2, status="published",
+                            result_hash="h_later"))
+    session.add(Assignment(id="a_next", publication_id="pub_next", employee_id="e1",
+                           date=first_start, shift_id="morning", start_time="08:00", end_time="16:00"))
+    session.add(Assignment(id="a_later", publication_id="pub_later", employee_id="e1",
+                           date=second_start, shift_id="evening", start_time="16:00", end_time="00:00"))
+    await session.commit()
+    as_identity(Identity("u1", "E1", False))
+    url = (await client.get("/workforce/api/me/calendar")).json()["url"]
+    resp = await client.get(_app_path(url))
+    assert resp.status_code == 200
+    assert resp.text.count("BEGIN:VEVENT") == 2
+    assert f"UID:e1-{first_start.isoformat()}@ssa-workforce" in resp.text
+    assert f"UID:e1-{second_start.isoformat()}@ssa-workforce" in resp.text
+    assert "SUMMARY:班次 morning" in resp.text
+    assert "SUMMARY:班次 evening" in resp.text
+
+
+async def test_feed_overlapping_periods_keep_newest_publication(client, session, as_identity):
+    await _seed(session)
+    day = datetime.now(UTC).date() + timedelta(days=2)
+    now = datetime.now(UTC)
+    session.add(Publication(id="pub_prev", team_id="t1", session_id="s_prev", version=1,
+                            period_start=day, days=1, status="published",
+                            result_hash="h_prev", published_at=now - timedelta(hours=2)))
+    session.add(Publication(id="pub_new", team_id="t1", session_id="s_new", version=2,
+                            period_start=day, days=1, status="published",
+                            result_hash="h_new", published_at=now - timedelta(hours=1)))
+    session.add(Assignment(id="a_prev", publication_id="pub_prev", employee_id="e1",
+                           date=day, shift_id="morning", start_time="08:00", end_time="16:00"))
+    session.add(Assignment(id="a_new", publication_id="pub_new", employee_id="e1",
+                           date=day, shift_id="evening", start_time="16:00", end_time="00:00"))
+    await session.commit()
+    as_identity(Identity("u1", "E1", False))
+    url = (await client.get("/workforce/api/me/calendar")).json()["url"]
+    resp = await client.get(_app_path(url))
+    assert resp.status_code == 200
+    assert resp.text.count("BEGIN:VEVENT") == 1
+    assert resp.text.count(f"UID:e1-{day.isoformat()}@ssa-workforce") == 1
+    assert "SUMMARY:班次 evening" in resp.text
+    assert "SUMMARY:班次 morning" not in resp.text
+
+
+async def test_feed_ignores_ended_periods(client, session, as_identity):
+    await _seed(session)
+    today = datetime.now(UTC).date()
+    ended_start = today - timedelta(days=10)
+    upcoming_start = today + timedelta(days=3)
+    now = datetime.now(UTC)
+    session.add(Publication(id="pub_ended", team_id="t1", session_id="s_ended", version=1,
+                            period_start=ended_start, days=2, status="published",
+                            result_hash="h_ended", published_at=now))
+    session.add(Publication(id="pub_upcoming", team_id="t1", session_id="s_upcoming",
+                            version=1, period_start=upcoming_start, days=2,
+                            status="published", result_hash="h_upcoming",
+                            published_at=now - timedelta(hours=1)))
+    session.add(Assignment(id="a_ended", publication_id="pub_ended", employee_id="e1",
+                           date=ended_start, shift_id="old", start_time="08:00", end_time="16:00"))
+    session.add(Assignment(id="a_upcoming", publication_id="pub_upcoming", employee_id="e1",
+                           date=upcoming_start, shift_id="fresh", start_time="08:00", end_time="16:00"))
+    await session.commit()
+    as_identity(Identity("u1", "E1", False))
+    url = (await client.get("/workforce/api/me/calendar")).json()["url"]
+    resp = await client.get(_app_path(url))
+    assert resp.status_code == 200
+    assert resp.text.count("BEGIN:VEVENT") == 1
+    assert "SUMMARY:班次 fresh" in resp.text
+    assert "SUMMARY:班次 old" not in resp.text
 
 
 async def test_feed_invalid_token_is_404(client):

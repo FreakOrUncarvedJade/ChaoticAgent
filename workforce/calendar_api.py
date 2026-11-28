@@ -1,7 +1,8 @@
 import logging
 import secrets
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
-from zoneinfo import ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
@@ -95,47 +96,63 @@ async def calendar_feed(token: str, session: SessionDep) -> Response:
     team = await session.get(Team, employee.team_id)
     if team is None:
         raise HTTPException(status_code=404, detail="not_found")
-    publication = await session.scalar(
-        select(Publication)
-        .where(
-            Publication.team_id == team.id,
-            Publication.status == "published",
-        )
-        .order_by(Publication.published_at.desc(), Publication.version.desc())
-        .limit(1)
-    )
-    assignments = (
-        []
-        if publication is None
-        else (
-            await session.scalars(
-                select(Assignment)
-                .where(
-                    Assignment.publication_id == publication.id,
-                    Assignment.employee_id == employee.id,
-                )
-                .order_by(Assignment.date, Assignment.start_time)
-            )
-        ).all()
-    )
     try:
-        body = build_calendar(
-            team_name=team.name,
-            timezone=team.timezone,
-            events=[
-                {
-                    "employee_id": item.employee_id,
-                    "date": item.date,
-                    "shift_id": item.shift_id,
-                    "start_time": item.start_time,
-                    "end_time": item.end_time,
-                }
-                for item in assignments
-            ],
-        )
+        tz = ZoneInfo(team.timezone)
+        today = datetime.now(UTC).astimezone(tz).date()
     except ZoneInfoNotFoundError:
         logger.error("invalid team timezone team_id=%s timezone=%s", team.id, team.timezone)
         raise HTTPException(status_code=500, detail="invalid_timezone") from None
+    publications = (
+        await session.scalars(
+            select(Publication)
+            .where(
+                Publication.team_id == team.id,
+                Publication.status == "published",
+            )
+            .order_by(Publication.published_at.desc(), Publication.version.desc())
+        )
+    ).all()
+    upcoming = [
+        publication
+        for publication in publications
+        if publication.period_start + timedelta(days=publication.days - 1) >= today
+    ]
+    assignments: list[Assignment] = []
+    if upcoming:
+        rows = (
+            await session.scalars(
+                select(Assignment).where(
+                    Assignment.publication_id.in_(
+                        [publication.id for publication in upcoming]
+                    ),
+                    Assignment.employee_id == employee.id,
+                )
+            )
+        ).all()
+        rank = {publication.id: index for index, publication in enumerate(upcoming)}
+        by_date: dict[date, Assignment] = {}
+        for assignment in sorted(
+            rows,
+            key=lambda item: (rank[item.publication_id], item.date, item.start_time),
+        ):
+            by_date.setdefault(assignment.date, assignment)
+        assignments = sorted(
+            by_date.values(), key=lambda item: (item.date, item.start_time)
+        )
+    body = build_calendar(
+        team_name=team.name,
+        timezone=team.timezone,
+        events=[
+            {
+                "employee_id": item.employee_id,
+                "date": item.date,
+                "shift_id": item.shift_id,
+                "start_time": item.start_time,
+                "end_time": item.end_time,
+            }
+            for item in assignments
+        ],
+    )
     return Response(
         content=body,
         media_type="text/calendar; charset=utf-8",

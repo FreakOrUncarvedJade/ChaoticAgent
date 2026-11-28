@@ -128,7 +128,9 @@ onMounted(() => {
         <div class="actions">
           <button type="button" class="btn" @click="copyCalendar">复制订阅链接</button>
         </div>
-        <p class="hint">链接等同密码，只包含你的班次；泄露后请联系主管重置。</p>
+        <p class="hint">
+          订阅包含所有未结束的已发布班表，新版本自动更新；链接等同密码，泄露后请联系主管重置
+        </p>
       </template>
     </div>
   </section>

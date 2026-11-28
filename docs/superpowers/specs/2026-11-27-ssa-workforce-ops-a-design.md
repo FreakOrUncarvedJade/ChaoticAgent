@@ -163,8 +163,10 @@ class CalendarToken(Base):
 `GET /workforce/api/calendar/{token}.ics`（**无需登录**）
 
 - 按 token 查员工；无效 token 一律 404。
-- 只取该员工所属团队最新 `published` 版本中属于本人的 assignment；`superseded` 版本忽略。
+- 合并该员工所属团队**所有未结束的 `published` 版本**（`period_start + days - 1 >= 团队时区今天`）中属于本人的 assignment；`superseded` 与已结束周期忽略。
+- 周期重叠时同一天可能有多个版本：以 `published_at` 最新者为准，保证同一员工每天最多一个事件。
 - 没有班表时返回合法空日历（200），不报错。
+- 待办汇总与「我的班表」仍按“团队最新一期”展示，不在本次合并范围内（多期待办与按周期确认另议）。
 - 响应：`Content-Type: text/calendar; charset=utf-8`，`Cache-Control: no-cache`。
 - 不返回同事、团队人数、确认状态、拒绝原因等任何其他信息。
 
@@ -172,7 +174,7 @@ class CalendarToken(Base):
 
 - `BEGIN:VCALENDAR` / `VERSION:2.0` / `PRODID:-//SSA//Workforce//CN` / `CALSCALE:GREGORIAN` / `METHOD:PUBLISH` / `X-WR-CALNAME:{team_name} 班表`。
 - 每个 assignment 一个 `VEVENT`：
-  - `UID:{employee_id}-{date}@ssa-workforce`：同一天新版本更新事件，不产生重复。前提是同一员工同一天最多一个班次（现有模板的硬约束）；若未来允许同日多班，需把 `shift_id` 纳入 UID 并重新评估旧事件清理；
+  - `UID:{employee_id}-{date}@ssa-workforce`：多期合并后仍按“每人每天一个事件”去重（重叠周期取 `published_at` 最新者），因此 UID 保持稳定、不会因新增周期产生重复；若未来允许同日多班，需把 `shift_id` 纳入 UID 并重新评估旧事件清理；
   - `DTSTAMP` 当前 UTC；
   - `DTSTART` / `DTEND` 用团队 `timezone` 把本地时间换算成 UTC（`...Z`），夜班 `end <= start` 时结束日期 +1 天；
   - `SUMMARY:班次 {shift_id}`；
@@ -204,7 +206,7 @@ class CalendarToken(Base):
 
 ### 6.4 员工端与员工目录
 
-- 「我的班表」新增「订阅日历」：展示完整 URL（`location.origin + url`）、复制按钮、说明“链接等同密码，泄露后请联系主管重置”。
+- 「我的班表」新增「订阅日历」：展示完整 URL（`location.origin + url`）、复制按钮、说明“订阅包含所有未结束的已发布班表，新版本自动更新；链接等同密码，泄露后请联系主管重置”。
 - 员工目录行操作新增「重置日历链接」（确认弹窗）；重置后提示新链接需重新分发。
 
 ## 7. 审计
@@ -234,7 +236,7 @@ CSV、summary、ICS 为只读，不写审计。
 - CSV：权限、BOM、中文表头、RFC 4180 转义、排序、未知发布 404。
 - calendar：
   - 懒创建与复用；重置后旧 token 404；
-  - 仅本人、仅最新 published；superseded 忽略；无班表返回空日历；
+  - 仅本人；合并所有未结束 published 周期；superseded 与已结束周期忽略；重叠周期按 `published_at` 最新者去重；无班表返回空日历；
   - UTC 换算正确（含夜班跨天）；
   - ICS 转义与 75 字节折行；
   - 响应头与 Content-Type。
