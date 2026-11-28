@@ -1,3 +1,4 @@
+from itertools import pairwise
 from pathlib import Path
 
 from kb_service.chunking import chunk_markdown
@@ -23,10 +24,13 @@ def test_chunk_ids_are_deterministic():
 
 
 def test_long_section_is_split_with_overlap():
-    long_text = "# T\n\n## 长节\n\n" + ("甲乙丙丁" * 200)
+    body = "".join(chr(0x4E00 + i) for i in range(300))
+    long_text = "# T\n\n## 长节\n\n" + body
     chunks = chunk_markdown("long.md", long_text, max_chars=100, overlap=20)
     assert len(chunks) > 1
     assert all(len(chunk.content) <= 120 for chunk in chunks)
+    for prev, nxt in pairwise(chunks):
+        assert prev.content[-20:] in nxt.content
 
 
 def test_empty_document_returns_no_chunks():
