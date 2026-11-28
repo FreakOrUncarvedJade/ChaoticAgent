@@ -16,6 +16,7 @@ from workforce.models import (
     Assignment,
     Confirmation,
     Employee,
+    LeaveRequest,
     Notification,
     Publication,
     Team,
@@ -130,6 +131,20 @@ async def operations_summary(session: SessionDep, identity: IdentityDep) -> dict
             logger.error("operations summary hit an invalid assignment time: %s", exc)
             raise HTTPException(status_code=500, detail="invalid_shift_time") from exc
 
+    leave_counts: dict[str, int] = {}
+    if team_ids:
+        rows = (
+            await session.execute(
+                select(LeaveRequest.team_id, func.count())
+                .where(
+                    LeaveRequest.team_id.in_(team_ids),
+                    LeaveRequest.status == "pending",
+                )
+                .group_by(LeaveRequest.team_id)
+            )
+        ).all()
+        leave_counts = {team_id: int(count) for team_id, count in rows}
+
     items: list[dict] = []
     for team in teams:
         publication = latest.get(team.id)
@@ -143,6 +158,7 @@ async def operations_summary(session: SessionDep, identity: IdentityDep) -> dict
                 "publication": _publication_payload(publication),
                 "counts": counts,
                 "cost": costs.get(publication.id) if publication is not None else None,
+                "pending_leaves": leave_counts.get(team.id, 0),
             }
         )
 
