@@ -8,7 +8,7 @@
 
 ## 进程与端口
 
-本期共 7 个进程：6 个后端服务（8000–8005）+ 1 个前端开发服务（8080）。
+本期共 8 个进程：6 个后端服务（8000–8005）+ 知识库服务 kb_service（8006）+ 1 个前端开发服务（8080）。
 
 | 服务 | 端口 | 职责 |
 |---|---|---|
@@ -17,7 +17,8 @@
 | 求解服务 solver | 8002 | CP-SAT 建模与求解（支持锁定重排） |
 | 数据服务 data | 8003 | 员工、班次、需求曲线、场景数据 |
 | 评测服务 evalsvc | 8004 | 场景生成、三基线、指标与报告 |
-| 员工服务 workforce | 8005 | 团队、员工档案、可用性、发布 / 确认、员工端 `/me` |
+| 员工服务 workforce | 8005 | 团队、员工档案、可用性、发布 / 确认、员工端 `/me`、值班助手 |
+| 知识库 kb_service | 8006 | SOP 分块与索引、向量 + BM25 混合检索、重排 |
 | 前端 frontend | 8080 | 排班表、甘特图、团队排班、我的班表、约束 / 对比 / 审计面板 |
 
 数据库为两个独立 PostgreSQL 实例：主库宿主端口 `55432`（库 / 用户 `ssa`），workforce 库宿主端口 `55433`（库 / 用户 `workforce`）。
@@ -34,6 +35,7 @@ data_service/    场景与需求曲线                + tests/
 evalsvc/         场景生成、基线、指标、报告     + tests/
 orchestrator/    会话、审核 gate、流水线、审计  + tests/
 workforce/       团队、员工、可用性、发布确认  + tests/
+kb_service/      SOP 分块、索引、混合检索、重排  + tests/
 frontend/        Vue 3 + Vite
 scripts/         启动 / 冒烟 / 评测脚本
 docs/            Spec 与实现计划
@@ -142,9 +144,29 @@ Set-Location frontend; npm run test:unit; npm run build; npx vue-tsc --noEmit; S
 - **强制改密期间 workforce 同样拒绝**：`must_change_password=true` 的用户调用 `/workforce/api/**` 返回 403 `password_change_required`，不能只依赖前端守卫。
 - 发布是版本化追加，不原地修改；发布数据落独立 workforce 库（`55433`），与主库隔离。
 
+## 值班助手
+
+主管 / 管理员在 `/workforce/assistant` 使用对话、每日简报、交接班草稿与催确认文案；员工访问会被路由守卫重定向到 `/me`，后端同样只对管理员或主管放行。助手依赖两个服务：workforce（HTTP 8005，提供页面接口 `/workforce/api/assistant/*`）与 kb_service（HTTP 8006，提供 SOP 检索）。
+
+1. **启动知识库服务**（本地，需先 `pip install -e ".[rag]"` 并准备模型目录）：
+   ```powershell
+   .venv\Scripts\python -m uvicorn kb_service.main:app --host 0.0.0.0 --port 8006
+   ```
+   或用容器：`docker compose up -d --build kb`（镜像 `ssa-kb:local`，容器名 `ssa-kb`，索引落在命名卷 `ssa_kb_index`）。
+2. **启动 workforce 并指向知识库**：在 `.env` 中设置 `SSA_KB_URL=http://localhost:8006`（容器内为 `http://kb:8006`），再启动 workforce：
+   ```powershell
+   .venv\Scripts\python -m uvicorn workforce.main:app --host 0.0.0.0 --port 8005
+   ```
+   `SSA_KB_URL` 缺失或为空时，知识库工具 `search_sop` 会明确返回 `kb_not_configured`（不是静默无结果）；kb_service 与 workforce 必须共用同一个 `SSA_SERVICE_TOKEN`，否则调用返回 503 / 401。
+3. **访问页面**：浏览器打开 `/workforce/assistant`（vite dev 为 `http://localhost:8080/workforce/assistant`，compose 为同一 8080 入口），选择团队后即可提问或生成场景文案。
+
+**模型目录**：`BAAI--bge-small-zh-v1.5/`（嵌入）与 `bge-reranker-v2-m3/`（重排）位于仓库根目录，体积大且已在 `.gitignore` 中忽略，不随仓库分发，需自行放置；`kb_index/` 同样是本地产物，不入库。模型缺失时 kb_service 退化为纯 BM25 检索，`semantic_available` / `rerank_available` 显式返回 `false`；容器内 `SSA_KB_REQUIRE_MODELS=1`，模型缺失会直接启动失败而不是悄悄降级。
+
+**SOP 语料**：把 Markdown 文件放进 `docs/sop/`（`docs/sop/**/*.md` 递归读取）。按 `#` / `##` / `###` 标题分节，标题层级会拼成面包屑（如「投诉处理 / 升级时限」）作为引用出处展示；单节超过 400 字按段落切分并重叠 50 字，每块前缀「【文档标题·小节】」。修改语料后重启 kb_service 会自动按语料哈希重建索引，也可调用 `POST /internal/kb/reindex` 手动重建。语料为空时检索返回空命中（`corpus_version=empty`），助手会明确说明没有找到相关制度，而不是用模型常识作答。
+
 ## Docker Compose（容器化运行）
 
-9 个容器：主库 PostgreSQL（`ssa-postgres`，宿主端口 `55432`）+ workforce 库 PostgreSQL（`ssa-workforce-db`，宿主端口 `55433`）+ 6 个后端 + 前端 nginx（`8080`，`/api/` 反代编排服务、`/workforce-api/` 反代员工服务）。两种运行形态等价，可按需选择。
+10 个容器：主库 PostgreSQL（`ssa-postgres`，宿主端口 `55432`）+ workforce 库 PostgreSQL（`ssa-workforce-db`，宿主端口 `55433`）+ 6 个后端 + 知识库 `kb`（`ssa-kb`，宿主端口 `8006`）+ 前端 nginx（`8080`，`/api/` 反代编排服务、`/workforce-api/` 反代员工服务）。两种运行形态等价，可按需选择。
 
 ```powershell
 # 1) 准备环境变量：真实 Key 只写在 .env（已被忽略），不进入镜像
@@ -153,7 +175,7 @@ Copy-Item .env.docker.example .env   # 若已有本地 .env 可跳过；默认 S
 # 2) 构建并启动
 docker compose up -d --build
 
-# 3) 查看状态 / 健康（期望 9 个容器全部 healthy）
+# 3) 查看状态 / 健康（期望 10 个容器全部 healthy）
 docker compose ps
 curl http://localhost:8000/healthz
 curl http://localhost:8005/healthz
@@ -165,7 +187,7 @@ docker compose down -v
 
 说明：
 
-- 后端镜像只有一个（`ssa-backend:local`），6 个服务通过 `command` 指定入口（workforce 入口为 `workforce.main:app`）；前端为 `node:20-alpine` 构建 + `nginx:alpine` 托管。
+- 后端镜像只有一个（`ssa-backend:local`），6 个服务通过 `command` 指定入口（workforce 入口为 `workforce.main:app`）；知识库使用独立镜像 `ssa-kb:local`（内置 `[rag]` 依赖，模型目录只读挂载）；前端为 `node:20-alpine` 构建 + `nginx:alpine` 托管。
 - 服务间用容器名互连（`SSA_*_URL=http://<service>:<port>`），主库 DSN 指向 `postgres:5432`，workforce 库 DSN 指向 `workforce-db:5432`。
 - workforce 容器显式设置 `SSA_WORKFORCE_DATABASE_URL`，并通过 `SSA_SERVICE_TOKEN` 与 orchestrator 互调；两库各自持久化到独立数据卷（`ssa_pgdata` / `ssa_workforce_pgdata`）。
 - `SSA_SERVICE_TOKEN` 为空时容器仍会 healthy，但 workforce 内部接口（`/internal/snapshot`、`/internal/publications`）与「开通账号」会返回 503；改完 `.env` 后需 `docker compose up -d` 重建 workforce / orchestrator 才会生效。
@@ -181,7 +203,7 @@ docker compose down -v
 
 ## 部署说明
 
-本期验收形态有两种，均纳入验收：① 本地多进程（`scripts/start_local.ps1`，后端 8000–8004 + 前端 8080；workforce 需按「快速开始」第 5 步单独启动，端口 8005）；② Docker Compose（`docker compose up -d --build`，9 个容器，含 8005 与 55433）。
+本期验收形态有两种，均纳入验收：① 本地多进程（`scripts/start_local.ps1`，后端 8000–8004 + 前端 8080；workforce 需按「快速开始」第 5 步单独启动，端口 8005；值班助手的 kb_service 见「值班助手」一节，端口 8006）；② Docker Compose（`docker compose up -d --build`，10 个容器，含 8005、8006 与 55433）。
 
 ## 安全提示
 

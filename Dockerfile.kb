@@ -1,0 +1,25 @@
+# SSA knowledge-base image: serves the SOP corpus used by search_sop.
+# Models are NOT baked in; docker-compose mounts them read-only at /models.
+FROM python:3.12-slim
+
+ARG PIP_INDEX_URL=https://pypi.org/simple
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_INDEX_URL=${PIP_INDEX_URL}
+
+WORKDIR /app
+COPY pyproject.toml ./
+COPY common ./common
+COPY kb_service ./kb_service
+RUN pip install --index-url https://download.pytorch.org/whl/cpu torch \
+    && pip install ".[rag]" \
+    && useradd --create-home --uid 10001 ssa \
+    && mkdir -p /app/kb_index \
+    && chown -R ssa:ssa /app/kb_index
+USER ssa
+WORKDIR /app
+EXPOSE 8006
+CMD ["python", "-m", "uvicorn", "kb_service.main:app", "--host", "0.0.0.0", "--port", "8006"]
