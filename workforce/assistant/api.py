@@ -1,10 +1,12 @@
 import time
+from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from workforce.assistant import scenes
 from workforce.assistant.clients import KbClient, LlmGateway
 from workforce.assistant.loop import run_turn
 from workforce.assistant.tools import ToolContext
@@ -84,3 +86,49 @@ async def chat(body: ChatIn, session: SessionDep, identity: IdentityDep) -> dict
     )
     await session.commit()
     return result
+
+
+class BriefIn(BaseModel):
+    team_id: str = Field(min_length=1, max_length=40)
+    date: date
+
+
+class HandoverIn(BriefIn):
+    shift_id: str | None = Field(default=None, max_length=40)
+    free_text: str = Field(default="", max_length=4000)
+
+
+class NoticeIn(BaseModel):
+    team_id: str = Field(min_length=1, max_length=40)
+    tone: str = Field(default="concise", max_length=20)
+
+
+@router.post("/brief")
+async def generate_brief(body: BriefIn, session: SessionDep, identity: IdentityDep) -> dict:
+    await require_team_manager(session, identity, body.team_id)
+    await session.commit()
+    return await scenes.brief(session, identity, body.team_id, body.date, build_gateway())
+
+
+@router.post("/handover/draft")
+async def generate_handover(body: HandoverIn, session: SessionDep, identity: IdentityDep) -> dict:
+    await require_team_manager(session, identity, body.team_id)
+    await session.commit()
+    return await scenes.handover(
+        session,
+        identity,
+        body.team_id,
+        body.date,
+        body.shift_id,
+        body.free_text,
+        build_gateway(),
+    )
+
+
+@router.post("/notice/draft")
+async def generate_notice(body: NoticeIn, session: SessionDep, identity: IdentityDep) -> dict:
+    await require_team_manager(session, identity, body.team_id)
+    await session.commit()
+    return await scenes.notice(
+        session, identity, body.team_id, body.tone, build_gateway()
+    )
