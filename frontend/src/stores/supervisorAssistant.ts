@@ -12,9 +12,12 @@ import type {
 } from "../api/workforce";
 import { trimMessages } from "../views/workforce/assistantLogic";
 
+type SceneKey = "brief" | "handover" | "notice";
+
 export const useSupervisorAssistantStore = defineStore("supervisorAssistant", () => {
   const messages = ref<AssistantMessage[]>([]);
   const loading = ref(false);
+  const sceneLoading = ref(false);
   const error = ref("");
   const toolCalls = ref<AssistantToolCall[]>([]);
   const citations = ref<AssistantCitation[]>([]);
@@ -25,11 +28,18 @@ export const useSupervisorAssistantStore = defineStore("supervisorAssistant", ()
   const notice = ref<NoticeResponse | null>(null);
   const notes = ref<ShiftNote[]>([]);
   let generation = 0;
+  let sceneGeneration = 0;
+  let sceneKey: SceneKey | null = null;
+  let sceneSignature = "";
 
   async function send(teamId: string, text: string): Promise<void> {
     const content = text.trim();
     if (!teamId || !content || loading.value) return;
     const current = generation;
+    toolCalls.value = [];
+    citations.value = [];
+    citationsValid.value = true;
+    degraded.value = false;
     messages.value.push({ role: "user", content });
     loading.value = true;
     error.value = "";
@@ -50,45 +60,94 @@ export const useSupervisorAssistantStore = defineStore("supervisorAssistant", ()
     }
   }
 
-  async function loadBrief(teamId: string, date: string): Promise<void> {
+  // 场景动作共享一个 in-flight 闸门：同场景同参数的重复点击直接忽略，
+  // 同场景换参数视为一次更新的请求（旧响应由代际号丢弃），切换场景时则等待当前请求结束。
+  async function runScene<T>(
+    key: SceneKey,
+    signature: string,
+    call: () => Promise<T>,
+    apply: (result: T) => void,
+  ): Promise<void> {
+    if (sceneLoading.value && (sceneKey !== key || sceneSignature === signature)) return;
+    const current = ++sceneGeneration;
+    sceneKey = key;
+    sceneSignature = signature;
+    sceneLoading.value = true;
     error.value = "";
     try {
-      brief.value = await api.assistantBrief(teamId, date);
-      degraded.value = brief.value.degraded;
+      const result = await call();
+      if (current !== sceneGeneration) return;
+      apply(result);
     } catch (e) {
+      if (current !== sceneGeneration) return;
       error.value = e instanceof Error ? e.message : String(e);
+    } finally {
+      if (current === sceneGeneration) {
+        sceneLoading.value = false;
+        sceneKey = null;
+        sceneSignature = "";
+      }
     }
+  }
+
+  async function loadBrief(teamId: string, date: string): Promise<void> {
+    if (!teamId) return;
+    await runScene(
+      "brief",
+      `${teamId}|${date}`,
+      () => api.assistantBrief(teamId, date),
+      (result) => {
+        brief.value = result;
+        degraded.value = result.degraded;
+      },
+    );
   }
 
   async function draftHandover(teamId: string, date: string, shiftId: string | null, freeText: string): Promise<void> {
-    error.value = "";
-    try {
-      handover.value = await api.assistantHandover(teamId, date, shiftId, freeText);
-    } catch (e) {
-      error.value = e instanceof Error ? e.message : String(e);
-    }
+    if (!teamId) return;
+    await runScene(
+      "handover",
+      `${teamId}|${date}|${shiftId ?? ""}|${freeText}`,
+      () => api.assistantHandover(teamId, date, shiftId, freeText),
+      (result) => {
+        handover.value = result;
+      },
+    );
   }
 
   async function draftNotice(teamId: string): Promise<void> {
-    error.value = "";
+    if (!teamId) return;
+    await runScene(
+      "notice",
+      teamId,
+      () => api.assistantNotice(teamId),
+      (result) => {
+        notice.value = result;
+      },
+    );
+  }
+
+  async function saveNote(payload: Parameters<typeof api.saveAssistantNote>[0]): Promise<void> {
+    if (!payload.team_id) return;
+    await api.saveAssistantNote(payload);
     try {
-      notice.value = await api.assistantNotice(teamId);
+      notes.value = (await api.listAssistantNotes(payload.team_id, payload.kind)).items;
     } catch (e) {
       error.value = e instanceof Error ? e.message : String(e);
     }
   }
 
-  async function saveNote(payload: Parameters<typeof api.saveAssistantNote>[0]): Promise<void> {
-    await api.saveAssistantNote(payload);
-    notes.value = (await api.listAssistantNotes(payload.team_id, payload.kind)).items;
-  }
-
   async function loadNotes(teamId: string, kind?: "handover" | "brief"): Promise<void> {
+    if (!teamId) return;
     notes.value = (await api.listAssistantNotes(teamId, kind)).items;
   }
 
   function reset(): void {
     generation += 1;
+    sceneGeneration += 1;
+    sceneKey = null;
+    sceneSignature = "";
+    sceneLoading.value = false;
     messages.value = [];
     toolCalls.value = [];
     citations.value = [];
@@ -103,7 +162,7 @@ export const useSupervisorAssistantStore = defineStore("supervisorAssistant", ()
   }
 
   return {
-    messages, loading, error, toolCalls, citations, citationsValid, degraded,
+    messages, loading, sceneLoading, error, toolCalls, citations, citationsValid, degraded,
     brief, handover, notice, notes,
     send, loadBrief, draftHandover, draftNotice, saveNote, loadNotes, reset,
   };
