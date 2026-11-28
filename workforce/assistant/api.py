@@ -105,6 +105,7 @@ class NoticeIn(BaseModel):
 
 @router.post("/brief")
 async def generate_brief(body: BriefIn, session: SessionDep, identity: IdentityDep) -> dict:
+    _check_rate_limit(identity.user_id)
     await require_team_manager(session, identity, body.team_id)
     await session.commit()
     return await scenes.brief(session, identity, body.team_id, body.date, build_gateway())
@@ -112,6 +113,7 @@ async def generate_brief(body: BriefIn, session: SessionDep, identity: IdentityD
 
 @router.post("/handover/draft")
 async def generate_handover(body: HandoverIn, session: SessionDep, identity: IdentityDep) -> dict:
+    _check_rate_limit(identity.user_id)
     await require_team_manager(session, identity, body.team_id)
     await session.commit()
     return await scenes.handover(
@@ -127,6 +129,7 @@ async def generate_handover(body: HandoverIn, session: SessionDep, identity: Ide
 
 @router.post("/notice/draft")
 async def generate_notice(body: NoticeIn, session: SessionDep, identity: IdentityDep) -> dict:
+    _check_rate_limit(identity.user_id)
     await require_team_manager(session, identity, body.team_id)
     await session.commit()
     return await scenes.notice(

@@ -9,6 +9,14 @@ from workforce.auth import Identity
 from workforce.models import Confirmation, Employee
 
 
+def _validate_citations(output: dict) -> tuple[dict, bool]:
+    # Scene cards never call the KB, so no chunk id is legitimately citable in this turn.
+    cited = list(output.get("citation_ids") or [])
+    hits: frozenset[str] = frozenset()
+    kept = [chunk_id for chunk_id in cited if chunk_id in hits]
+    return {**output, "citation_ids": kept}, not cited
+
+
 async def collect_facts(
     session: AsyncSession, identity: Identity, team_id: str
 ) -> dict:
@@ -42,11 +50,12 @@ async def brief(
     # the connection "idle in transaction" across the gateway call.
     await session.commit()
     try:
-        narrative = (
+        output = (
             await gateway.complete(
                 "supervisor_brief", {"facts": facts, "date": day.isoformat()}
             )
         )["output"]
+        narrative, citations_valid = _validate_citations(output)
         degraded = False
     except AssistantUpstreamError:
         narrative = {
@@ -57,8 +66,14 @@ async def brief(
             "actions": ["查看未确认名单并提醒"] if facts["pending"] else [],
             "citation_ids": [],
         }
+        citations_valid = True
         degraded = True
-    return {"facts": facts, "narrative": narrative, "degraded": degraded}
+    return {
+        "facts": facts,
+        "narrative": narrative,
+        "degraded": degraded,
+        "citations_valid": citations_valid,
+    }
 
 
 async def handover(
@@ -74,7 +89,7 @@ async def handover(
     # See ``brief``: close the read transaction before the LLM call.
     await session.commit()
     try:
-        content = (
+        output = (
             await gateway.complete(
                 "supervisor_handover",
                 {
@@ -85,6 +100,7 @@ async def handover(
                 },
             )
         )["output"]
+        content, citations_valid = _validate_citations(output)
         degraded = False
     except AssistantUpstreamError:
         content = {
@@ -94,8 +110,14 @@ async def handover(
             "next_shift_notes": [],
             "checklist": [],
         }
+        citations_valid = True
         degraded = True
-    return {"content": content, "facts": facts, "degraded": degraded}
+    return {
+        "content": content,
+        "facts": facts,
+        "degraded": degraded,
+        "citations_valid": citations_valid,
+    }
 
 
 async def notice(
@@ -108,6 +130,7 @@ async def notice(
             "body": "当前没有已发布班表。",
             "recipients": [],
             "degraded": False,
+            "citations_valid": True,
         }
     rows = (
         await session.scalars(
@@ -128,7 +151,7 @@ async def notice(
     # See ``brief``: close the read transaction before the LLM call.
     await session.commit()
     try:
-        draft = (
+        output = (
             await gateway.complete(
                 "supervisor_notice",
                 {
@@ -138,13 +161,16 @@ async def notice(
                 },
             )
         )["output"]
+        draft, citations_valid = _validate_citations(output)
         degraded = False
     except AssistantUpstreamError:
         draft = {"title": "请确认班表", "body": "请尽快确认本期班表。"}
+        citations_valid = True
         degraded = True
     return {
         "title": draft["title"],
         "body": draft["body"],
         "recipients": recipients,
         "degraded": degraded,
+        "citations_valid": citations_valid,
     }

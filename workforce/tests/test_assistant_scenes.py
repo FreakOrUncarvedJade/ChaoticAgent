@@ -41,6 +41,16 @@ class FailingGateway:
         raise AssistantUpstreamError("AI 助手暂时不可用")
 
 
+class CitingGateway(FakeGateway):
+    def __init__(self, citation_ids):
+        self.citation_ids = list(citation_ids)
+
+    async def complete(self, purpose, data):
+        payload = await super().complete(purpose, data)
+        payload["output"]["citation_ids"] = list(self.citation_ids)
+        return payload
+
+
 @pytest.fixture
 async def client(session, monkeypatch):
     async def dep():
@@ -50,6 +60,7 @@ async def client(session, monkeypatch):
     app.dependency_overrides[get_identity] = lambda: Identity("u1", "E1", False)
     monkeypatch.setattr(assistant_api, "build_gateway", lambda: FakeGateway())
     monkeypatch.setattr(assistant_api, "build_kb", lambda: None)
+    assistant_api.reset_rate_limit()
     async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
     app.dependency_overrides.clear()
@@ -92,6 +103,48 @@ async def test_handover_draft_returns_sections(client, session):
     assert resp.status_code == 200
     assert resp.json()["content"]["summary"] == "正常交接"
     assert resp.json()["degraded"] is False
+
+
+async def test_brief_drops_unvalidated_citations(client, session, monkeypatch):
+    await _seed(session)
+    monkeypatch.setattr(
+        assistant_api, "build_gateway", lambda: CitingGateway(["deadbeefdeadbeef"])
+    )
+    resp = await client.post(
+        "/workforce/api/assistant/brief", json={"team_id": "t1", "date": "2026-11-28"}
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["narrative"]["citation_ids"] == []
+    assert body["citations_valid"] is False
+
+    monkeypatch.setattr(assistant_api, "build_gateway", lambda: CitingGateway([]))
+    clean = await client.post(
+        "/workforce/api/assistant/brief", json={"team_id": "t1", "date": "2026-11-28"}
+    )
+    assert clean.status_code == 200
+    assert clean.json()["citations_valid"] is True
+    assert clean.json()["narrative"]["citation_ids"] == []
+
+
+async def test_scene_endpoints_are_rate_limited(client, session, monkeypatch):
+    await _seed(session)
+    monkeypatch.setattr(assistant_api, "_LIMIT", 1)
+    calls = [
+        ("/workforce/api/assistant/brief", {"team_id": "t1", "date": "2026-11-28"}),
+        (
+            "/workforce/api/assistant/handover/draft",
+            {"team_id": "t1", "date": "2026-11-28", "free_text": "设备正常"},
+        ),
+        ("/workforce/api/assistant/notice/draft", {"team_id": "t1"}),
+    ]
+    for path, payload in calls:
+        assistant_api.reset_rate_limit()
+        first = await client.post(path, json=payload)
+        assert first.status_code == 200
+        limited = await client.post(path, json=payload)
+        assert limited.status_code == 429
+        assert limited.json()["detail"] == "assistant_rate_limited"
 
 
 async def test_notice_draft_lists_recipients(client, session, monkeypatch):
