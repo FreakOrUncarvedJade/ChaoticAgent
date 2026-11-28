@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from workforce.audit import record_audit
@@ -24,8 +25,12 @@ def _url(token: str) -> str:
     return f"/workforce-api/calendar/{token}.ics"
 
 
+async def _find_token(session: AsyncSession, employee_id: str) -> CalendarToken | None:
+    return await session.get(CalendarToken, employee_id)
+
+
 async def _token_for(session: AsyncSession, employee_id: str) -> CalendarToken:
-    row = await session.get(CalendarToken, employee_id)
+    row = await _find_token(session, employee_id)
     if row is None:
         row = CalendarToken(employee_id=employee_id, token=secrets.token_urlsafe(32))
         session.add(row)
@@ -37,8 +42,17 @@ async def my_calendar(session: SessionDep, identity: IdentityDep) -> dict:
     employee = await employee_for_user(session, identity.user_id)
     if employee is None:
         raise HTTPException(status_code=404, detail="not_found")
-    row = await _token_for(session, employee.id)
-    await session.commit()
+    employee_id = employee.id
+    row = await _token_for(session, employee_id)
+    try:
+        await session.commit()
+    except IntegrityError:
+        # A concurrent first request inserted the same row; reuse its token.
+        await session.rollback()
+        existing = await _find_token(session, employee_id)
+        if existing is None:
+            raise
+        return {"url": _url(existing.token)}
     return {"url": _url(row.token)}
 
 

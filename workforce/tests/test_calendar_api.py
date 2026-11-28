@@ -5,6 +5,7 @@ import pytest
 from httpx import ASGITransport
 from sqlalchemy import select
 
+from workforce import calendar_api
 from workforce.auth import Identity, get_identity
 from workforce.db import get_session as db_dep
 from workforce.main import app
@@ -46,6 +47,30 @@ async def test_employee_calendar_url_is_created_once(client, session, as_identit
     assert first.status_code == 200
     assert first.json()["url"].startswith("/workforce-api/calendar/")
     assert first.json()["url"] == second.json()["url"]
+    assert len((await session.scalars(select(CalendarToken))).all()) == 1
+
+
+async def test_concurrent_first_subscription_reuses_existing_token(
+    client, session, as_identity, monkeypatch
+):
+    await _seed(session)
+    session.add(CalendarToken(employee_id="e1", token="tok_existing"))
+    await session.commit()
+    as_identity(Identity("u1", "E1", False))
+    real_find = calendar_api._find_token
+    calls = {"count": 0}
+
+    async def flaky_find(sess, employee_id):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return None
+        return await real_find(sess, employee_id)
+
+    monkeypatch.setattr(calendar_api, "_find_token", flaky_find)
+    resp = await client.get("/workforce/api/me/calendar")
+    assert resp.status_code == 200
+    assert resp.json()["url"] == "/workforce-api/calendar/tok_existing.ics"
+    assert calls["count"] == 2
     assert len((await session.scalars(select(CalendarToken))).all()) == 1
 
 
