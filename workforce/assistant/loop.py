@@ -63,6 +63,9 @@ async def run_turn(messages: list[dict], ctx: ToolContext, gateway) -> dict:
             break
         name = tool_call.get("name", "")
         tool_result = await execute_tool(name, tool_call.get("arguments") or {}, ctx)
+        # Tools are read-only in this phase; rollback releases the connection before
+        # the next gateway call instead of holding the transaction open.
+        await ctx.session.rollback()
         traces.append(
             {
                 "name": name,

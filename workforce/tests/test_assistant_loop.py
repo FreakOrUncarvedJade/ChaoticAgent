@@ -19,6 +19,17 @@ class FakeGateway:
         }
 
 
+class RecordingGateway(FakeGateway):
+    def __init__(self, outputs, session):
+        super().__init__(outputs)
+        self.session = session
+        self.in_transactions: list[bool] = []
+
+    async def complete(self, purpose, data):
+        self.in_transactions.append(self.session.in_transaction())
+        return await super().complete(purpose, data)
+
+
 class FakeKb:
     async def search(self, queries, *, original_query, top_k=5):
         return {
@@ -53,6 +64,21 @@ async def test_tool_call_then_reply(session):
     result = await run_turn([{"role": "user", "content": "团队有哪些人？"}], ctx, gateway)
     assert result["reply"] == "当前没有员工。"
     assert result["tool_calls"][0]["name"] == "team_members"
+
+
+async def test_turn_ends_read_transaction_before_next_llm_call(session):
+    await _seed(session)
+    gateway = RecordingGateway(
+        [
+            {"say": "", "tool_call": {"name": "team_members", "arguments": {"team_id": "t1"}}},
+            {"say": "当前没有员工。", "tool_call": None},
+        ],
+        session,
+    )
+    ctx = ToolContext(session=session, identity=Identity("u1", "E1", False), kb=None)
+    result = await run_turn([{"role": "user", "content": "团队有哪些人？"}], ctx, gateway)
+    assert result["tool_calls"][0]["name"] == "team_members"
+    assert gateway.in_transactions == [False, False]
 
 
 async def test_max_iterations_stops(session):
