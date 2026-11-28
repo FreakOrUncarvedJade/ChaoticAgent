@@ -17,12 +17,13 @@ vi.mock("../../api/workforce", async (importOriginal) => {
 
 import * as api from "../../api/workforce";
 import type { BriefResponse, HandoverResponse, Team } from "../../api/workforce";
+import { localDateToday } from "./assistantLogic";
 import SupervisorAssistantPage from "./SupervisorAssistantPage.vue";
 
-function team(): Team {
+function team(id = "t1", name = "客服一组"): Team {
   return {
-    id: "t1",
-    name: "客服一组",
+    id,
+    name,
     description: "",
     timezone: "Asia/Shanghai",
     active: true,
@@ -122,9 +123,35 @@ describe("SupervisorAssistantPage", () => {
     await flushPromises();
     expect(cardButton(wrapper, ".brief-card", "保存简报").attributes("disabled")).toBeUndefined();
 
-    await wrapper.find(".brief-card input[type='date']").setValue("2026-12-01");
+    const nextDay = new Date();
+    nextDay.setDate(nextDay.getDate() + 1);
+    const otherDay = localDateToday(nextDay);
+    expect(otherDay).not.toBe(localDateToday());
+    await wrapper.find(".brief-card input[type='date']").setValue(otherDay);
     expect(wrapper.find(".brief-card").text()).toContain("表单已修改，请重新生成后再保存");
     expect(cardButton(wrapper, ".brief-card", "保存简报").attributes("disabled")).toBeDefined();
+  });
+
+  it("blocks saving generated cards after switching teams", async () => {
+    vi.mocked(api.listTeams).mockResolvedValueOnce({
+      items: [team("t1", "客服一组"), team("t2", "客服二组")],
+    });
+    const wrapper = await mountPage();
+    await tabButton(wrapper, "每日简报").trigger("click");
+    await cardButton(wrapper, ".brief-card", "生成简报").trigger("click");
+    await flushPromises();
+    expect(cardButton(wrapper, ".brief-card", "保存简报").attributes("disabled")).toBeUndefined();
+
+    await tabButton(wrapper, "交接班").trigger("click");
+    await cardButton(wrapper, ".handover-card", "生成草稿").trigger("click");
+    await flushPromises();
+    expect(cardButton(wrapper, ".handover-card", "保存记录").attributes("disabled")).toBeUndefined();
+
+    await wrapper.find("header select").setValue("t2");
+    expect(cardButton(wrapper, ".brief-card", "保存简报").attributes("disabled")).toBeDefined();
+    expect(cardButton(wrapper, ".handover-card", "保存记录").attributes("disabled")).toBeDefined();
+    expect(wrapper.find(".brief-card").text()).toContain("表单已修改，请重新生成后再保存");
+    expect(wrapper.find(".handover-card").text()).toContain("表单已修改，请重新生成后再保存");
   });
 
   it("shows brief degradation only in the brief card", async () => {

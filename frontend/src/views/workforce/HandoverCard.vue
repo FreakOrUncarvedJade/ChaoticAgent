@@ -10,33 +10,45 @@ const shiftId = ref("");
 const freeText = ref("");
 const generatedDay = ref<string | null>(null);
 const generatedShift = ref("");
+const generatedTeamId = ref<string | null>(null);
 
+const teamChanged = computed(
+  () => generatedTeamId.value !== null && generatedTeamId.value !== props.teamId,
+);
 const stale = computed(
   () =>
     generatedDay.value !== null &&
     (day.value !== generatedDay.value || shiftId.value !== generatedShift.value),
 );
-const canSave = computed(() => Boolean(store.handover) && generatedDay.value !== null && !stale.value);
+const canSave = computed(
+  () =>
+    Boolean(store.handover) &&
+    generatedDay.value !== null &&
+    generatedTeamId.value === props.teamId &&
+    !stale.value,
+);
 
 async function onDraft(): Promise<void> {
   if (!props.requireTeam()) return;
   const targetDay = day.value;
   const targetShift = shiftId.value;
+  const targetTeam = props.teamId;
   const before = store.handover;
-  await store.draftHandover(props.teamId, targetDay, targetShift || null, freeText.value);
+  await store.draftHandover(targetTeam, targetDay, targetShift || null, freeText.value);
   if (store.handover !== before) {
     generatedDay.value = targetDay;
     generatedShift.value = targetShift;
+    generatedTeamId.value = targetTeam;
   }
 }
 
 async function onSave(): Promise<void> {
-  if (!store.handover || !generatedDay.value) return;
+  if (!store.handover || !generatedDay.value || !generatedTeamId.value) return;
   if (!window.confirm("保存后将以最终版记入交接班记录，确认保存？")) return;
   store.error = "";
   try {
     await store.saveNote({
-      team_id: props.teamId,
+      team_id: generatedTeamId.value,
       kind: "handover",
       note_date: generatedDay.value,
       shift_id: generatedShift.value || null,
@@ -60,7 +72,7 @@ async function onSave(): Promise<void> {
       <button type="button" :disabled="!canSave" @click="onSave">保存记录</button>
     </div>
     <textarea v-model="freeText" rows="4" placeholder="今天发生了什么、有哪些待办与注意事项" />
-    <p v-if="stale" class="stale">表单已修改，请重新生成后再保存。</p>
+    <p v-if="stale || teamChanged" class="stale">表单已修改，请重新生成后再保存。</p>
     <p v-if="store.handover?.degraded" class="degraded">AI 文案不可用，已使用固定模板。</p>
     <div v-if="store.handover" class="preview">
       <div>
