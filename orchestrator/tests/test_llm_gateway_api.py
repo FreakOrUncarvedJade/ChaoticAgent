@@ -70,3 +70,24 @@ async def test_llm_failure_is_mapped(client):
     )
     assert resp.status_code == 502
     assert resp.json()["code"] == "assistant_upstream_error"
+
+
+async def test_empty_output_is_502(client):
+    app.state.deps = type("Deps", (), {"llm": MockLlm({"say": "", "tool_call": None})})()
+    resp = await client.post(
+        "/v1/internal/llm/complete",
+        json={"purpose": "supervisor_turn", "input": {}},
+        headers=TOKEN,
+    )
+    assert resp.status_code == 502
+    assert resp.json()["code"] == "assistant_upstream_error"
+
+
+async def test_malformed_messages_is_422(client):
+    resp = await client.post(
+        "/v1/internal/llm/complete",
+        json={"purpose": "supervisor_turn", "input": {"messages": [1, 2]}},
+        headers=TOKEN,
+    )
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "validation_error"
