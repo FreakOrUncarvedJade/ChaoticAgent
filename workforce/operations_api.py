@@ -62,29 +62,54 @@ async def operations_summary(session: SessionDep, identity: IdentityDep) -> dict
             )
         ).all()
 
+    team_ids = [team.id for team in teams]
+    latest: dict[str, Publication] = {}
+    if team_ids:
+        publications = (
+            await session.scalars(
+                select(Publication).where(
+                    Publication.team_id.in_(team_ids),
+                    Publication.status == "published",
+                )
+            )
+        ).all()
+        for publication in publications:
+            current = latest.get(publication.team_id)
+            if current is None or (
+                publication.published_at,
+                publication.version,
+            ) > (
+                current.published_at,
+                current.version,
+            ):
+                latest[publication.team_id] = publication
+
+    counts_by_publication: dict[str, dict[str, int]] = {}
+    publication_ids = [publication.id for publication in latest.values()]
+    if publication_ids:
+        rows = (
+            await session.execute(
+                select(Confirmation.publication_id, Confirmation.status, func.count())
+                .where(Confirmation.publication_id.in_(publication_ids))
+                .group_by(Confirmation.publication_id, Confirmation.status)
+            )
+        ).all()
+        for publication_id, status, count in rows:
+            if status not in ("pending", "confirmed", "declined"):
+                continue
+            bucket = counts_by_publication.setdefault(
+                publication_id,
+                {"pending": 0, "confirmed": 0, "declined": 0, "total": 0},
+            )
+            bucket[status] = int(count)
+            bucket["total"] += int(count)
+
     items: list[dict] = []
     for team in teams:
-        publication = await session.scalar(
-            select(Publication)
-            .where(Publication.team_id == team.id, Publication.status == "published")
-            .order_by(Publication.published_at.desc(), Publication.version.desc())
-            .limit(1)
-        )
+        publication = latest.get(team.id)
         counts = {"pending": 0, "confirmed": 0, "declined": 0, "total": 0}
         if publication is not None:
-            rows = (
-                await session.execute(
-                    select(Confirmation.status, func.count())
-                    .where(Confirmation.publication_id == publication.id)
-                    .group_by(Confirmation.status)
-                )
-            ).all()
-            total = 0
-            for status, count in rows:
-                if status in counts:
-                    counts[status] = int(count)
-                    total += int(count)
-            counts["total"] = total
+            counts.update(counts_by_publication.get(publication.id, {}))
         items.append(
             {
                 "team_id": team.id,
