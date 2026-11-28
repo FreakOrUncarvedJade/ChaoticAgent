@@ -1,0 +1,83 @@
+import time
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from workforce.assistant.clients import KbClient, LlmGateway
+from workforce.assistant.loop import run_turn
+from workforce.assistant.tools import ToolContext
+from workforce.audit import record_audit
+from workforce.auth import Identity, get_identity, require_team_manager
+from workforce.config import get_workforce_settings
+from workforce.db import get_session
+
+router = APIRouter(prefix="/workforce/api/assistant", tags=["workforce-assistant"])
+SessionDep = Annotated[AsyncSession, Depends(get_session)]
+IdentityDep = Annotated[Identity, Depends(get_identity)]
+
+_LIMIT = 20
+_WINDOW_S = 60.0
+_attempts: dict[str, list[float]] = {}
+
+
+def reset_rate_limit() -> None:
+    _attempts.clear()
+
+
+def _check_rate_limit(user_id: str) -> None:
+    now = time.monotonic()
+    stamps = [stamp for stamp in _attempts.get(user_id, []) if now - stamp < _WINDOW_S]
+    if len(stamps) >= _LIMIT:
+        raise HTTPException(status_code=429, detail="assistant_rate_limited")
+    stamps.append(now)
+    _attempts[user_id] = stamps
+
+
+def build_gateway() -> LlmGateway:
+    settings = get_workforce_settings()
+    return LlmGateway(settings.orchestrator_url, settings.service_token)
+
+
+def build_kb() -> KbClient | None:
+    settings = get_workforce_settings()
+    if not settings.kb_url:
+        return None
+    return KbClient(settings.kb_url, settings.service_token)
+
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+
+
+class ChatIn(BaseModel):
+    messages: list[ChatMessage] = Field(min_length=1, max_length=20)
+    team_id: str = Field(min_length=1, max_length=40)
+
+
+@router.post("/chat")
+async def chat(body: ChatIn, session: SessionDep, identity: IdentityDep) -> dict:
+    _check_rate_limit(identity.user_id)
+    await require_team_manager(session, identity, body.team_id)
+    ctx = ToolContext(session=session, identity=identity, kb=build_kb())
+    result = await run_turn([message.model_dump() for message in body.messages], ctx, build_gateway())
+    record_audit(
+        session,
+        actor_user_id=identity.user_id,
+        action="assistant.turn",
+        entity="team",
+        entity_id=body.team_id,
+        detail={
+            "purpose": "supervisor_turn",
+            "tools": [trace["name"] for trace in result["tool_calls"]],
+            "model": result["model"],
+            "prompt_version": result["prompt_version"],
+            "latency_ms": result["latency_ms"],
+            "citations": [item["chunk_id"] for item in result["citations"]],
+            "citations_valid": result["citations_valid"],
+        },
+    )
+    await session.commit()
+    return result

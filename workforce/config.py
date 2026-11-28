@@ -10,6 +10,7 @@ class WorkforceSettings(BaseSettings):
     # 必须由环境变量显式提供；缺失时服务拒绝启动（fail-loud）。
     orchestrator_url: str = ""
     service_token: str = ""
+    kb_url: str = ""
 
 
 @lru_cache

@@ -19,6 +19,7 @@ from workforce import (
     swap_api,
     teams_api,
 )
+from workforce.assistant import api as assistant_api
 from workforce.assistant import notes
 from workforce.config import get_workforce_settings
 from workforce.db import init_db, make_engine
@@ -48,6 +49,7 @@ app.include_router(leave_api.router)
 app.include_router(swap_api.router)
 app.include_router(gaps_api.router)
 app.include_router(notes.router)
+app.include_router(assistant_api.router)
 
 
 @app.exception_handler(SsaError)
