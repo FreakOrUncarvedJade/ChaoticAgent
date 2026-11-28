@@ -412,7 +412,7 @@ return partial_reply("本轮未能完成，请缩小问题范围", tool_trace)
 |---|---|---|
 | `SSA_KB_CORPUS_DIR` | `docs/sop` | 语料目录 |
 | `SSA_KB_INDEX_DIR` | `kb_index` | 索引目录 |
-| `SSA_KB_MODEL_DIR` | `../.models` | 模型根目录 |
+| `SSA_KB_MODEL_DIR` | `.` | 模型根目录（本机模型目录位于仓库根） |
 | `SSA_KB_EMBED_MODEL` | `BAAI--bge-small-zh-v1.5` | 嵌入模型目录名 |
 | `SSA_KB_RERANK_MODEL` | `bge-reranker-v2-m3` | 重排模型目录名 |
 | `SSA_KB_DEVICE` | `cpu` | `cpu` / `cuda` |
@@ -706,7 +706,8 @@ kb:
   volumes:
     - ./docs/sop:/app/docs/sop:ro
     - kb_index:/app/kb_index
-    - ${SSA_KB_MODELS_DIR:-../.models}:/models:ro
+    - ./BAAI--bge-small-zh-v1.5:/models/BAAI--bge-small-zh-v1.5:ro
+    - ./bge-reranker-v2-m3:/models/bge-reranker-v2-m3:ro
   ports:
     - "8006:8006"
 ```
@@ -717,7 +718,7 @@ kb:
 
 ### 16.4 模型与忽略
 
-- 模型目录可放在 SSA 根目录或 `.models`；通过 `SSA_KB_MODEL_DIR` 指定。
+- 模型目录位于仓库根：`./BAAI--bge-small-zh-v1.5`、`./bge-reranker-v2-m3`；通过 `SSA_KB_MODEL_DIR` 指定根目录，`SSA_KB_EMBED_MODEL` / `SSA_KB_RERANK_MODEL` 指定子目录名。
 - `.gitignore` 增加模型目录与 `kb_index/`，禁止提交模型文件。
 - 模型缺失时按 §9.8 处理。
 
