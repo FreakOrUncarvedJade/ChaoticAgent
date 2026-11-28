@@ -87,6 +87,7 @@ async function refreshEmployees(): Promise<void> {
 }
 
 async function onTeamChange(event: Event): Promise<void> {
+  teamNotice.value = "";
   activeTeamId.value = (event.target as HTMLSelectElement).value;
   employees.value = [];
   selectedEmployeeId.value = "";
