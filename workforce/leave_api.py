@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -195,7 +195,10 @@ def record_leave_audit(
     session: AsyncSession,
     identity: Identity,
     action: str,
-    request: LeaveRequest,
+    *,
+    request_id: str,
+    employee_id: str,
+    team_id: str,
     extra: dict,
 ) -> None:
     record_audit(
@@ -203,14 +206,37 @@ def record_leave_audit(
         actor_user_id=identity.user_id,
         action=action,
         entity="leave_request",
-        entity_id=request.id,
+        entity_id=request_id,
         detail={
-            "request_id": request.id,
-            "employee_id": request.employee_id,
-            "team_id": request.team_id,
+            "request_id": request_id,
+            "employee_id": employee_id,
+            "team_id": team_id,
             **extra,
         },
     )
+
+
+async def _claim(
+    session: AsyncSession,
+    request_id: str,
+    status: str,
+    note: str,
+    actor: str,
+    decided_at: datetime,
+) -> bool:
+    """Flip pending→decided with a conditional UPDATE so a double submit cannot both win."""
+    result = await session.execute(
+        update(LeaveRequest)
+        .where(LeaveRequest.id == request_id, LeaveRequest.status == "pending")
+        .values(
+            status=status,
+            decision_note=note,
+            decided_by=actor,
+            decided_at=decided_at,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount == 1
 
 
 async def _overlapping_request(
@@ -264,8 +290,10 @@ async def submit_leave(
         session,
         identity,
         "leave.submit",
-        request,
-        {"start": body.start_date.isoformat(), "end": body.end_date.isoformat()},
+        request_id=request.id,
+        employee_id=request.employee_id,
+        team_id=request.team_id,
+        extra={"start": body.start_date.isoformat(), "end": body.end_date.isoformat()},
     )
     await session.commit()
     return {**_request_payload(request, employee), "impact": impact}
@@ -353,30 +381,35 @@ async def decide_leave(
     if request_row.status != "pending":
         raise HTTPException(status_code=409, detail="leave_already_decided")
 
-    employee = await session.get(Employee, request_row.employee_id)
+    # Snapshot the fields we need: the conditional UPDATE below bypasses the ORM
+    # instance (synchronize_session=False), so nothing after it may read the object.
+    request_id_value = request_row.id
+    employee_id = request_row.employee_id
+    team_id = request_row.team_id
+    start = request_row.start_date
+    end = request_row.end_date
+    reason = request_row.reason
+    employee = await session.get(Employee, employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="not_found")
     note = body.note.strip()
-    dates = {
-        "start": request_row.start_date.isoformat(),
-        "end": request_row.end_date.isoformat(),
-    }
+    dates = {"start": start.isoformat(), "end": end.isoformat()}
 
     if body.action == "reject":
         if len(note) < 2:
             raise HTTPException(status_code=422, detail="decision_note_required")
-        request_row.status = "rejected"
-        request_row.decision_note = note
-        request_row.decided_by = identity.user_id
-        request_row.decided_at = utcnow()
-        if employee is not None and employee.user_id:
+        if not await _claim(
+            session, request_id_value, "rejected", note, identity.user_id, utcnow()
+        ):
+            raise HTTPException(status_code=409, detail="leave_already_decided")
+        if employee.user_id:
             session.add(
                 Notification(
                     id=new_id("ntf_"),
                     user_id=employee.user_id,
                     type="leave",
                     title="请假未通过",
-                    body=(
-                        f"{dates['start']} 至 {dates['end']} 的请假未通过：{note}"
-                    ),
+                    body=f"{dates['start']} 至 {dates['end']} 的请假未通过：{note}",
                     link="/me",
                 )
             )
@@ -384,105 +417,131 @@ async def decide_leave(
             session,
             identity,
             "leave.reject",
-            request_row,
-            {**dates, "note": note, "revisions": []},
+            request_id=request_id_value,
+            employee_id=employee_id,
+            team_id=team_id,
+            extra={**dates, "note": note, "revisions": []},
         )
         await session.commit()
         return {
-            "id": request_row.id,
-            "status": request_row.status,
+            "id": request_id_value,
+            "status": "rejected",
             "decision_note": note,
             "revisions": [],
         }
 
-    team = await session.get(Team, request_row.team_id)
+    team = await session.get(Team, team_id)
     if team is None:
         raise HTTPException(status_code=404, detail="not_found")
-    if request_row.end_date < team_today(team):
+    if end < team_today(team):
         raise HTTPException(status_code=409, detail="leave_expired")
+    approved_overlap = await session.scalar(
+        select(LeaveRequest.id)
+        .where(
+            LeaveRequest.employee_id == employee_id,
+            LeaveRequest.status == "approved",
+            LeaveRequest.id != request_id_value,
+            LeaveRequest.start_date <= end,
+            LeaveRequest.end_date >= start,
+        )
+        .limit(1)
+    )
+    if approved_overlap is not None:
+        raise HTTPException(status_code=409, detail="leave_overlap")
+
+    if not await _claim(
+        session, request_id_value, "approved", note, identity.user_id, utcnow()
+    ):
+        raise HTTPException(status_code=409, detail="leave_already_decided")
 
     availability = Availability(
         id=new_id("av_"),
-        employee_id=request_row.employee_id,
-        start_date=request_row.start_date,
-        end_date=request_row.end_date,
+        employee_id=employee_id,
+        start_date=start,
+        end_date=end,
         kind="unavailable",
-        note=request_row.reason,
+        note=reason,
         status="active",
         created_by=identity.user_id,
     )
     session.add(availability)
-    request_row.status = "approved"
-    request_row.decision_note = note
-    request_row.decided_by = identity.user_id
-    request_row.decided_at = utcnow()
 
-    publications = await _published_publications(session, request_row.team_id)
     revision_items: list[dict] = []
-    for publication in publications:
-        derived = await revisions.derive_publication_without_leave(
-            session,
-            publication,
-            request_row.employee_id,
-            request_row.start_date,
-            request_row.end_date,
-            published_by=identity.user_id,
-        )
-        if derived is None:
-            continue
-        revision, removed = derived
-        revision_items.append(
-            {
-                "publication_id": revision.id,
-                "version": revision.version,
-                "removed_assignments": removed,
-            }
-        )
-        record_audit(
-            session,
-            actor_user_id=identity.user_id,
-            action="publication.leave_revision",
-            entity="publication",
-            entity_id=revision.id,
-            detail={
-                "leave_request_id": request_row.id,
-                "publication_id": revision.id,
-                "version": revision.version,
-                "removed_assignments": removed,
-            },
-        )
-
-    if employee is not None and employee.user_id:
-        body_text = f"{dates['start']} 至 {dates['end']} 请假已批准"
-        if revision_items:
-            versions = "、".join(f"v{item['version']}" for item in revision_items)
-            body_text += f"，班表已更新为 {versions}"
-        session.add(
-            Notification(
-                id=new_id("ntf_"),
-                user_id=employee.user_id,
-                type="leave",
-                title="请假已批准",
-                body=body_text,
-                link="/me",
-            )
-        )
-    record_leave_audit(
-        session,
-        identity,
-        "leave.approve",
-        request_row,
-        {**dates, "note": note, "revisions": revision_items},
-    )
+    # The derivation flushes inside the loop, so the integrity guard must wrap it
+    # (a concurrent revision of the same period collides on version or result_hash).
     try:
+        publications = await _published_publications(session, team_id)
+        for publication in publications:
+            derived = await revisions.derive_publication_without_leave(
+                session,
+                publication,
+                employee_id,
+                start,
+                end,
+                published_by=identity.user_id,
+            )
+            if derived is None:
+                continue
+            revision, removed = derived
+            revision_items.append(
+                {
+                    "publication_id": revision.id,
+                    "version": revision.version,
+                    "removed_assignments": removed,
+                }
+            )
+            record_audit(
+                session,
+                actor_user_id=identity.user_id,
+                action="publication.leave_revision",
+                entity="publication",
+                entity_id=revision.id,
+                detail={
+                    "leave_request_id": request_id_value,
+                    "publication_id": revision.id,
+                    "version": revision.version,
+                    "removed_assignments": removed,
+                },
+            )
+
+        if employee.user_id:
+            body_text = f"{dates['start']} 至 {dates['end']} 请假已批准"
+            if revision_items:
+                versions = "、".join(f"v{item['version']}" for item in revision_items)
+                body_text += f"，班表已更新为 {versions}"
+            session.add(
+                Notification(
+                    id=new_id("ntf_"),
+                    user_id=employee.user_id,
+                    type="leave",
+                    title="请假已批准",
+                    body=body_text,
+                    link="/me",
+                )
+            )
+        record_leave_audit(
+            session,
+            identity,
+            "leave.approve",
+            request_id=request_id_value,
+            employee_id=employee_id,
+            team_id=team_id,
+            extra={**dates, "note": note, "revisions": revision_items},
+        )
         await session.commit()
     except IntegrityError:
         await session.rollback()
-        logger.error("leave decision raced for request %s", request_row.id)
+        logger.error("leave decision raced for request %s", request_id_value)
         raise HTTPException(status_code=409, detail="leave_decision_conflict") from None
+    except revisions.InvalidPublicationPayload as exc:
+        await session.rollback()
+        logger.error("publication payload is invalid while revising: %s", exc)
+        raise HTTPException(
+            status_code=500, detail="invalid_publication_payload"
+        ) from None
     return {
-        "id": request_row.id,
-        "status": request_row.status,
+        "id": request_id_value,
+        "status": "approved",
         "availability_id": availability.id,
         "revisions": revision_items,
     }

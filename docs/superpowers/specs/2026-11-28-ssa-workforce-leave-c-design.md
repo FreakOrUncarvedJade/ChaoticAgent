@@ -175,6 +175,10 @@ pending ──reject───> rejected
 
 **多期情况**：请假区间跨多个已发布周期时逐个周期派生新版本，每个周期一次，互不影响。
 
+**空版本**：若被移除者是该期唯一排班员工，派生出的新版本允许没有任何 assignment（与发布接口的 `empty_schedule` 不同：请假是减法，空班表是合法结果），不写任何确认行。
+
+**并发与一致性**：审批用条件更新（`WHERE status='pending'`）抢占，重复审批返回 409；版本/哈希冲突映射为 409 `leave_decision_conflict`；`payload.solution.assignments` 结构异常时整体回滚并返回 500 `invalid_publication_payload`，绝不写入与行数据不一致的版本。批准时还会复查是否与本人其它已批准请假重叠（409 `leave_overlap`）。
+
 **确认继承复用**：把 `publications_api.py` 内联的继承判定抽成纯函数 `inherits_confirmation(previous_status, previous_assignments, new_assignments)`，发布与请假派生共用（单一事实源），行为不变，由现有发布测试守护。
 
 ## 7. 前端
@@ -233,6 +237,9 @@ pending ──reject───> rejected
 12. 多期：请假区间跨两个已发布周期 → 两个新版本、两次审计。
 13. `inherits_confirmation` 纯函数：班次未变 + 已确认 → True；班次改动 / 未确认 → False（发布流程回归由既有用例守护）。
 14. 审批并发冲突（同一请求被重复处理导致 `IntegrityError`）→ 409 `leave_decision_conflict`。
+15. 请假人是该期唯一排班员工：新版本无 assignment、无确认行且状态为 `published`。
+16. 审批时与本人已批准请假重叠 → 409 `leave_overlap`，申请保持 `pending`。
+17. `payload.solution.assignments` 结构异常 → 500 `invalid_publication_payload`，整体回滚（申请仍 `pending`、无 availability）。
 
 前端：
 

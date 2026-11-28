@@ -34,6 +34,7 @@ const WORKFORCE_ERROR_MESSAGES: Record<string, string> = {
   leave_expired: "请假日期已过去，无法批准",
   decision_note_required: "拒绝理由至少 2 个字",
   leave_decision_conflict: "申请已被处理，请刷新后重试",
+  invalid_publication_payload: "班表数据异常，无法生成新版本",
 };
 
 const WORKFORCE_VALIDATION_MESSAGE = "输入有误，请检查表单";

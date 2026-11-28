@@ -16,6 +16,10 @@ from common.ids import new_id
 from workforce.models import Assignment, Confirmation, Employee, Notification, Publication
 
 
+class InvalidPublicationPayload(RuntimeError):
+    """The stored payload cannot be safely rewritten without diverging from the rows."""
+
+
 def inherits_confirmation(
     previous_status: str | None,
     previous_assignments: list[tuple[str, str]],
@@ -48,24 +52,35 @@ def _result_hash(
 def _without_employee_leave(
     payload: dict, employee_id: str, start: date, end: date
 ) -> dict:
-    """Drop the matching entries from ``payload.solution.assignments`` so payload and rows agree."""
+    """Drop the matching entries from ``payload.solution.assignments`` so payload and rows agree.
+
+    Unexpected structures raise ``ValueError`` (surfaced as a 500): silently keeping
+    entries would leave the stored payload describing shifts the rows no longer have.
+    """
+    if not isinstance(payload, dict):
+        raise InvalidPublicationPayload("payload must be an object")
     payload = copy.deepcopy(payload)
     solution = payload.get("solution")
+    if solution is None:
+        return payload
     if not isinstance(solution, dict):
-        return payload
+        raise InvalidPublicationPayload("payload.solution must be an object")
     assignments = solution.get("assignments")
-    if not isinstance(assignments, list):
+    if assignments is None:
         return payload
+    if not isinstance(assignments, list):
+        raise InvalidPublicationPayload("payload.solution.assignments must be a list")
     kept = []
     for item in assignments:
-        if not isinstance(item, dict) or item.get("employee_id") != employee_id:
+        if not isinstance(item, dict):
+            raise InvalidPublicationPayload("payload assignment must be an object")
+        if item.get("employee_id") != employee_id:
             kept.append(item)
             continue
         try:
             item_date = date.fromisoformat(str(item.get("date")))
-        except ValueError:
-            kept.append(item)
-            continue
+        except ValueError as exc:
+            raise InvalidPublicationPayload("payload assignment date is invalid") from exc
         if start <= item_date <= end:
             continue
         kept.append(item)

@@ -35,5 +35,6 @@ export function validateLeaveForm(
   if (form.start > form.end) errors.push("开始日期不能晚于结束日期");
   if (form.start < today) errors.push("不能为过去的日期请假");
   if (form.reason.trim().length < 2) errors.push("请假原因至少 2 个字");
+  if (form.reason.trim().length > 300) errors.push("请假原因不能超过 300 字");
   return errors;
 }

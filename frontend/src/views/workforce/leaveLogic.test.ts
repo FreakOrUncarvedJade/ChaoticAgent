@@ -65,4 +65,13 @@ describe("validateLeaveForm", () => {
       "请假原因至少 2 个字",
     ]);
   });
+
+  it("rejects reasons longer than the API limit", () => {
+    expect(
+      validateLeaveForm(
+        { start: "2026-11-30", end: "2026-11-30", reason: "事".repeat(301) },
+        today,
+      ),
+    ).toEqual(["请假原因不能超过 300 字"]);
+  });
 });

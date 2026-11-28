@@ -29,13 +29,30 @@ def _today() -> date:
     return datetime.now(ZoneInfo(TEAM_TZ)).date()
 
 
-def _payload() -> dict:
+def _payload(start: date) -> dict:
     return {
         "problem": {
             "shifts": [{"id": "morning", "start": "09:00", "end": "17:00", "demand": 1}],
             "constraints": [],
         },
-        "solution": {"assignments": []},
+        "solution": {
+            "assignments": [
+                {
+                    "employee_id": "e1",
+                    "date": (start + timedelta(days=1)).isoformat(),
+                    "shift_id": "morning",
+                    "start_time": "09:00",
+                    "end_time": "17:00",
+                },
+                {
+                    "employee_id": "e2",
+                    "date": (start + timedelta(days=1)).isoformat(),
+                    "shift_id": "morning",
+                    "start_time": "09:00",
+                    "end_time": "17:00",
+                },
+            ]
+        },
     }
 
 
@@ -81,7 +98,7 @@ async def _seed(session) -> None:
             period_start=start,
             days=7,
             status="published",
-            payload=_payload(),
+            payload=_payload(start),
             result_hash="h1",
         )
     )
@@ -418,7 +435,8 @@ async def test_approve_with_impact_creates_new_version(client, session, as_ident
         )
     ).all()
     assert [row.employee_id for row in remaining] == ["e2"]
-    assert new.payload["solution"]["assignments"] == []
+    payload_assignments = new.payload["solution"]["assignments"]
+    assert [item["employee_id"] for item in payload_assignments] == ["e2"]
 
     confirmations = {
         row.employee_id: row.status
@@ -567,7 +585,23 @@ async def test_leave_spanning_two_periods_revises_both(client, session, as_ident
             period_start=second_start,
             days=7,
             status="published",
-            payload=_payload(),
+            payload={
+                "problem": {
+                    "shifts": [{"id": "morning", "start": "09:00", "end": "17:00", "demand": 1}],
+                    "constraints": [],
+                },
+                "solution": {
+                    "assignments": [
+                        {
+                            "employee_id": "e1",
+                            "date": (second_start + timedelta(days=1)).isoformat(),
+                            "shift_id": "morning",
+                            "start_time": "09:00",
+                            "end_time": "17:00",
+                        }
+                    ]
+                },
+            },
             result_hash="h2",
         )
     )
@@ -593,8 +627,143 @@ async def test_leave_spanning_two_periods_revises_both(client, session, as_ident
     assert len(revisions) == 2
     assert {item["version"] for item in revisions} == {3, 2}
     assert [item["removed_assignments"] for item in revisions] == [1, 1]
+    assert (await session.get(Publication, "pub1")).status == "superseded"
+    assert (await session.get(Publication, "pub2")).status == "superseded"
+    by_version = {item["version"]: item for item in revisions}
+    for version, expected_rows in [(3, ["e2"]), (2, [])]:
+        new = await session.get(Publication, by_version[version]["publication_id"])
+        assert new.status == "published"
+        rows = (
+            await session.scalars(
+                select(Assignment).where(Assignment.publication_id == new.id)
+            )
+        ).all()
+        assert [row.employee_id for row in rows] == expected_rows
+        assert [
+            item["employee_id"] for item in new.payload["solution"]["assignments"]
+        ] == expected_rows
     audit_actions = (await session.scalars(select(AuditLog.action))).all()
     assert audit_actions.count("publication.leave_revision") == 2
+
+
+async def test_last_assignment_removed_publishes_empty_version(
+    client, session, as_identity
+):
+    await _seed(session)
+    solo_start = _today() + timedelta(days=20)
+    session.add(
+        Publication(
+            id="pub_solo",
+            team_id="t1",
+            session_id="s3",
+            version=1,
+            period_start=solo_start,
+            days=7,
+            status="published",
+            payload={
+                "problem": {
+                    "shifts": [{"id": "morning", "start": "09:00", "end": "17:00", "demand": 1}],
+                    "constraints": [],
+                },
+                "solution": {
+                    "assignments": [
+                        {
+                            "employee_id": "e1",
+                            "date": solo_start.isoformat(),
+                            "shift_id": "morning",
+                            "start_time": "09:00",
+                            "end_time": "17:00",
+                        }
+                    ]
+                },
+            },
+            result_hash="h4",
+        )
+    )
+    session.add(
+        Assignment(
+            id="solo1",
+            publication_id="pub_solo",
+            employee_id="e1",
+            date=solo_start,
+            shift_id="morning",
+            start_time="09:00",
+            end_time="17:00",
+        )
+    )
+    await session.commit()
+
+    submitted = await _submitted(client, as_identity, offset=20)
+
+    resp = await _approve(client, as_identity, submitted["id"])
+
+    assert resp.status_code == 200
+    revision = resp.json()["revisions"][0]
+    new = await session.get(Publication, revision["publication_id"])
+    assert new.status == "published"
+    assert (
+        await session.scalars(
+            select(Assignment).where(Assignment.publication_id == new.id)
+        )
+    ).all() == []
+    assert (
+        await session.scalars(
+            select(Confirmation).where(Confirmation.publication_id == new.id)
+        )
+    ).all() == []
+
+
+async def test_approve_overlapping_approved_request_is_409(
+    client, session, as_identity
+):
+    await _seed(session)
+    start = _today() + timedelta(days=8)
+    session.add(
+        LeaveRequest(
+            id="lv_approved",
+            employee_id="e1",
+            team_id="t1",
+            start_date=start,
+            end_date=start + timedelta(days=1),
+            reason="已批准",
+            status="approved",
+        )
+    )
+    session.add(
+        LeaveRequest(
+            id="lv_pending",
+            employee_id="e1",
+            team_id="t1",
+            start_date=start + timedelta(days=1),
+            end_date=start + timedelta(days=2),
+            reason="重叠申请",
+            status="pending",
+        )
+    )
+    await session.commit()
+
+    resp = await _approve(client, as_identity, "lv_pending")
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "leave_overlap"
+    assert (await session.get(LeaveRequest, "lv_pending")).status == "pending"
+
+
+async def test_invalid_payload_is_500(client, session, as_identity):
+    await _seed(session)
+    publication = await session.get(Publication, "pub1")
+    publication.payload = {"problem": {}, "solution": {"assignments": "broken"}}
+    await session.commit()
+    submitted = await _submitted(client, as_identity, offset=8)
+
+    resp = await _approve(client, as_identity, submitted["id"])
+
+    assert resp.status_code == 500
+    assert resp.json()["detail"] == "invalid_publication_payload"
+    # 审批整体回滚：申请回到待审批，不留下半成品 availability 或通知。
+    assert (await session.get(LeaveRequest, submitted["id"])).status == "pending"
+    assert (await session.scalars(select(Availability))).all() == []
+    assert (await session.scalars(select(Publication))).all() != []
 
 
 def test_inherits_confirmation_rules():

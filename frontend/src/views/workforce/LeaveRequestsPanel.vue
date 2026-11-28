@@ -10,6 +10,7 @@ const statusFilter = ref("");
 const loading = ref(false);
 const error = ref("");
 const notice = ref("");
+const decidingId = ref("");
 let requestToken = 0;
 
 function message(e: unknown): string {
@@ -34,10 +35,12 @@ async function load(): Promise<void> {
 }
 
 async function approve(request: api.LeaveRequestItem): Promise<void> {
+  if (decidingId.value) return;
   if (!window.confirm(`批准 ${request.employee_name} ${request.start_date} 至 ${request.end_date} 的请假？`)) {
     return;
   }
   error.value = "";
+  decidingId.value = request.id;
   try {
     const result = await api.decideLeaveRequest(request.id, "approve");
     const text = result.revisions.length
@@ -47,19 +50,29 @@ async function approve(request: api.LeaveRequestItem): Promise<void> {
     notice.value = text;
   } catch (e) {
     error.value = message(e);
+  } finally {
+    decidingId.value = "";
   }
 }
 
 async function reject(request: api.LeaveRequestItem): Promise<void> {
+  if (decidingId.value) return;
   const note = window.prompt("拒绝理由（至少 2 个字）", "");
   if (note === null) return;
+  if (note.trim().length < 2) {
+    error.value = "拒绝理由至少 2 个字";
+    return;
+  }
   error.value = "";
+  decidingId.value = request.id;
   try {
     await api.decideLeaveRequest(request.id, "reject", note);
     await load();
     notice.value = "已拒绝";
   } catch (e) {
     error.value = message(e);
+  } finally {
+    decidingId.value = "";
   }
 }
 
@@ -116,8 +129,17 @@ watch(
           </td>
           <td class="actions">
             <template v-if="canDecide(item.status)">
-              <button type="button" class="btn primary" @click="approve(item)">批准</button>
-              <button type="button" class="btn" @click="reject(item)">拒绝</button>
+              <button
+                type="button"
+                class="btn primary"
+                :disabled="!!decidingId"
+                @click="approve(item)"
+              >
+                批准
+              </button>
+              <button type="button" class="btn" :disabled="!!decidingId" @click="reject(item)">
+                拒绝
+              </button>
             </template>
             <span v-else class="hint">已处理</span>
           </td>

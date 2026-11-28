@@ -18,6 +18,7 @@ const leaveErrors = ref<string[]>([]);
 const leaveNotice = ref("");
 const leaveSubmitting = ref(false);
 const leaveItems = ref<api.LeaveRequestItem[]>([]);
+const leaveListError = ref("");
 
 const STATUS_LABELS: Record<string, string> = {
   pending: "待确认",
@@ -91,10 +92,12 @@ function localToday(): string {
 }
 
 async function loadLeaves(): Promise<void> {
+  leaveListError.value = "";
   try {
     leaveItems.value = (await api.myLeaveRequests()).items;
-  } catch {
+  } catch (e) {
     leaveItems.value = [];
+    leaveListError.value = e instanceof Error ? e.message : "请假记录加载失败";
   }
 }
 
@@ -196,7 +199,12 @@ onMounted(() => {
         </label>
         <label class="field">
           原因
-          <input v-model="leaveReason" class="input" placeholder="例如：家中有事" />
+          <input
+            v-model="leaveReason"
+            class="input"
+            maxlength="300"
+            placeholder="例如：家中有事"
+          />
         </label>
         <button class="btn btn-primary" :disabled="leaveSubmitting" @click="submitLeave">
           提交请假
@@ -206,6 +214,7 @@ onMounted(() => {
         <li v-for="item in leaveErrors" :key="item">{{ item }}</li>
       </ul>
       <p v-if="leaveNotice" class="hint" role="status">{{ leaveNotice }}</p>
+      <p v-if="leaveListError" class="form-error">{{ leaveListError }}</p>
       <ul v-if="leaveItems.length" class="list">
         <li v-for="item in leaveItems" :key="item.id">
           {{ item.start_date }} ~ {{ item.end_date }} · {{ leaveStatusText(item.status) }}
