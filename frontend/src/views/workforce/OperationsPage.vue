@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import * as api from "../../api/workforce";
+import { summaryCostText } from "./costCoverageLogic";
 import { summaryEmptyText } from "./operationsLogic";
 
 const items = ref<api.OperationsSummaryItem[]>([]);
@@ -63,6 +64,7 @@ onMounted(load);
             <span class="declined">已拒绝 {{ item.counts.declined }}</span>
             <span class="confirmed">已确认 {{ item.counts.confirmed }}</span>
           </p>
+          <p v-if="summaryCostText(item.cost)" class="cost">{{ summaryCostText(item.cost) }}</p>
         </template>
         <router-link
           class="btn btn-primary"
@@ -87,4 +89,5 @@ onMounted(load);
 .counts .pending { color: #b45309; }
 .counts .declined { color: #b91c1c; }
 .counts .confirmed { color: #15803d; }
+.cost { margin: 0; font-size: 13px; color: var(--muted); }
 </style>

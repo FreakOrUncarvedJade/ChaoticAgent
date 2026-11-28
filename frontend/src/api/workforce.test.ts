@@ -4,6 +4,7 @@ import {
   downloadPublicationCsv,
   getOperationsSummary,
   getPublication,
+  getPublicationAnalytics,
   humanizeWorkforceError,
   markNotificationRead,
   myCalendarUrl,
@@ -157,6 +158,42 @@ describe("publication CSV export", () => {
     );
 
     await expect(downloadPublicationCsv("pub_1")).rejects.toThrow("资源不存在或无权访问");
+  });
+});
+
+describe("publication analytics", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("loads analytics for a publication", async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ publication: { id: "pub_1" } }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getPublicationAnalytics("pub_1");
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/workforce-api/publications/pub_1/analytics");
+  });
+
+  it("maps the invalid shift time failure to a Chinese hint", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ detail: "invalid_shift_time" }), {
+            status: 500,
+            headers: { "Content-Type": "application/json" },
+          }),
+      ),
+    );
+
+    await expect(getPublicationAnalytics("pub_1")).rejects.toThrow(
+      "班次时间数据异常，请检查该版本排班",
+    );
   });
 });
 

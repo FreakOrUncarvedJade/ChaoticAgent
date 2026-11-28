@@ -25,6 +25,7 @@ const WORKFORCE_ERROR_MESSAGES: Record<string, string> = {
   password_change_required: "请先修改初始密码",
   publication_superseded: "该版本已被替换，无法提醒",
   forbidden: "无权进行该操作",
+  invalid_shift_time: "班次时间数据异常，请检查该版本排班",
 };
 
 const WORKFORCE_VALIDATION_MESSAGE = "输入有误，请检查表单";
@@ -198,6 +199,68 @@ export function getPublication(publicationId: string) {
   return request<PublicationDetail>(`/publications/${encodeURIComponent(publicationId)}`);
 }
 
+export interface PublicationAnalytics {
+  publication: {
+    id: string;
+    version: number;
+    period_start: string;
+    days: number;
+    status: string;
+  };
+  cost: {
+    total: number;
+    hours: number;
+    by_employee: {
+      employee_id: string;
+      employee_no: string;
+      employee_name: string;
+      hours: number;
+      hourly_cost: number;
+      cost: number;
+    }[];
+    by_date: { date: string; hours: number; cost: number }[];
+    by_shift: { shift_id: string; hours: number; cost: number }[];
+    missing_hourly_cost: {
+      employee_id: string;
+      employee_no: string;
+      employee_name: string;
+    }[];
+  };
+  coverage: {
+    basis: "shift_demand" | "interval_demand";
+    items: {
+      date: string;
+      shift_id: string;
+      demand: number;
+      assigned: number;
+      gap: number;
+    }[];
+    total_gap: number;
+    unconfigured_shifts: string[];
+    overtime_warnings: {
+      employee_id: string;
+      employee_no: string;
+      employee_name: string;
+      week_start: string;
+      hours: number;
+      max_weekly_hours: number;
+    }[];
+  };
+  previous: {
+    publication_id: string;
+    version: number;
+    cost_delta: number;
+    hours_delta: number;
+    total_gap_delta: number;
+  } | null;
+}
+
+export function getPublicationAnalytics(publicationId: string) {
+  return request<PublicationAnalytics>(
+    `/publications/${encodeURIComponent(publicationId)}/analytics`,
+  );
+}
+
 export async function downloadPublicationCsv(publicationId: string): Promise<Blob> {
   const resp = await fetch(
     `${BASE}/publications/${encodeURIComponent(publicationId)}/export.csv`,
@@ -263,6 +326,7 @@ export interface OperationsSummaryItem {
     "id" | "version" | "period_start" | "days" | "status" | "published_at"
   > | null;
   counts: { pending: number; confirmed: number; declined: number; total: number };
+  cost: { total: number; hours: number; missing_hourly_cost_count: number } | null;
 }
 
 export function getOperationsSummary() {

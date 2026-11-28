@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import * as api from "../../api/workforce";
 import { buildPrintGrid } from "./publicationGrid";
 import { canRemind } from "./operationsLogic";
+import CostCoveragePanel from "./CostCoveragePanel.vue";
 
 const props = defineProps<{ teamId: string }>();
 
@@ -209,6 +210,7 @@ watch(
         <button type="button" class="btn" @click="printPage">打印</button>
       </div>
       <p v-if="detail.status !== 'published'" class="hint">该版本已被替换，仅可查看，无法提醒。</p>
+      <CostCoveragePanel :publication-id="detail.id" />
       <div v-if="reminderMessage" class="reminder-box">
         <textarea class="input" rows="3" readonly :value="reminderMessage" />
         <button type="button" class="btn" @click="copyReminder">复制文案</button>
