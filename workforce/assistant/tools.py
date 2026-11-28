@@ -327,15 +327,19 @@ async def _publication_diff(session: AsyncSession, team_id: str) -> ToolResult:
         )
     ).all()
     if len(publications) < 2:
+        current = publications[0] if publications else None
         return ToolResult(
             ok=True,
             data={
-                "current": publications[0].id if publications else None,
+                "current": current.id if current else None,
                 "previous": None,
                 "added": [],
                 "removed": [],
+                "total_added": 0,
+                "total_removed": 0,
+                "truncated": False,
             },
-            summary="只有一个发布版本",
+            summary="只有一个发布版本" if current else "尚无已发布班表",
         )
     current, previous = publications[0], publications[1]
 
@@ -348,8 +352,15 @@ async def _publication_diff(session: AsyncSession, team_id: str) -> ToolResult:
         return {(row.employee_id, row.date.isoformat(), row.shift_id) for row in rows}
 
     current_keys, previous_keys = await keys(current.id), await keys(previous.id)
-    added = sorted(current_keys - previous_keys)[:50]
-    removed = sorted(previous_keys - current_keys)[:50]
+    added_all = sorted(current_keys - previous_keys)
+    removed_all = sorted(previous_keys - current_keys)
+    total_added, total_removed = len(added_all), len(removed_all)
+    added = added_all[:50]
+    removed = removed_all[:50]
+    truncated = total_added > len(added) or total_removed > len(removed)
+    summary = f"新增 {total_added}、移除 {total_removed} 个班次"
+    if truncated:
+        summary += "（仅展示前 50 条）"
     return ToolResult(
         ok=True,
         data={
@@ -357,8 +368,11 @@ async def _publication_diff(session: AsyncSession, team_id: str) -> ToolResult:
             "previous": previous.id,
             "added": added,
             "removed": removed,
+            "total_added": total_added,
+            "total_removed": total_removed,
+            "truncated": truncated,
         },
-        summary=f"新增 {len(added)}、移除 {len(removed)} 个班次",
+        summary=summary,
     )
 
 
