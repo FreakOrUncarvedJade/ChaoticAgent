@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from kb_service.chunking import chunk_markdown
 from kb_service.index import build_index, load_index, save_index
@@ -50,3 +51,26 @@ def test_corpus_version_changes_with_content():
     first = build_index(_chunks(), None).corpus_version
     second = build_index(chunk_markdown("a.md", "# A\n\n## 一\n\n不同内容"), None).corpus_version
     assert first != second
+
+
+def test_build_index_rejects_mismatched_embedder():
+    class ShortEmbedder:
+        dimension = 4
+
+        def encode(self, texts):
+            return [[1.0, 0.0, 0.0, 0.0]]
+
+    chunks = _chunks()
+    assert len(chunks) == 2
+    with pytest.raises(ValueError):
+        build_index(chunks, ShortEmbedder())
+
+
+def test_load_index_without_vectors_is_keyword_only(tmp_path: Path):
+    index = build_index(_chunks(), FakeEmbedder())
+    save_index(index, tmp_path)
+    (tmp_path / "embeddings.npy").unlink()
+    loaded = load_index(tmp_path)
+    assert loaded is not None
+    assert loaded.semantic_available is False
+    assert loaded.vectors.shape == (0, 0)

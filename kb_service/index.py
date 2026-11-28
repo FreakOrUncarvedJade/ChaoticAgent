@@ -50,6 +50,9 @@ def build_index(chunks: list[Chunk], embedder: Embedder | None) -> KbIndex:
     if embedder is None or not chunks:
         return KbIndex(chunks, np.zeros((0, 0), dtype=np.float32), version, False, model_name)
     matrix = np.asarray(embedder.encode([chunk.content for chunk in chunks]), dtype=np.float32)
+    expected = (len(chunks), embedder.dimension)
+    if matrix.shape != expected:
+        raise ValueError(f"embedder returned shape {matrix.shape}, expected {expected}")
     norms = np.linalg.norm(matrix, axis=1, keepdims=True)
     norms[norms == 0] = 1.0
     return KbIndex(chunks, matrix / norms, version, True, model_name)
@@ -97,10 +100,20 @@ def load_index(dir_path: Path) -> KbIndex | None:
     chunks = [Chunk(**item) for item in raw]
     vectors_file = dir_path / "embeddings.npy"
     vectors = np.load(vectors_file) if vectors_file.is_file() else np.zeros((0, 0), dtype=np.float32)
+    manifest_chunks = manifest.get("chunks")
+    aligned = (
+        vectors.ndim == 2
+        and len(chunks) > 0
+        and vectors.shape[0] == len(chunks)
+        and vectors.shape[1] > 0
+        and (manifest_chunks is None or int(manifest_chunks) == len(chunks))
+    )
+    if not aligned:
+        vectors = np.zeros((0, 0), dtype=np.float32)
     return KbIndex(
         chunks=chunks,
         vectors=vectors,
         corpus_version=str(manifest.get("corpus_version") or "empty"),
-        semantic_available=bool(manifest.get("semantic_available")),
+        semantic_available=aligned,
         embed_model=str(manifest.get("embed_model") or ""),
     )
