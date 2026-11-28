@@ -1,8 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import * as api from "../api/workforce";
+import { useWorkforceStore } from "../stores/workforce";
 import { leaveImpactText, leaveStatusText, validateLeaveForm } from "./workforce/leaveLogic";
+import {
+  canCancel,
+  canTargetDecide,
+  swapKindText,
+  swapStatusText,
+  swapViolationText,
+} from "./workforce/swapLogic";
 
+const store = useWorkforceStore();
 const schedule = ref<api.MySchedule | null>(null);
 const reason = ref("");
 const message = ref("");
@@ -19,6 +28,33 @@ const leaveNotice = ref("");
 const leaveSubmitting = ref(false);
 const leaveItems = ref<api.LeaveRequestItem[]>([]);
 const leaveListError = ref("");
+
+const teammates = ref<api.Teammate[]>([]);
+const swapItems = ref<api.SwapRequestItem[]>([]);
+const swapListError = ref("");
+const swapOpen = ref(false);
+const swapSource = ref<{ date: string; shift_id: string } | null>(null);
+const swapKind = ref<"swap" | "giveaway">("swap");
+const swapTargetId = ref("");
+const swapTargetKey = ref("");
+const swapReason = ref("");
+const swapErrors = ref<string[]>([]);
+const swapNotice = ref("");
+const swapSubmitting = ref(false);
+const swapActingId = ref("");
+
+const myEmployeeId = computed(() => store.profile?.employee_id ?? null);
+const selectedTeammate = computed(
+  () => teammates.value.find((item) => item.employee_id === swapTargetId.value) ?? null,
+);
+const targetShiftOptions = computed(() =>
+  (selectedTeammate.value?.assignments ?? []).filter(
+    (item) =>
+      !swapSource.value ||
+      item.date !== swapSource.value.date ||
+      item.shift_id !== swapSource.value.shift_id,
+  ),
+);
 
 const STATUS_LABELS: Record<string, string> = {
   pending: "待确认",
@@ -127,10 +163,156 @@ async function submitLeave(): Promise<void> {
   }
 }
 
+async function loadSwaps(): Promise<void> {
+  swapListError.value = "";
+  try {
+    swapItems.value = (await api.mySwapRequests()).items;
+  } catch (e) {
+    swapItems.value = [];
+    swapListError.value = e instanceof Error ? e.message : "换班记录加载失败";
+  }
+}
+
+async function loadTeammates(): Promise<void> {
+  try {
+    teammates.value = (await api.listTeammates()).items;
+  } catch {
+    teammates.value = [];
+  }
+}
+
+function openSwap(item: { date: string; shift_id: string }): void {
+  swapOpen.value = true;
+  swapSource.value = { date: item.date, shift_id: item.shift_id };
+  swapKind.value = "swap";
+  swapTargetId.value = teammates.value[0]?.employee_id ?? "";
+  swapTargetKey.value = "";
+  swapReason.value = "";
+  swapErrors.value = [];
+  swapNotice.value = "";
+}
+
+function closeSwap(): void {
+  swapOpen.value = false;
+  swapSource.value = null;
+  swapErrors.value = [];
+}
+
+function onSwapKindChange(): void {
+  if (swapKind.value === "giveaway") swapTargetKey.value = "";
+  swapErrors.value = [];
+}
+
+function onSwapTargetChange(): void {
+  swapTargetKey.value = "";
+}
+
+async function submitSwap(): Promise<void> {
+  swapErrors.value = [];
+  swapNotice.value = "";
+  const publication = schedule.value?.publication;
+  if (!publication || !swapSource.value) {
+    swapErrors.value = ["请从我的班表中选择要调整的班次"];
+    return;
+  }
+  if (!swapTargetId.value) {
+    swapErrors.value = ["请选择同事"];
+    return;
+  }
+  if (swapKind.value === "swap" && !swapTargetKey.value) {
+    swapErrors.value = ["请选择对方要交换的班次"];
+    return;
+  }
+  const payload: Parameters<typeof api.submitSwapRequest>[0] = {
+    publication_id: publication.id,
+    kind: swapKind.value,
+    target_employee_id: swapTargetId.value,
+    date: swapSource.value.date,
+    shift_id: swapSource.value.shift_id,
+    reason: swapReason.value.trim(),
+  };
+  if (swapKind.value === "swap" && swapTargetKey.value) {
+    const [targetDate, targetShift] = swapTargetKey.value.split("|");
+    payload.target_date = targetDate;
+    payload.target_shift_id = targetShift;
+  }
+  swapSubmitting.value = true;
+  try {
+    await api.submitSwapRequest(payload);
+    swapNotice.value = "已提交，等待对方确认";
+    swapOpen.value = false;
+    swapSource.value = null;
+    await loadSwaps();
+  } catch (e) {
+    swapErrors.value =
+      e instanceof api.WorkforceApiError && e.violations.length
+        ? e.violations.map((item) => item.message)
+        : [e instanceof Error ? e.message : "提交失败"];
+  } finally {
+    swapSubmitting.value = false;
+  }
+}
+
+async function acceptSwap(item: api.SwapRequestItem): Promise<void> {
+  if (swapActingId.value) return;
+  swapActingId.value = item.id;
+  swapListError.value = "";
+  try {
+    await api.decideSwapTarget(item.id, "accept");
+    await loadSwaps();
+    swapNotice.value = "已同意，等待主管审批";
+  } catch (e) {
+    swapListError.value = e instanceof Error ? e.message : "操作失败";
+  } finally {
+    swapActingId.value = "";
+  }
+}
+
+async function rejectSwap(item: api.SwapRequestItem): Promise<void> {
+  if (swapActingId.value) return;
+  const note = window.prompt("拒绝说明（可选）", "");
+  if (note === null) return;
+  swapActingId.value = item.id;
+  swapListError.value = "";
+  try {
+    await api.decideSwapTarget(item.id, "reject", note);
+    await loadSwaps();
+    swapNotice.value = "已拒绝";
+  } catch (e) {
+    swapListError.value = e instanceof Error ? e.message : "操作失败";
+  } finally {
+    swapActingId.value = "";
+  }
+}
+
+async function cancelSwap(item: api.SwapRequestItem): Promise<void> {
+  if (swapActingId.value) return;
+  if (!window.confirm("撤回这条换班申请？")) return;
+  swapActingId.value = item.id;
+  swapListError.value = "";
+  try {
+    await api.cancelSwapRequest(item.id);
+    await loadSwaps();
+    swapNotice.value = "已撤回";
+  } catch (e) {
+    swapListError.value = e instanceof Error ? e.message : "操作失败";
+  } finally {
+    swapActingId.value = "";
+  }
+}
+
+function counterpartName(item: api.SwapRequestItem): string {
+  const other =
+    item.requester.employee_id === myEmployeeId.value ? item.target : item.requester;
+  return other.employee_name || other.employee_no || other.employee_id;
+}
+
 onMounted(() => {
   void load();
   void loadCalendar();
   void loadLeaves();
+  void loadSwaps();
+  void loadTeammates();
 });
 </script>
 
@@ -151,8 +333,11 @@ onMounted(() => {
           {{ schedule.publication.days }} 天
         </p>
         <ul class="list">
-          <li v-for="item in schedule.assignments" :key="item.id">
-            {{ item.date }} · {{ item.start_time }}–{{ item.end_time }}
+          <li v-for="item in schedule.assignments" :key="item.id" class="shift-row">
+            <span>{{ item.date }} · {{ item.start_time }}–{{ item.end_time }}</span>
+            <button type="button" class="btn small" @click="openSwap(item)">
+              换班/转让
+            </button>
           </li>
         </ul>
         <p v-if="!schedule.assignments.length" class="hint">本版本没有分配给你的班次</p>
@@ -223,6 +408,111 @@ onMounted(() => {
       </ul>
       <p v-else class="hint">暂无请假申请</p>
     </div>
+    <div class="swap card">
+      <h3>换班 / 转让</h3>
+      <p v-if="!schedule?.publication" class="hint">暂无已发布班表，无法发起换班</p>
+      <template v-else-if="swapOpen && swapSource">
+        <p class="hint">
+          调整我的班次：{{ swapSource.date }} · {{ swapSource.shift_id }}
+        </p>
+        <div class="leave-form">
+          <label class="field">
+            类型
+            <select v-model="swapKind" class="input" @change="onSwapKindChange">
+              <option value="swap">换班</option>
+              <option value="giveaway">转让</option>
+            </select>
+          </label>
+          <label class="field">
+            同事
+            <select v-model="swapTargetId" class="input" @change="onSwapTargetChange">
+              <option value="">请选择</option>
+              <option v-for="mate in teammates" :key="mate.employee_id" :value="mate.employee_id">
+                {{ mate.display_name }}（{{ mate.employee_no }}）
+              </option>
+            </select>
+          </label>
+          <label v-if="swapKind === 'swap'" class="field">
+            对方班次
+            <select v-model="swapTargetKey" class="input">
+              <option value="">请选择</option>
+              <option
+                v-for="shift in targetShiftOptions"
+                :key="`${shift.date}|${shift.shift_id}`"
+                :value="`${shift.date}|${shift.shift_id}`"
+              >
+                {{ shift.date }} · {{ shift.shift_id }}（{{ shift.start_time }}–{{ shift.end_time }}）
+              </option>
+            </select>
+          </label>
+          <label class="field">
+            原因
+            <input
+              v-model="swapReason"
+              class="input"
+              maxlength="300"
+              placeholder="例如：那天有事"
+            />
+          </label>
+          <button class="btn btn-primary" :disabled="swapSubmitting" @click="submitSwap">
+            提交
+          </button>
+          <button class="btn" :disabled="swapSubmitting" @click="closeSwap">取消</button>
+        </div>
+        <p v-if="swapKind === 'swap' && selectedTeammate && !targetShiftOptions.length" class="hint">
+          该同事在当前版本没有可交换的班次，可改用「转让」
+        </p>
+      </template>
+      <p v-else class="hint">在「我的班表」选择班次后可发起换班或转让</p>
+      <ul v-if="swapErrors.length" class="form-error">
+        <li v-for="item in swapErrors" :key="item">{{ item }}</li>
+      </ul>
+      <p v-if="swapNotice" class="hint" role="status">{{ swapNotice }}</p>
+      <p v-if="swapListError" class="form-error">{{ swapListError }}</p>
+      <ul v-if="swapItems.length" class="list">
+        <li v-for="item in swapItems" :key="item.id">
+          {{ swapKindText(item.kind) }} · {{ item.date }} {{ item.shift_id }}
+          <span v-if="item.kind === 'swap'">
+            ↔ {{ item.target_date }} {{ item.target_shift_id }}
+          </span>
+          · 对方：{{ counterpartName(item) }} · {{ swapStatusText(item.status) }}
+          <span v-if="item.target_note" class="hint">（{{ item.target_note }}）</span>
+          <span v-if="item.approver_note" class="hint">（{{ item.approver_note }}）</span>
+          <span v-if="swapViolationText(item.validation)" class="form-error">
+            {{ swapViolationText(item.validation) }}
+          </span>
+          <span class="actions" v-if="canTargetDecide(item, myEmployeeId)">
+            <button
+              type="button"
+              class="btn small primary"
+              :disabled="!!swapActingId"
+              @click="acceptSwap(item)"
+            >
+              接受
+            </button>
+            <button
+              type="button"
+              class="btn small"
+              :disabled="!!swapActingId"
+              @click="rejectSwap(item)"
+            >
+              拒绝
+            </button>
+          </span>
+          <span class="actions" v-else-if="canCancel(item, myEmployeeId)">
+            <button
+              type="button"
+              class="btn small"
+              :disabled="!!swapActingId"
+              @click="cancelSwap(item)"
+            >
+              撤回
+            </button>
+          </span>
+        </li>
+      </ul>
+      <p v-else class="hint">暂无换班申请</p>
+    </div>
   </section>
 </template>
 
@@ -232,4 +522,6 @@ h1 { margin: 0 0 12px; font-size: 18px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .leave-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
 .leave-form .field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.shift-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.btn.small { padding: 2px 8px; font-size: 12px; }
 </style>

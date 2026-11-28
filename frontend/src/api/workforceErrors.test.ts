@@ -31,6 +31,18 @@ describe("humanizeWorkforceError", () => {
     ).toBe("输入有误，请检查表单");
   });
 
+  it("maps an object detail that carries a code", () => {
+    expect(humanizeWorkforceError({ code: "swap_stale", violations: [] })).toBe(
+      "班表已变化，请刷新后重试",
+    );
+    expect(humanizeWorkforceError({ code: "swap_rule_violation", violations: [] })).toBe(
+      "换班不符合规则，请查看具体原因",
+    );
+    expect(humanizeWorkforceError({ code: "unknown", violations: [] })).toBe(
+      "操作失败，请稍后重试",
+    );
+  });
+
   it("falls back for unknown or missing detail", () => {
     expect(humanizeWorkforceError("unknown_code")).toBe("操作失败，请稍后重试");
     expect(humanizeWorkforceError(undefined)).toBe("操作失败，请稍后重试");

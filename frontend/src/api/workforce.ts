@@ -2,10 +2,16 @@ import { notifyUnauthorized } from "./client";
 
 const BASE = import.meta.env.VITE_WORKFORCE_API_BASE ?? "/workforce-api";
 
+export interface Violation {
+  code: string;
+  message: string;
+}
+
 export class WorkforceApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public violations: Violation[] = [],
   ) {
     super(message);
     this.name = "WorkforceApiError";
@@ -35,6 +41,13 @@ const WORKFORCE_ERROR_MESSAGES: Record<string, string> = {
   decision_note_required: "拒绝理由至少 2 个字",
   leave_decision_conflict: "申请已被处理，请刷新后重试",
   invalid_publication_payload: "班表数据异常，无法生成新版本",
+  invalid_swap_payload: "换班信息不完整，请检查班次选择",
+  swap_rule_violation: "换班不符合规则，请查看具体原因",
+  swap_already_decided: "该申请已被处理，请刷新",
+  swap_stale: "班表已变化，请刷新后重试",
+  swap_conflict: "有人同时处理了该换班，请刷新",
+  not_eligible: "该员工不符合补位条件",
+  gap_filled: "缺口已被补上，请刷新",
 };
 
 const WORKFORCE_VALIDATION_MESSAGE = "输入有误，请检查表单";
@@ -45,7 +58,26 @@ export function humanizeWorkforceError(detail: unknown): string {
     return WORKFORCE_ERROR_MESSAGES[detail] ?? WORKFORCE_FALLBACK_MESSAGE;
   }
   if (Array.isArray(detail)) return WORKFORCE_VALIDATION_MESSAGE;
+  if (detail && typeof detail === "object") {
+    const code = (detail as { code?: unknown }).code;
+    if (typeof code === "string") {
+      return WORKFORCE_ERROR_MESSAGES[code] ?? WORKFORCE_FALLBACK_MESSAGE;
+    }
+  }
   return WORKFORCE_FALLBACK_MESSAGE;
+}
+
+function detailViolations(detail: unknown): Violation[] {
+  if (!detail || typeof detail !== "object" || Array.isArray(detail)) return [];
+  const raw = (detail as { violations?: unknown }).violations;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (item): item is Violation =>
+      !!item &&
+      typeof item === "object" &&
+      typeof (item as Violation).code === "string" &&
+      typeof (item as Violation).message === "string",
+  );
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -57,7 +89,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!resp.ok) {
     if (resp.status === 401) notifyUnauthorized();
     const body = await resp.json().catch(() => null);
-    throw new WorkforceApiError(resp.status, humanizeWorkforceError(body?.detail));
+    throw new WorkforceApiError(
+      resp.status,
+      humanizeWorkforceError(body?.detail),
+      detailViolations(body?.detail),
+    );
   }
   if (resp.status === 204) return undefined as T;
   return (await resp.json()) as T;
@@ -432,6 +468,108 @@ export function decideLeaveRequest(
 ) {
   return request<LeaveDecisionResult>(
     `/leave-requests/${encodeURIComponent(requestId)}/decision`,
+    { method: "POST", body: JSON.stringify({ action, note }) },
+  );
+}
+
+export interface Teammate {
+  employee_id: string;
+  employee_no: string;
+  display_name: string;
+  assignments: {
+    date: string;
+    shift_id: string;
+    start_time: string;
+    end_time: string;
+  }[];
+}
+
+export function listTeammates() {
+  return request<{ publication_id: string | null; items: Teammate[] }>("/me/teammates");
+}
+
+export interface SwapEmployeeRef {
+  employee_id: string;
+  employee_no: string;
+  employee_name: string;
+}
+
+export interface SwapRequestItem {
+  id: string;
+  team_id: string;
+  publication_id: string;
+  kind: "swap" | "giveaway";
+  status: "pending_target" | "pending_manager" | "approved" | "rejected" | "cancelled";
+  requester: SwapEmployeeRef;
+  target: SwapEmployeeRef;
+  date: string;
+  shift_id: string;
+  target_date: string | null;
+  target_shift_id: string | null;
+  reason: string;
+  target_note: string;
+  approver_note: string;
+  created_at: string | null;
+  validation?: Violation[];
+}
+
+export interface SwapDecisionResult extends Omit<SwapRequestItem, "status"> {
+  status: string;
+  version?: number;
+}
+
+export function submitSwapRequest(body: {
+  publication_id: string;
+  kind: "swap" | "giveaway";
+  target_employee_id: string;
+  date: string;
+  shift_id: string;
+  target_date?: string;
+  target_shift_id?: string;
+  reason?: string;
+}) {
+  return request<SwapDecisionResult>("/me/swap-requests", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function mySwapRequests() {
+  return request<{ items: SwapRequestItem[] }>("/me/swap-requests");
+}
+
+export function decideSwapTarget(
+  requestId: string,
+  action: "accept" | "reject",
+  note = "",
+) {
+  return request<SwapDecisionResult>(
+    `/swap-requests/${encodeURIComponent(requestId)}/target-decision`,
+    { method: "POST", body: JSON.stringify({ action, note }) },
+  );
+}
+
+export function cancelSwapRequest(requestId: string) {
+  return request<SwapDecisionResult>(
+    `/me/swap-requests/${encodeURIComponent(requestId)}/cancel`,
+    { method: "POST" },
+  );
+}
+
+export function listSwapRequests(teamId: string, status?: string) {
+  const suffix = status ? `&status=${encodeURIComponent(status)}` : "";
+  return request<{ items: SwapRequestItem[] }>(
+    `/swap-requests?team_id=${encodeURIComponent(teamId)}${suffix}`,
+  );
+}
+
+export function decideSwapRequest(
+  requestId: string,
+  action: "approve" | "reject",
+  note = "",
+) {
+  return request<SwapDecisionResult>(
+    `/swap-requests/${encodeURIComponent(requestId)}/decision`,
     { method: "POST", body: JSON.stringify({ action, note }) },
   );
 }

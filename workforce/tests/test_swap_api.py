@@ -242,7 +242,18 @@ async def test_teammates_only_active_same_team(client, session, as_identity):
 
     body = (await client.get("/workforce/api/me/teammates")).json()
 
+    assert body["publication_id"] == "pub1"
     assert [item["employee_id"] for item in body["items"]] == ["e2", "e3", "e5"]
+    by_id = {item["employee_id"]: item for item in body["items"]}
+    assert by_id["e2"]["assignments"] == [
+        {
+            "date": DAY1.isoformat(),
+            "shift_id": "evening",
+            "start_time": "17:00",
+            "end_time": "21:00",
+        }
+    ]
+    assert by_id["e3"]["assignments"][0]["shift_id"] == "morning"
 
 
 async def test_submit_swap_creates_pending_target(client, session, as_identity):

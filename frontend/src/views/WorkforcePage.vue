@@ -8,9 +8,10 @@ import EmployeesPanel from "./workforce/EmployeesPanel.vue";
 import LeaveRequestsPanel from "./workforce/LeaveRequestsPanel.vue";
 import { resolveInitialTeam } from "./workforce/operationsLogic";
 import PublicationsPanel from "./workforce/PublicationsPanel.vue";
+import SwapRequestsPanel from "./workforce/SwapRequestsPanel.vue";
 import TeamsPanel from "./workforce/TeamsPanel.vue";
 
-type Tab = "teams" | "employees" | "availability" | "publications" | "leaves";
+type Tab = "teams" | "employees" | "availability" | "publications" | "leaves" | "swaps";
 
 const store = useWorkforceStore();
 const route = useRoute();
@@ -101,6 +102,7 @@ const VALID_TABS: Tab[] = [
   "availability",
   "publications",
   "leaves",
+  "swaps",
 ];
 
 async function init(): Promise<void> {
@@ -167,6 +169,14 @@ onMounted(init);
       >
         请假
       </button>
+      <button
+        type="button"
+        class="btn"
+        :class="{ active: tab === 'swaps' }"
+        @click="tab = 'swaps'"
+      >
+        换班
+      </button>
     </div>
 
     <div v-if="tab !== 'teams' && teams.length" class="team-bar card">
@@ -201,6 +211,7 @@ onMounted(init);
     />
     <PublicationsPanel v-if="tab === 'publications'" :team-id="activeTeamId" />
     <LeaveRequestsPanel v-else-if="tab === 'leaves'" :team-id="activeTeamId" />
+    <SwapRequestsPanel v-else-if="tab === 'swaps'" :team-id="activeTeamId" />
   </section>
 </template>
 

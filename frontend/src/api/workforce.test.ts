@@ -1,20 +1,28 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  WorkforceApiError,
+  cancelSwapRequest,
   decideLeaveRequest,
+  decideSwapRequest,
+  decideSwapTarget,
   downloadPublicationCsv,
   getOperationsSummary,
   getPublication,
   getPublicationAnalytics,
   humanizeWorkforceError,
   listLeaveRequests,
+  listSwapRequests,
+  listTeammates,
   markNotificationRead,
   myCalendarUrl,
   myLeaveRequests,
+  mySwapRequests,
   resetCalendarToken,
   respondConfirmation,
   sendReminders,
   submitLeaveRequest,
+  submitSwapRequest,
 } from "./workforce";
 
 describe("respondConfirmation", () => {
@@ -303,6 +311,111 @@ describe("leave requests", () => {
       ),
     );
     await expect(myLeaveRequests()).rejects.toThrow("请假日期已过去，无法批准");
+  });
+});
+
+describe("swap requests", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function stub(payload: unknown, status = 200) {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify(payload), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("loads teammates with their shifts", async () => {
+    const fetchMock = stub({ publication_id: "pub_1", items: [] });
+    await listTeammates();
+    expect(fetchMock.mock.calls[0][0]).toBe("/workforce-api/me/teammates");
+  });
+
+  it("submits a swap request", async () => {
+    const fetchMock = stub({ id: "sw_1", status: "pending_target" }, 201);
+    await submitSwapRequest({
+      publication_id: "pub_1",
+      kind: "swap",
+      target_employee_id: "emp_2",
+      date: "2026-12-10",
+      shift_id: "morning",
+      target_date: "2026-12-12",
+      target_shift_id: "evening",
+      reason: "那天有事",
+    });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/workforce-api/me/swap-requests");
+    expect(JSON.parse(String(init?.body))).toEqual({
+      publication_id: "pub_1",
+      kind: "swap",
+      target_employee_id: "emp_2",
+      date: "2026-12-10",
+      shift_id: "morning",
+      target_date: "2026-12-12",
+      target_shift_id: "evening",
+      reason: "那天有事",
+    });
+  });
+
+  it("loads my requests and posts target/cancel/manager decisions", async () => {
+    const fetchMock = stub({ items: [] });
+    await mySwapRequests();
+    await decideSwapTarget("sw_1", "accept", "可以");
+    await cancelSwapRequest("sw_1");
+    await listSwapRequests("team_1", "pending_manager");
+    await decideSwapRequest("sw_1", "approve");
+
+    const urls = fetchMock.mock.calls.map((call) => call[0]);
+    expect(urls).toEqual([
+      "/workforce-api/me/swap-requests",
+      "/workforce-api/swap-requests/sw_1/target-decision",
+      "/workforce-api/me/swap-requests/sw_1/cancel",
+      "/workforce-api/swap-requests?team_id=team_1&status=pending_manager",
+      "/workforce-api/swap-requests/sw_1/decision",
+    ]);
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
+      action: "accept",
+      note: "可以",
+    });
+    expect(fetchMock.mock.calls[2][1]?.method).toBe("POST");
+  });
+
+  it("carries rule violations on the thrown error", async () => {
+    stub(
+      {
+        detail: {
+          code: "swap_rule_violation",
+          violations: [{ code: "skill_mismatch", message: "缺少技能：收银" }],
+        },
+      },
+      422,
+    );
+
+    await expect(
+      submitSwapRequest({
+        publication_id: "pub_1",
+        kind: "swap",
+        target_employee_id: "emp_2",
+        date: "2026-12-10",
+        shift_id: "morning",
+      }),
+    ).rejects.toMatchObject({
+      message: "换班不符合规则，请查看具体原因",
+      violations: [{ code: "skill_mismatch", message: "缺少技能：收银" }],
+    });
+
+    const error = await submitSwapRequest({
+      publication_id: "pub_1",
+      kind: "swap",
+      target_employee_id: "emp_2",
+      date: "2026-12-10",
+      shift_id: "morning",
+    }).catch((e) => e);
+    expect(error).toBeInstanceOf(WorkforceApiError);
   });
 });
 

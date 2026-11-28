@@ -217,15 +217,45 @@ async def list_teammates(session: SessionDep, identity: IdentityDep) -> dict:
             .order_by(Employee.employee_no)
         )
     ).all()
+    publication = await session.scalar(
+        select(Publication)
+        .where(
+            Publication.team_id == employee.team_id,
+            Publication.status == "published",
+        )
+        .order_by(Publication.published_at.desc(), Publication.version.desc())
+        .limit(1)
+    )
+    # Employees may pick a colleague's shift for a swap, so expose that colleague's
+    # shifts from the current publication (date/shift/time only, no cost or skills).
+    assignments_by_employee: dict[str, list[dict]] = defaultdict(list)
+    if publication is not None:
+        for row in (
+            await session.scalars(
+                select(Assignment)
+                .where(Assignment.publication_id == publication.id)
+                .order_by(Assignment.date, Assignment.start_time)
+            )
+        ).all():
+            assignments_by_employee[row.employee_id].append(
+                {
+                    "date": row.date.isoformat(),
+                    "shift_id": row.shift_id,
+                    "start_time": row.start_time,
+                    "end_time": row.end_time,
+                }
+            )
     return {
+        "publication_id": publication.id if publication is not None else None,
         "items": [
             {
                 "employee_id": row.id,
                 "employee_no": row.employee_no,
                 "display_name": row.display_name,
+                "assignments": assignments_by_employee.get(row.id, []),
             }
             for row in rows
-        ]
+        ],
     }
 
 
