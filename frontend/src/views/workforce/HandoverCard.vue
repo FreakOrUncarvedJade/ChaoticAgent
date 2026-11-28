@@ -74,6 +74,9 @@ async function onSave(): Promise<void> {
     <textarea v-model="freeText" rows="4" placeholder="今天发生了什么、有哪些待办与注意事项" />
     <p v-if="stale || teamChanged" class="stale">表单已修改，请重新生成后再保存。</p>
     <p v-if="store.handover?.degraded" class="degraded">AI 文案不可用，已使用固定模板。</p>
+    <p v-if="store.handover?.citations_valid === false" class="degraded">
+      部分引用未通过校验，已移除。
+    </p>
     <div v-if="store.handover" class="preview">
       <div>
         <h3>事实</h3>

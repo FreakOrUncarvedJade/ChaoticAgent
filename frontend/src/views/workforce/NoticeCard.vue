@@ -28,6 +28,7 @@ async function copy(): Promise<void> {
       {{ store.sceneLoading ? "生成中…" : "生成催确认文案" }}
     </button>
     <div v-if="store.notice" class="preview">
+      <p v-if="store.notice.degraded" class="degraded">AI 文案不可用，已展示固定模板。</p>
       <h3>{{ store.notice.title }}</h3>
       <p>{{ store.notice.body }}</p>
       <p class="muted">收件人：{{ store.notice.recipients.map((r) => r.display_name).join("、") || "无" }}</p>
@@ -46,5 +47,6 @@ async function copy(): Promise<void> {
 .preview p { margin: 0; }
 .preview button { align-self: flex-start; }
 .muted { color: var(--muted); }
+.degraded { color: #b45309; margin: 0; }
 .error { color: #b91c1c; }
 </style>

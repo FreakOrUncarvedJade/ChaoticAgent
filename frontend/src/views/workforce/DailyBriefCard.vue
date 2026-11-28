@@ -62,6 +62,9 @@ async function onSave(): Promise<void> {
     </div>
     <p v-if="stale || teamChanged" class="stale">表单已修改，请重新生成后再保存。</p>
     <p v-if="store.brief?.degraded" class="degraded">AI 文案不可用，已使用固定模板。</p>
+    <p v-if="store.brief?.citations_valid === false" class="degraded">
+      部分引用未通过校验，已移除。
+    </p>
     <div v-if="store.brief" class="grid">
       <div>
         <h3>事实</h3>

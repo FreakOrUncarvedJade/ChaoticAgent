@@ -9,6 +9,9 @@ MAX_HISTORY_MESSAGES = 20
 MAX_MESSAGE_CHARS = 2000
 MAX_REPLY_CHARS = 2000
 MAX_TOOL_BYTES = 8192
+# The LLM gateway rejects rendered input above 32000 chars; keep a margin for the
+# tool schema and team context so a long history never surfaces as a 502.
+MAX_PROMPT_CHARS = 28000
 _FALLBACK_REPLY = "请补充更多信息。"
 _CITATION = re.compile(r"\[([0-9a-f]{16})\]")
 
@@ -28,7 +31,48 @@ def _truncate_bytes(text: str, limit: int) -> str:
     return encoded[:limit].decode("utf-8", errors="ignore")
 
 
-async def run_turn(messages: list[dict], ctx: ToolContext, gateway) -> dict:
+def _fit_messages(messages: list[dict], budget: int) -> list[dict]:
+    """Return a copy of ``messages`` whose content fits ``budget`` chars.
+
+    Oldest history entries are dropped first; the last user message is never
+    dropped. Only when a message alone exceeds the budget is its content
+    truncated, so the caller's message state stays untouched.
+    """
+    outgoing = [dict(message) for message in messages]
+    last_user = max(
+        (index for index, message in enumerate(outgoing) if message.get("role") == "user"),
+        default=0,
+    )
+
+    def total() -> int:
+        return sum(len(str(message.get("content") or "")) for message in outgoing)
+
+    while total() > budget and last_user > 0:
+        del outgoing[0]
+        last_user -= 1
+    if total() > budget:
+        for index, message in enumerate(outgoing):
+            if total() <= budget:
+                break
+            if index == last_user and len(outgoing) > 1:
+                continue
+            content = str(message.get("content") or "")
+            excess = total() - budget
+            message["content"] = content[: max(len(content) - excess, 0)]
+    if total() > budget:
+        content = str(outgoing[last_user].get("content") or "")
+        outgoing[last_user]["content"] = content[:budget]
+    return outgoing
+
+
+async def run_turn(
+    messages: list[dict],
+    ctx: ToolContext,
+    gateway,
+    *,
+    team_id: str = "",
+    team_name: str = "",
+) -> dict:
     history = [
         {
             "role": message["role"],
@@ -36,6 +80,7 @@ async def run_turn(messages: list[dict], ctx: ToolContext, gateway) -> dict:
         }
         for message in messages[-MAX_HISTORY_MESSAGES:]
     ]
+    team_context = {"team_id": team_id, "team_name": team_name}
     traces: list[dict] = []
     reply = _FALLBACK_REPLY
     last_model = ""
@@ -45,9 +90,9 @@ async def run_turn(messages: list[dict], ctx: ToolContext, gateway) -> dict:
         response = await gateway.complete(
             "supervisor_turn",
             {
-                "messages": history,
+                "messages": _fit_messages(history, MAX_PROMPT_CHARS),
                 "tools": TOOL_DEFINITIONS,
-                "team_context": {"team_id": "", "team_name": ""},
+                "team_context": team_context,
             },
         )
         last_model = response.get("model", "")

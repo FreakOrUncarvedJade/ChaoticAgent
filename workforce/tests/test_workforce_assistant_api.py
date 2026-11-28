@@ -24,9 +24,11 @@ class RecordingGateway(FakeGateway):
     def __init__(self, session):
         self.session = session
         self.in_transactions: list[bool] = []
+        self.data = []
 
     async def complete(self, purpose, data):
         self.in_transactions.append(self.session.in_transaction())
+        self.data.append(data)
         return await super().complete(purpose, data)
 
 
@@ -56,7 +58,7 @@ async def _seed(session):
     await session.commit()
 
 
-async def test_chat_returns_reply_and_audit(client, session):
+async def test_chat_returns_reply_and_audit(client, session, gateway):
     await _seed(session)
     resp = await client.post(
         "/workforce/api/assistant/chat",
@@ -64,6 +66,7 @@ async def test_chat_returns_reply_and_audit(client, session):
     )
     assert resp.status_code == 200
     assert resp.json()["reply"]
+    assert gateway.data[0]["team_context"] == {"team_id": "t1", "team_name": "A店"}
     audits = (await session.scalars(select(AuditLog))).all()
     rows = [row for row in audits if row.action == "assistant.turn"]
     assert len(rows) == 1

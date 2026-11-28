@@ -25,6 +25,12 @@ async def collect_facts(
     session: AsyncSession, identity: Identity, team_id: str
 ) -> dict:
     summary = await _ops_summary(session, identity)
+    # ``_ops_summary`` covers every managed team; a per-team scene must not leak
+    # another store's numbers into this brief/handover.
+    ops = dict(summary.data)
+    items = ops.get("items")
+    if isinstance(items, list):
+        ops["items"] = [item for item in items if item.get("team_id") == team_id]
     publication = await _latest_publication(session, team_id)
     pending: list[dict] = []
     if publication is not None:
@@ -40,7 +46,7 @@ async def collect_facts(
             {"employee_id": row.employee_id, "status": row.status} for row in rows
         ]
     return {
-        "ops": summary.data,
+        "ops": ops,
         "publication_id": publication.id if publication else None,
         "pending": pending,
     }

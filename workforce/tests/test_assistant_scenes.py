@@ -94,6 +94,21 @@ async def test_brief_returns_facts_and_narrative(client, session, monkeypatch):
     assert payload["narrative"]["title"] == "2026-11-28 今日简报"
 
 
+async def test_brief_facts_only_contain_the_requested_team(client, session):
+    session.add(Team(id="t1", name="A店"))
+    session.add(Team(id="t2", name="B店"))
+    session.add(TeamManager(team_id="t1", user_id="u1"))
+    session.add(TeamManager(team_id="t2", user_id="u1"))
+    await session.commit()
+
+    resp = await client.post(
+        "/workforce/api/assistant/brief", json={"team_id": "t1", "date": "2026-11-28"}
+    )
+    assert resp.status_code == 200
+    teams = [item["team_id"] for item in resp.json()["facts"]["ops"]["items"]]
+    assert teams == ["t1"]
+
+
 async def test_handover_draft_returns_sections(client, session):
     await _seed(session)
     resp = await client.post(

@@ -32,19 +32,21 @@ function team(id = "t1", name = "客服一组"): Team {
   };
 }
 
-function briefResponse(degraded = false): BriefResponse {
+function briefResponse(degraded = false, citationsValid = true): BriefResponse {
   return {
     facts: { pending: 2 },
     narrative: { title: "今日简报", summary: "摘要", highlights: [], risks: [], actions: [], citation_ids: [] },
     degraded,
+    citations_valid: citationsValid,
   };
 }
 
-function handoverResponse(): HandoverResponse {
+function handoverResponse(citationsValid = true): HandoverResponse {
   return {
     content: { summary: "交接摘要", key_events: [], pending_items: [], next_shift_notes: [], checklist: [] },
     facts: {},
     degraded: false,
+    citations_valid: citationsValid,
   };
 }
 
@@ -163,5 +165,20 @@ describe("SupervisorAssistantPage", () => {
     await flushPromises();
     expect(wrapper.find(".brief-card .degraded").exists()).toBe(true);
     expect(wrapper.find(".chat .degraded").exists()).toBe(false);
+  });
+
+  it("warns when generated citations fail validation", async () => {
+    vi.mocked(api.listTeams).mockResolvedValueOnce({ items: [team()] });
+    vi.mocked(api.assistantBrief).mockResolvedValueOnce(briefResponse(false, false));
+    vi.mocked(api.assistantHandover).mockResolvedValueOnce(handoverResponse(false));
+    const wrapper = await mountPage();
+    await tabButton(wrapper, "每日简报").trigger("click");
+    await cardButton(wrapper, ".brief-card", "生成简报").trigger("click");
+    await flushPromises();
+    await tabButton(wrapper, "交接班").trigger("click");
+    await cardButton(wrapper, ".handover-card", "生成草稿").trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".brief-card").text()).toContain("部分引用未通过校验，已移除。");
+    expect(wrapper.find(".handover-card").text()).toContain("部分引用未通过校验，已移除。");
   });
 });

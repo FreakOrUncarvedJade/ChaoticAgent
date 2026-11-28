@@ -14,6 +14,7 @@ from workforce.audit import record_audit
 from workforce.auth import Identity, get_identity, require_team_manager
 from workforce.config import get_workforce_settings
 from workforce.db import get_session
+from workforce.models import Team
 
 router = APIRouter(prefix="/workforce/api/assistant", tags=["workforce-assistant"])
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
@@ -63,11 +64,19 @@ class ChatIn(BaseModel):
 async def chat(body: ChatIn, session: SessionDep, identity: IdentityDep) -> dict:
     _check_rate_limit(identity.user_id)
     await require_team_manager(session, identity, body.team_id)
+    team = await session.get(Team, body.team_id)
+    team_name = (team.name if team is not None else "") or ""
     # The manager lookup autobegins a read transaction; close it before the LLM turn
     # so the connection is not held "idle in transaction" across gateway calls.
     await session.commit()
     ctx = ToolContext(session=session, identity=identity, kb=build_kb())
-    result = await run_turn([message.model_dump() for message in body.messages], ctx, build_gateway())
+    result = await run_turn(
+        [message.model_dump() for message in body.messages],
+        ctx,
+        build_gateway(),
+        team_id=body.team_id,
+        team_name=team_name,
+    )
     record_audit(
         session,
         actor_user_id=identity.user_id,

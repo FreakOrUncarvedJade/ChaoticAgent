@@ -8,9 +8,11 @@ class FakeGateway:
     def __init__(self, outputs):
         self.outputs = list(outputs)
         self.calls = []
+        self.data = []
 
     async def complete(self, purpose, data):
         self.calls.append(purpose)
+        self.data.append(data)
         return {
             "output": self.outputs.pop(0),
             "model": "mock",
@@ -104,6 +106,34 @@ async def test_citations_are_validated(session):
     result = await run_turn([{"role": "user", "content": "客诉怎么处理？"}], ctx, gateway)
     assert result["citations_valid"] is False
     assert [item["chunk_id"] for item in result["citations"]] == [chunk]
+
+
+async def test_turn_passes_selected_team_context(session):
+    gateway = FakeGateway([{"say": "好的", "tool_call": None}])
+    ctx = ToolContext(session=session, identity=Identity("u1", "E1", False), kb=None)
+    await run_turn(
+        [{"role": "user", "content": "今天谁值班？"}],
+        ctx,
+        gateway,
+        team_id="t1",
+        team_name="A店",
+    )
+    assert gateway.data[0]["team_context"] == {"team_id": "t1", "team_name": "A店"}
+
+
+async def test_prompt_budget_drops_oldest_and_keeps_last_user_message(session):
+    gateway = FakeGateway([{"say": "好的", "tool_call": None}])
+    ctx = ToolContext(session=session, identity=Identity("u1", "E1", False), kb=None)
+    messages = [
+        {"role": "user" if index % 2 == 0 else "assistant", "content": "x" * 1900}
+        for index in range(20)
+    ]
+    messages[-1] = {"role": "user", "content": "最新问题" + "x" * (1900 - len("最新问题"))}
+    await run_turn(messages, ctx, gateway)
+    outgoing = gateway.data[0]["messages"]
+    assert sum(len(message["content"]) for message in outgoing) <= 28000
+    assert outgoing[-1] == messages[-1]
+    assert len(outgoing) < len(messages)
 
 
 async def test_result_contract_and_blank_reply_fallback(session):

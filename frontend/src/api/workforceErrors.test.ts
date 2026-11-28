@@ -43,6 +43,45 @@ describe("humanizeWorkforceError", () => {
     );
   });
 
+  it("maps assistant failure codes surfaced by SsaError envelopes", () => {
+    expect(humanizeWorkforceError({ code: "assistant_upstream_error", message: "x" })).toBe(
+      "AI 服务暂时不可用，请稍后重试",
+    );
+    expect(humanizeWorkforceError({ code: "kb_not_configured", message: "x" })).toBe(
+      "知识库未配置，请联系管理员",
+    );
+    expect(humanizeWorkforceError({ code: "kb_upstream_error", message: "x" })).toBe(
+      "知识库服务暂时不可用，请稍后重试",
+    );
+    expect(humanizeWorkforceError({ code: "assistant_rate_limited", message: "x" })).toBe(
+      "操作过于频繁，请稍后再试",
+    );
+    expect(humanizeWorkforceError({ code: "ssa_error", message: "服务内部错误" })).toBe(
+      "服务内部错误",
+    );
+  });
+
+  it("reads a top-level SsaError body without a detail wrapper", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              code: "assistant_upstream_error",
+              message: "AI 助手暂时不可用，请稍后重试",
+              details: {},
+            }),
+            { status: 502, headers: { "Content-Type": "application/json" } },
+          ),
+      ),
+    );
+
+    await expect(createTeam({ name: "A 店" })).rejects.toThrow(
+      "AI 服务暂时不可用，请稍后重试",
+    );
+  });
+
   it("falls back for unknown or missing detail", () => {
     expect(humanizeWorkforceError("unknown_code")).toBe("操作失败，请稍后重试");
     expect(humanizeWorkforceError(undefined)).toBe("操作失败，请稍后重试");

@@ -43,6 +43,7 @@ function briefOf(title: string): BriefResponse {
     facts: {},
     narrative: { title, summary: "", highlights: [], risks: [], actions: [], citation_ids: [] },
     degraded: false,
+    citations_valid: true,
   };
 }
 

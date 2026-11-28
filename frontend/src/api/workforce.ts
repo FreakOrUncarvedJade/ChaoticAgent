@@ -48,6 +48,10 @@ const WORKFORCE_ERROR_MESSAGES: Record<string, string> = {
   swap_conflict: "有人同时处理了该换班，请刷新",
   not_eligible: "该员工不符合补位条件",
   gap_filled: "缺口已被补上，请刷新",
+  assistant_upstream_error: "AI 服务暂时不可用，请稍后重试",
+  kb_upstream_error: "知识库服务暂时不可用，请稍后重试",
+  kb_not_configured: "知识库未配置，请联系管理员",
+  assistant_rate_limited: "操作过于频繁，请稍后再试",
 };
 
 const WORKFORCE_VALIDATION_MESSAGE = "输入有误，请检查表单";
@@ -59,9 +63,12 @@ export function humanizeWorkforceError(detail: unknown): string {
   }
   if (Array.isArray(detail)) return WORKFORCE_VALIDATION_MESSAGE;
   if (detail && typeof detail === "object") {
-    const code = (detail as { code?: unknown }).code;
+    const { code, message } = detail as { code?: unknown; message?: unknown };
     if (typeof code === "string") {
-      return WORKFORCE_ERROR_MESSAGES[code] ?? WORKFORCE_FALLBACK_MESSAGE;
+      return (
+        WORKFORCE_ERROR_MESSAGES[code] ??
+        (typeof message === "string" && message.trim() ? message : WORKFORCE_FALLBACK_MESSAGE)
+      );
     }
   }
   return WORKFORCE_FALLBACK_MESSAGE;
@@ -89,10 +96,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!resp.ok) {
     if (resp.status === 401) notifyUnauthorized();
     const body = await resp.json().catch(() => null);
+    // FastAPI HTTPException wraps the code in ``detail``; SsaError returns
+    // ``{code, message, details}`` at the top level. Accept both shapes.
+    const detail = body?.detail ?? body;
     throw new WorkforceApiError(
       resp.status,
-      humanizeWorkforceError(body?.detail),
-      detailViolations(body?.detail),
+      humanizeWorkforceError(detail),
+      detailViolations(detail),
     );
   }
   if (resp.status === 204) return undefined as T;
@@ -314,7 +324,7 @@ export async function downloadPublicationCsv(publicationId: string): Promise<Blo
   if (!resp.ok) {
     if (resp.status === 401) notifyUnauthorized();
     const body = await resp.json().catch(() => null);
-    throw new WorkforceApiError(resp.status, humanizeWorkforceError(body?.detail));
+    throw new WorkforceApiError(resp.status, humanizeWorkforceError(body?.detail ?? body));
   }
   return resp.blob();
 }
@@ -680,6 +690,7 @@ export interface BriefResponse {
   facts: Record<string, unknown>;
   narrative: DailyBriefNarrative;
   degraded: boolean;
+  citations_valid: boolean;
 }
 
 export interface HandoverNote {
@@ -694,12 +705,15 @@ export interface HandoverResponse {
   content: HandoverNote;
   facts: Record<string, unknown>;
   degraded?: boolean;
+  citations_valid: boolean;
 }
 
 export interface NoticeResponse {
   title: string;
   body: string;
   recipients: { employee_id: string; display_name: string }[];
+  degraded: boolean;
+  citations_valid: boolean;
 }
 
 export interface ShiftNote {
