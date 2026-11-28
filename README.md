@@ -152,7 +152,7 @@ Set-Location frontend; npm run test:unit; npm run build; npx vue-tsc --noEmit; S
    ```powershell
    .venv\Scripts\python -m uvicorn kb_service.main:app --host 0.0.0.0 --port 8006
    ```
-   或用容器：`docker compose up -d --build kb`（镜像 `ssa-kb:local`，容器名 `ssa-kb`，索引落在命名卷 `ssa_kb_index`）。
+   或用容器：`docker compose up -d --build kb`（镜像 `ssa-kb:local`，容器名 `ssa-kb`，索引落在命名卷 `ssa_kb_index`；同样要求两个模型目录已在仓库根，见「Docker Compose」的前置步骤）。
 2. **启动 workforce 并指向知识库**：在 `.env` 中设置 `SSA_KB_URL=http://localhost:8006`（容器内为 `http://kb:8006`），再启动 workforce：
    ```powershell
    .venv\Scripts\python -m uvicorn workforce.main:app --host 0.0.0.0 --port 8005
@@ -160,7 +160,7 @@ Set-Location frontend; npm run test:unit; npm run build; npx vue-tsc --noEmit; S
    `SSA_KB_URL` 缺失或为空时，知识库工具 `search_sop` 会明确返回 `kb_not_configured`（不是静默无结果）；kb_service 与 workforce 必须共用同一个 `SSA_SERVICE_TOKEN`，否则调用返回 503 / 401。
 3. **访问页面**：浏览器打开 `/workforce/assistant`（vite dev 为 `http://localhost:8080/workforce/assistant`，compose 为同一 8080 入口），选择团队后即可提问或生成场景文案。
 
-**模型目录**：`BAAI--bge-small-zh-v1.5/`（嵌入）与 `bge-reranker-v2-m3/`（重排）位于仓库根目录，体积大且已在 `.gitignore` 中忽略，不随仓库分发，需自行放置；`kb_index/` 同样是本地产物，不入库。模型缺失时 kb_service 退化为纯 BM25 检索，`semantic_available` / `rerank_available` 显式返回 `false`；容器内 `SSA_KB_REQUIRE_MODELS=1`，模型缺失会直接启动失败而不是悄悄降级。
+**模型目录**：`BAAI--bge-small-zh-v1.5/`（嵌入）与 `bge-reranker-v2-m3/`（重排）位于仓库根目录，体积大且已在 `.gitignore` 中忽略，不随仓库分发，需自行放置；`kb_index/` 同样是本地产物，不入库。目录完全缺失时 kb_service 退化为纯 BM25 检索，`semantic_available` / `rerank_available` 显式返回 `false`；容器内 `SSA_KB_REQUIRE_MODELS=1`，模型缺失会直接启动失败而不是悄悄降级。注意「目录存在但为空」（compose 会为缺失的 bind mount 自动建空目录）也会通过目录检查，但模型加载会失败，表现为 `ssa-kb` 反复重启并打印模型加载错误——必须放入真实的模型文件。
 
 **SOP 语料**：把 Markdown 文件放进 `docs/sop/`（`docs/sop/**/*.md` 递归读取）。按 `#` / `##` / `###` 标题分节，标题层级会拼成面包屑（如「投诉处理 / 升级时限」）作为引用出处展示；单节超过 400 字按段落切分并重叠 50 字，每块前缀「【文档标题·小节】」。修改语料后重启 kb_service 会自动按语料哈希重建索引，也可调用 `POST /internal/kb/reindex` 手动重建。语料为空时检索返回空命中（`corpus_version=empty`），助手会明确说明没有找到相关制度，而不是用模型常识作答。
 
@@ -169,13 +169,17 @@ Set-Location frontend; npm run test:unit; npm run build; npx vue-tsc --noEmit; S
 10 个容器：主库 PostgreSQL（`ssa-postgres`，宿主端口 `55432`）+ workforce 库 PostgreSQL（`ssa-workforce-db`，宿主端口 `55433`）+ 6 个后端 + 知识库 `kb`（`ssa-kb`，宿主端口 `8006`）+ 前端 nginx（`8080`，`/api/` 反代编排服务、`/workforce-api/` 反代员工服务）。两种运行形态等价，可按需选择。
 
 ```powershell
+# 0) 前置：把两个模型目录放到仓库根（体积大、不入库，需自行准备）
+#    BAAI--bge-small-zh-v1.5/ 与 bge-reranker-v2-m3/
+#    缺失时 compose 会自动创建空目录，kb 加载模型失败并反复重启（见下方说明）
+
 # 1) 准备环境变量：真实 Key 只写在 .env（已被忽略），不进入镜像
 Copy-Item .env.docker.example .env   # 若已有本地 .env 可跳过；默认 SSA_LLM_PROVIDER=mock
 
 # 2) 构建并启动
 docker compose up -d --build
 
-# 3) 查看状态 / 健康（期望 10 个容器全部 healthy）
+# 3) 查看状态 / 健康（期望 10 个容器 healthy；ssa-kb 要求 SSA_SERVICE_TOKEN 非空）
 docker compose ps
 curl http://localhost:8000/healthz
 curl http://localhost:8005/healthz
@@ -190,7 +194,8 @@ docker compose down -v
 - 后端镜像只有一个（`ssa-backend:local`），6 个服务通过 `command` 指定入口（workforce 入口为 `workforce.main:app`）；知识库使用独立镜像 `ssa-kb:local`（内置 `[rag]` 依赖，模型目录只读挂载）；前端为 `node:20-alpine` 构建 + `nginx:alpine` 托管。
 - 服务间用容器名互连（`SSA_*_URL=http://<service>:<port>`），主库 DSN 指向 `postgres:5432`，workforce 库 DSN 指向 `workforce-db:5432`。
 - workforce 容器显式设置 `SSA_WORKFORCE_DATABASE_URL`，并通过 `SSA_SERVICE_TOKEN` 与 orchestrator 互调；两库各自持久化到独立数据卷（`ssa_pgdata` / `ssa_workforce_pgdata`）。
-- `SSA_SERVICE_TOKEN` 为空时容器仍会 healthy，但 workforce 内部接口（`/internal/snapshot`、`/internal/publications`）与「开通账号」会返回 503；改完 `.env` 后需 `docker compose up -d` 重建 workforce / orchestrator 才会生效。
+- **kb 需要两个模型目录**：`BAAI--bge-small-zh-v1.5/` 与 `bge-reranker-v2-m3/` 作为只读 bind mount 挂到容器内，且 `SSA_KB_REQUIRE_MODELS=1`。新克隆的仓库里这两个目录不存在，空目录会被 Docker 自动创建——`is_dir()` 检查能通过，但随后 `SentenceTransformer` / `CrossEncoder` 加载失败，`ssa-kb` 在 `restart: unless-stopped` 下反复重启并刷出难懂的模型加载错误。请先把两个模型目录复制到仓库根再 `docker compose up -d --build`。
+- **kb 的 /healthz 需要 `SSA_SERVICE_TOKEN`**：`ssa-kb` 的探活请求带 `X-SSA-Service-Token`，令牌为空时 `/healthz` 返回 503 `service_token_not_configured`，因此 `ssa-kb` 会显示 unhealthy（这是按设计 fail-loud）。其余容器在令牌为空时仍会 healthy，只是 workforce 内部接口（`/internal/snapshot`、`/internal/publications`）与「开通账号」返回 503；填好非空的 `SSA_SERVICE_TOKEN` 并 `docker compose up -d` 重建 kb / workforce / orchestrator 后恢复 healthy。
 - 国内网络构建慢时可换 PyPI 镜像：`docker compose build --build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple`。
 - 表结构沿用 `init_db` + `create_all` 自动创建，无迁移脚本。
 
