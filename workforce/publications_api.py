@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.errors import ConflictError, ValidationError
 from common.ids import new_id
-from workforce import analytics
+from workforce import analytics, revisions
 from workforce.audit import record_audit
 from workforce.auth import Identity, get_identity, require_team_manager
 from workforce.db import get_session
@@ -281,11 +281,10 @@ async def publish(body: PublishIn, session: SessionDep, response: Response) -> d
         for employee_id in sorted(new_assignments):
             employee = employees_by_id[employee_id]
             # 未受影响（班次集合不变）且上一版本已确认的员工继承确认；其余重置为 pending。
-            inherited = (
-                previous is not None
-                and previous_confirmations.get(employee.id) == "confirmed"
-                and sorted(new_assignments.get(employee.id, []))
-                == sorted(previous_assignments.get(employee.id, []))
+            inherited = revisions.inherits_confirmation(
+                previous_confirmations.get(employee.id) if previous is not None else None,
+                previous_assignments.get(employee.id, []),
+                new_assignments.get(employee.id, []),
             )
             session.add(
                 Confirmation(

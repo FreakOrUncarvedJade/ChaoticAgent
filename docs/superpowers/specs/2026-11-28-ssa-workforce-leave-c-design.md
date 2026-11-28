@@ -175,7 +175,7 @@ pending ──reject───> rejected
 
 **多期情况**：请假区间跨多个已发布周期时逐个周期派生新版本，每个周期一次，互不影响。
 
-**确认继承复用**：把 `publications_api.py` 内联的继承判定抽成纯函数 `inherits_confirmation(previous_status, previous_set, new_set, employee_id)`，发布与请假派生共用（单一事实源），行为不变，由现有发布测试守护。
+**确认继承复用**：把 `publications_api.py` 内联的继承判定抽成纯函数 `inherits_confirmation(previous_status, previous_assignments, new_assignments)`，发布与请假派生共用（单一事实源），行为不变，由现有发布测试守护。
 
 ## 7. 前端
 
@@ -232,6 +232,7 @@ pending ──reject───> rejected
 11. availability 出现在 `/internal/snapshot` 的 `unavailable` 中（未来周期）。
 12. 多期：请假区间跨两个已发布周期 → 两个新版本、两次审计。
 13. `inherits_confirmation` 纯函数：班次未变 + 已确认 → True；班次改动 / 未确认 → False（发布流程回归由既有用例守护）。
+14. 审批并发冲突（同一请求被重复处理导致 `IntegrityError`）→ 409 `leave_decision_conflict`。
 
 前端：
 

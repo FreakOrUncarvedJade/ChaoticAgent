@@ -12,6 +12,7 @@ from workforce.main import app
 from workforce.models import (
     Assignment,
     AuditLog,
+    Availability,
     Confirmation,
     Employee,
     LeaveRequest,
@@ -341,3 +342,266 @@ async def test_summary_counts_pending_leaves(client, session):
     assert t1["pending_leaves"] == 1
     t2 = next(item for item in body["items"] if item["team_id"] == "t2")
     assert t2["pending_leaves"] == 0
+
+
+async def _submitted(client, as_identity, offset: int = 8, days: int = 1) -> dict:
+    as_identity(Identity("u1", "E1", False))
+    resp = await client.post(
+        "/workforce/api/me/leave-requests", json=_leave_body(offset=offset, days=days)
+    )
+    assert resp.status_code == 201
+    return resp.json()
+
+
+async def _approve(client, as_identity, request_id: str, note: str = ""):
+    as_identity(Identity("u_mgr", "mgr", False))
+    return await client.post(
+        f"/workforce/api/leave-requests/{request_id}/decision",
+        json={"action": "approve", "note": note},
+    )
+
+
+async def test_approve_without_impact_only_writes_availability(
+    client, session, as_identity
+):
+    await _seed(session)
+    submitted = await _submitted(client, as_identity, offset=10)
+
+    resp = await _approve(client, as_identity, submitted["id"])
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "approved"
+    assert body["revisions"] == []
+    availability = await session.get(Availability, body["availability_id"])
+    assert availability is not None
+    assert availability.kind == "unavailable"
+    assert availability.start_date == _today() + timedelta(days=10)
+    publications = (await session.scalars(select(Publication))).all()
+    assert len(publications) == 1
+    assert publications[0].status == "published"
+
+    notes = (
+        await session.scalars(
+            select(Notification).where(Notification.title == "请假已批准")
+        )
+    ).all()
+    assert [note.user_id for note in notes] == ["u1"]
+    audits = (await session.scalars(select(AuditLog))).all()
+    assert [row.action for row in audits] == ["leave.submit", "leave.approve"]
+
+
+async def test_approve_with_impact_creates_new_version(client, session, as_identity):
+    await _seed(session)
+    submitted = await _submitted(client, as_identity, offset=8)
+
+    resp = await _approve(client, as_identity, submitted["id"])
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body["revisions"]) == 1
+    revision = body["revisions"][0]
+    assert revision["version"] == 3
+    assert revision["removed_assignments"] == 1
+
+    old = await session.get(Publication, "pub1")
+    assert old.status == "superseded"
+    new = await session.get(Publication, revision["publication_id"])
+    assert new.status == "published"
+    assert new.version == 3
+    assert new.period_start == old.period_start
+    assert new.published_by == "u_mgr"
+
+    remaining = (
+        await session.scalars(
+            select(Assignment).where(Assignment.publication_id == new.id)
+        )
+    ).all()
+    assert [row.employee_id for row in remaining] == ["e2"]
+    assert new.payload["solution"]["assignments"] == []
+
+    confirmations = {
+        row.employee_id: row.status
+        for row in (
+            await session.scalars(
+                select(Confirmation).where(Confirmation.publication_id == new.id)
+            )
+        ).all()
+    }
+    assert "e1" not in confirmations
+    assert confirmations["e2"] == "confirmed"
+
+    titles = (await session.scalars(select(Notification.title))).all()
+    assert titles.count("班表已更新") == 0
+    assert titles.count("请假已批准") == 1
+    assert titles.count("新的请假申请") == 1
+
+    audit_actions = (await session.scalars(select(AuditLog.action))).all()
+    assert audit_actions == [
+        "leave.submit",
+        "publication.leave_revision",
+        "leave.approve",
+    ]
+
+    as_identity(Identity("u1", "E1", False))
+    schedule = (await client.get("/workforce/api/me/schedule")).json()
+    assert schedule["publication"]["version"] == 3
+    assert schedule["assignments"] == []
+
+
+async def test_approve_twice_is_409(client, session, as_identity):
+    await _seed(session)
+    submitted = await _submitted(client, as_identity, offset=10)
+    await _approve(client, as_identity, submitted["id"])
+
+    again = await _approve(client, as_identity, submitted["id"])
+
+    assert again.status_code == 409
+    assert again.json()["detail"] == "leave_already_decided"
+
+
+async def test_approve_expired_request_is_409(client, session, as_identity):
+    await _seed(session)
+    session.add(
+        LeaveRequest(
+            id="lv_expired",
+            employee_id="e1",
+            team_id="t1",
+            start_date=_today() - timedelta(days=2),
+            end_date=_today() - timedelta(days=1),
+            reason="过期申请",
+            status="pending",
+        )
+    )
+    await session.commit()
+
+    resp = await _approve(client, as_identity, "lv_expired")
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "leave_expired"
+
+
+async def test_reject_requires_note_and_keeps_schedule(client, session, as_identity):
+    await _seed(session)
+    submitted = await _submitted(client, as_identity, offset=8)
+
+    as_identity(Identity("u_mgr", "mgr", False))
+    missing = await client.post(
+        f"/workforce/api/leave-requests/{submitted['id']}/decision",
+        json={"action": "reject", "note": ""},
+    )
+    assert missing.status_code == 422
+    assert missing.json()["detail"] == "decision_note_required"
+
+    resp = await client.post(
+        f"/workforce/api/leave-requests/{submitted['id']}/decision",
+        json={"action": "reject", "note": "人手不足"},
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "rejected"
+    assert (await session.get(Publication, "pub1")).status == "published"
+    assert (await session.scalars(select(Availability))).all() == []
+    notes = (
+        await session.scalars(
+            select(Notification).where(Notification.title == "请假未通过")
+        )
+    ).all()
+    assert [note.user_id for note in notes] == ["u1"]
+    audits = (await session.scalars(select(AuditLog.action))).all()
+    assert audits == ["leave.submit", "leave.reject"]
+
+
+async def test_cross_team_decision_is_404(client, session, as_identity):
+    await _seed(session)
+    session.add(
+        Employee(id="e3", user_id="u3", team_id="t2", employee_no="E3", display_name="王五")
+    )
+    session.add(
+        LeaveRequest(
+            id="lv_t2",
+            employee_id="e3",
+            team_id="t2",
+            start_date=_today() + timedelta(days=8),
+            end_date=_today() + timedelta(days=8),
+            reason="别队申请",
+            status="pending",
+        )
+    )
+    await session.commit()
+
+    resp = await _approve(client, as_identity, "lv_t2")
+
+    assert resp.status_code == 404
+    assert (await session.get(LeaveRequest, "lv_t2")).status == "pending"
+
+
+async def test_approved_leave_appears_in_snapshot(client, session, as_identity, monkeypatch):
+    from workforce import internal_api
+
+    monkeypatch.setattr(internal_api.get_workforce_settings(), "service_token", "test-token")
+    await _seed(session)
+    submitted = await _submitted(client, as_identity, offset=10)
+    await _approve(client, as_identity, submitted["id"])
+
+    resp = await client.get(
+        "/internal/snapshot",
+        params={"team_id": "t1", "start": (_today() + timedelta(days=9)).isoformat(), "days": 5},
+        headers={"X-SSA-Service-Token": "test-token"},
+    )
+
+    assert resp.status_code == 200
+    e1 = next(item for item in resp.json()["employees"] if item["id"] == "e1")
+    assert (_today() + timedelta(days=10)).isoformat() in e1["unavailable"]
+
+
+async def test_leave_spanning_two_periods_revises_both(client, session, as_identity):
+    await _seed(session)
+    second_start = _today() + timedelta(days=14)
+    session.add(
+        Publication(
+            id="pub2",
+            team_id="t1",
+            session_id="s2",
+            version=1,
+            period_start=second_start,
+            days=7,
+            status="published",
+            payload=_payload(),
+            result_hash="h2",
+        )
+    )
+    session.add(
+        Assignment(
+            id="b1",
+            publication_id="pub2",
+            employee_id="e1",
+            date=second_start + timedelta(days=1),
+            shift_id="morning",
+            start_time="09:00",
+            end_time="17:00",
+        )
+    )
+    await session.commit()
+
+    submitted = await _submitted(client, as_identity, offset=8, days=8)
+
+    resp = await _approve(client, as_identity, submitted["id"])
+
+    assert resp.status_code == 200
+    revisions = resp.json()["revisions"]
+    assert len(revisions) == 2
+    assert {item["version"] for item in revisions} == {3, 2}
+    assert [item["removed_assignments"] for item in revisions] == [1, 1]
+    audit_actions = (await session.scalars(select(AuditLog.action))).all()
+    assert audit_actions.count("publication.leave_revision") == 2
+
+
+def test_inherits_confirmation_rules():
+    from workforce.revisions import inherits_confirmation
+
+    unchanged = [("2026-12-08", "morning")]
+    assert inherits_confirmation("confirmed", unchanged, list(unchanged)) is True
+    assert inherits_confirmation("confirmed", unchanged, [("2026-12-09", "morning")]) is False
+    assert inherits_confirmation("pending", unchanged, list(unchanged)) is False
+    assert inherits_confirmation(None, [], []) is False
