@@ -173,6 +173,20 @@ describe("supervisorAssistant store", () => {
     expect(store.notes.map((note) => note.id)).toEqual(["old"]);
   });
 
+  it("keeps the chat degraded flag independent from brief generation", async () => {
+    const store = useSupervisorAssistantStore();
+    store.degraded = true;
+    vi.mocked(api.assistantBrief).mockResolvedValueOnce(briefOf("normal"));
+    await store.loadBrief("t1", "2026-11-28");
+    expect(store.degraded).toBe(true);
+
+    store.degraded = false;
+    vi.mocked(api.assistantBrief).mockResolvedValueOnce({ ...briefOf("degraded"), degraded: true });
+    await store.loadBrief("t1", "2026-11-29");
+    expect(store.brief?.degraded).toBe(true);
+    expect(store.degraded).toBe(false);
+  });
+
   it("clears stale citations before the next reply arrives", async () => {
     const pending = deferred<AssistantChatResponse>();
     vi.mocked(api.assistantChat).mockReturnValueOnce(pending.promise);

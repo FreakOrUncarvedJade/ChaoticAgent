@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount, type DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, createRouter } from "vue-router";
@@ -10,24 +10,131 @@ vi.mock("../../api/workforce", async (importOriginal) => {
     ...actual,
     listTeams: vi.fn(async () => ({ items: [] })),
     assistantChat: vi.fn(async () => ({ reply: "ok", tool_calls: [], citations: [], citations_valid: true, model: "m", prompt_version: "v", degraded: false })),
+    assistantBrief: vi.fn(),
+    assistantHandover: vi.fn(),
   };
 });
 
+import * as api from "../../api/workforce";
+import type { BriefResponse, HandoverResponse, Team } from "../../api/workforce";
 import SupervisorAssistantPage from "./SupervisorAssistantPage.vue";
 
+function team(): Team {
+  return {
+    id: "t1",
+    name: "客服一组",
+    description: "",
+    timezone: "Asia/Shanghai",
+    active: true,
+    managers: [],
+    employee_count: 8,
+  };
+}
+
+function briefResponse(degraded = false): BriefResponse {
+  return {
+    facts: { pending: 2 },
+    narrative: { title: "今日简报", summary: "摘要", highlights: [], risks: [], actions: [], citation_ids: [] },
+    degraded,
+  };
+}
+
+function handoverResponse(): HandoverResponse {
+  return {
+    content: { summary: "交接摘要", key_events: [], pending_items: [], next_shift_notes: [], checklist: [] },
+    facts: {},
+    degraded: false,
+  };
+}
+
+async function mountPage(): Promise<VueWrapper> {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: "/workforce/assistant", component: SupervisorAssistantPage }],
+  });
+  await router.push("/workforce/assistant");
+  const wrapper = mount(SupervisorAssistantPage, { global: { plugins: [router] } });
+  await flushPromises();
+  return wrapper;
+}
+
+function tabButton(wrapper: VueWrapper, label: string): DOMWrapper<Element> {
+  const button = wrapper.findAll(".tabs button").find((item) => item.text() === label);
+  if (!button) throw new Error(`tab not found: ${label}`);
+  return button as DOMWrapper<Element>;
+}
+
+function cardButton(wrapper: VueWrapper, card: string, label: string): DOMWrapper<Element> {
+  const button = wrapper.findAll(`${card} button`).find((item) => item.text() === label);
+  if (!button) throw new Error(`button not found: ${label}`);
+  return button as DOMWrapper<Element>;
+}
+
 describe("SupervisorAssistantPage", () => {
-  beforeEach(() => setActivePinia(createPinia()));
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.mocked(api.listTeams).mockReset().mockResolvedValue({ items: [] });
+    vi.mocked(api.assistantChat)
+      .mockReset()
+      .mockResolvedValue({ reply: "ok", tool_calls: [], citations: [], citations_valid: true, model: "m", prompt_version: "v", degraded: false });
+    vi.mocked(api.assistantBrief).mockReset().mockResolvedValue(briefResponse());
+    vi.mocked(api.assistantHandover).mockReset().mockResolvedValue(handoverResponse());
+  });
 
   it("prompts for a team before sending", async () => {
-    const router = createRouter({
-      history: createMemoryHistory(),
-      routes: [{ path: "/workforce/assistant", component: SupervisorAssistantPage }],
-    });
-    await router.push("/workforce/assistant");
-    const wrapper = mount(SupervisorAssistantPage, { global: { plugins: [router] } });
-    await flushPromises();
+    const wrapper = await mountPage();
     await wrapper.find("textarea").setValue("今天有什么要处理的？");
     await wrapper.find("form").trigger("submit");
     expect(wrapper.text()).toContain("请先选择团队");
+    expect(api.assistantChat).not.toHaveBeenCalled();
+  });
+
+  it("keeps the handover draft when switching tabs", async () => {
+    const wrapper = await mountPage();
+    await tabButton(wrapper, "交接班").trigger("click");
+    await wrapper.find(".handover-card textarea").setValue("夜班：3 号机故障待跟进");
+    await tabButton(wrapper, "对话").trigger("click");
+    await tabButton(wrapper, "交接班").trigger("click");
+    const textarea = wrapper.find(".handover-card textarea").element as HTMLTextAreaElement;
+    expect(textarea.value).toContain("3 号机故障待跟进");
+  });
+
+  it("blocks saving a handover after its shift changes", async () => {
+    vi.mocked(api.listTeams).mockResolvedValueOnce({ items: [team()] });
+    const wrapper = await mountPage();
+    await tabButton(wrapper, "交接班").trigger("click");
+    await wrapper.find(".handover-card textarea").setValue("今日巡检正常");
+    await cardButton(wrapper, ".handover-card", "生成草稿").trigger("click");
+    await flushPromises();
+    expect(api.assistantHandover).toHaveBeenCalledTimes(1);
+    expect(cardButton(wrapper, ".handover-card", "保存记录").attributes("disabled")).toBeUndefined();
+
+    await wrapper.find(".handover-card input[placeholder='班次（可选）']").setValue("夜班");
+    expect(wrapper.find(".handover-card").text()).toContain("表单已修改，请重新生成后再保存");
+    expect(cardButton(wrapper, ".handover-card", "保存记录").attributes("disabled")).toBeDefined();
+  });
+
+  it("blocks saving a brief after its date changes", async () => {
+    vi.mocked(api.listTeams).mockResolvedValueOnce({ items: [team()] });
+    const wrapper = await mountPage();
+    await tabButton(wrapper, "每日简报").trigger("click");
+    await cardButton(wrapper, ".brief-card", "生成简报").trigger("click");
+    await flushPromises();
+    expect(cardButton(wrapper, ".brief-card", "保存简报").attributes("disabled")).toBeUndefined();
+
+    await wrapper.find(".brief-card input[type='date']").setValue("2026-12-01");
+    expect(wrapper.find(".brief-card").text()).toContain("表单已修改，请重新生成后再保存");
+    expect(cardButton(wrapper, ".brief-card", "保存简报").attributes("disabled")).toBeDefined();
+  });
+
+  it("shows brief degradation only in the brief card", async () => {
+    vi.mocked(api.listTeams).mockResolvedValueOnce({ items: [team()] });
+    vi.mocked(api.assistantBrief).mockResolvedValueOnce(briefResponse(true));
+    const wrapper = await mountPage();
+    await tabButton(wrapper, "每日简报").trigger("click");
+    await cardButton(wrapper, ".brief-card", "生成简报").trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".brief-card .degraded").exists()).toBe(true);
+    expect(wrapper.find(".chat .degraded").exists()).toBe(false);
   });
 });

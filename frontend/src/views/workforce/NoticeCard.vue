@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { ref } from "vue";
 import { useSupervisorAssistantStore } from "../../stores/supervisorAssistant";
 
 const props = defineProps<{ teamId: string; requireTeam: () => boolean }>();
 const store = useSupervisorAssistantStore();
+const copyError = ref("");
 
 async function onDraft(): Promise<void> {
   if (!props.requireTeam()) return;
@@ -10,12 +12,18 @@ async function onDraft(): Promise<void> {
 }
 
 async function copy(): Promise<void> {
-  if (store.notice) await navigator.clipboard.writeText(store.notice.body);
+  if (!store.notice) return;
+  copyError.value = "";
+  try {
+    await navigator.clipboard.writeText(store.notice.body);
+  } catch {
+    copyError.value = "复制失败，请手动选择正文复制。";
+  }
 }
 </script>
 
 <template>
-  <section class="card">
+  <section class="card notice-card">
     <button type="button" :disabled="store.sceneLoading" @click="onDraft">
       {{ store.sceneLoading ? "生成中…" : "生成催确认文案" }}
     </button>
@@ -24,6 +32,7 @@ async function copy(): Promise<void> {
       <p>{{ store.notice.body }}</p>
       <p class="muted">收件人：{{ store.notice.recipients.map((r) => r.display_name).join("、") || "无" }}</p>
       <button type="button" @click="copy">复制正文</button>
+      <p v-if="copyError" class="error">{{ copyError }}</p>
       <p class="muted">一期只预览，不发送。</p>
     </div>
     <p v-if="store.error" class="error">{{ store.error }}</p>

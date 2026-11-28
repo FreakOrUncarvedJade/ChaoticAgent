@@ -57,10 +57,10 @@ function requireTeam(): boolean {
         {{ item.label }}
       </button>
     </nav>
-    <AssistantChatPanel v-if="tab === 'chat'" :team-id="teamId" :require-team="requireTeam" />
-    <DailyBriefCard v-else-if="tab === 'brief'" :team-id="teamId" :require-team="requireTeam" />
-    <HandoverCard v-else-if="tab === 'handover'" :team-id="teamId" :require-team="requireTeam" />
-    <NoticeCard v-else :team-id="teamId" :require-team="requireTeam" />
+    <AssistantChatPanel v-show="tab === 'chat'" :team-id="teamId" :require-team="requireTeam" />
+    <DailyBriefCard v-show="tab === 'brief'" :team-id="teamId" :require-team="requireTeam" />
+    <HandoverCard v-show="tab === 'handover'" :team-id="teamId" :require-team="requireTeam" />
+    <NoticeCard v-show="tab === 'notice'" :team-id="teamId" :require-team="requireTeam" />
   </main>
 </template>
 

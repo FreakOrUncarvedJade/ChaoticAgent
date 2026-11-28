@@ -1,28 +1,45 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { useSupervisorAssistantStore } from "../../stores/supervisorAssistant";
+import { localDateToday } from "./assistantLogic";
 
 const props = defineProps<{ teamId: string; requireTeam: () => boolean }>();
 const store = useSupervisorAssistantStore();
-const day = ref(new Date().toISOString().slice(0, 10));
+const day = ref(localDateToday());
 const shiftId = ref("");
 const freeText = ref("");
+const generatedDay = ref<string | null>(null);
+const generatedShift = ref("");
+
+const stale = computed(
+  () =>
+    generatedDay.value !== null &&
+    (day.value !== generatedDay.value || shiftId.value !== generatedShift.value),
+);
+const canSave = computed(() => Boolean(store.handover) && generatedDay.value !== null && !stale.value);
 
 async function onDraft(): Promise<void> {
   if (!props.requireTeam()) return;
-  await store.draftHandover(props.teamId, day.value, shiftId.value || null, freeText.value);
+  const targetDay = day.value;
+  const targetShift = shiftId.value;
+  const before = store.handover;
+  await store.draftHandover(props.teamId, targetDay, targetShift || null, freeText.value);
+  if (store.handover !== before) {
+    generatedDay.value = targetDay;
+    generatedShift.value = targetShift;
+  }
 }
 
 async function onSave(): Promise<void> {
-  if (!store.handover) return;
+  if (!store.handover || !generatedDay.value) return;
   if (!window.confirm("保存后将以最终版记入交接班记录，确认保存？")) return;
   store.error = "";
   try {
     await store.saveNote({
       team_id: props.teamId,
       kind: "handover",
-      note_date: day.value,
-      shift_id: shiftId.value || null,
+      note_date: generatedDay.value,
+      shift_id: generatedShift.value || null,
       content: store.handover.content as unknown as Record<string, unknown>,
       status: "final",
     });
@@ -33,16 +50,17 @@ async function onSave(): Promise<void> {
 </script>
 
 <template>
-  <section class="card">
+  <section class="card handover-card">
     <div class="row">
       <input v-model="day" type="date" />
       <input v-model="shiftId" placeholder="班次（可选）" />
       <button type="button" :disabled="store.sceneLoading" @click="onDraft">
         {{ store.sceneLoading ? "生成中…" : "生成草稿" }}
       </button>
-      <button type="button" :disabled="!store.handover" @click="onSave">保存记录</button>
+      <button type="button" :disabled="!canSave" @click="onSave">保存记录</button>
     </div>
     <textarea v-model="freeText" rows="4" placeholder="今天发生了什么、有哪些待办与注意事项" />
+    <p v-if="stale" class="stale">表单已修改，请重新生成后再保存。</p>
     <p v-if="store.handover?.degraded" class="degraded">AI 文案不可用，已使用固定模板。</p>
     <div v-if="store.handover" class="preview">
       <div>
@@ -72,6 +90,7 @@ textarea { width: 100%; padding: 8px; border: 1px solid var(--border); border-ra
 .card h4 { margin: 8px 0 4px; font-size: 13px; }
 .card ul { margin: 0; padding-left: 18px; }
 pre { background: var(--surface-alt); padding: 8px; border-radius: 6px; overflow: auto; font-size: 12px; }
+.stale { color: #b45309; margin: 0; }
 .degraded { color: #b45309; margin: 0; }
 .error { color: #b91c1c; margin: 0; }
 </style>

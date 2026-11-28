@@ -98,7 +98,6 @@ export const useSupervisorAssistantStore = defineStore("supervisorAssistant", ()
       () => api.assistantBrief(teamId, date),
       (result) => {
         brief.value = result;
-        degraded.value = result.degraded;
       },
     );
   }
