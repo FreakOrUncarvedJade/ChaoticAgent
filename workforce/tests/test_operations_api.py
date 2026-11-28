@@ -3,7 +3,7 @@ from datetime import date
 import httpx
 import pytest
 from httpx import ASGITransport
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from workforce.auth import Identity, get_identity
 from workforce.db import get_session as db_dep
@@ -228,3 +228,101 @@ async def test_csv_other_team_is_404(client, session, as_identity):
     as_identity(Identity("u_mgr", "mgr", False))
     resp = await client.get("/workforce/api/publications/pub_t2/export.csv")
     assert resp.status_code == 404
+
+
+async def test_summary_cost_matches_publication_analytics(client, session):
+    await _seed(session)
+    employee = await session.get(Employee, "e1")
+    employee.hourly_cost = 20
+    session.add(
+        Assignment(
+            id="c1",
+            publication_id="pub_t1",
+            employee_id="e1",
+            date=date(2026, 12, 7),
+            shift_id="morning",
+            start_time="09:00",
+            end_time="17:00",
+        )
+    )
+    await session.commit()
+
+    summary = (await client.get("/workforce/api/operations/summary")).json()
+    t1 = next(item for item in summary["items"] if item["team_id"] == "t1")
+    analytics = (
+        await client.get("/workforce/api/publications/pub_t1/analytics")
+    ).json()
+    assert t1["cost"] == {
+        "total": analytics["cost"]["total"],
+        "hours": analytics["cost"]["hours"],
+        "missing_hourly_cost_count": len(analytics["cost"]["missing_hourly_cost"]),
+    }
+    assert t1["cost"]["total"] == 160.0
+
+
+async def test_summary_cost_is_null_without_publication(client, session):
+    session.add(Team(id="t9", name="新店"))
+    await session.commit()
+    summary = (await client.get("/workforce/api/operations/summary")).json()
+    item = next(item for item in summary["items"] if item["team_id"] == "t9")
+    assert item["cost"] is None
+
+
+async def test_summary_cost_counts_missing_hourly_cost(client, session):
+    await _seed(session)
+    session.add(
+        Assignment(
+            id="c2",
+            publication_id="pub_t1",
+            employee_id="e2",
+            date=date(2026, 12, 7),
+            shift_id="evening",
+            start_time="16:00",
+            end_time="00:00",
+        )
+    )
+    await session.commit()
+
+    summary = (await client.get("/workforce/api/operations/summary")).json()
+    t1 = next(item for item in summary["items"] if item["team_id"] == "t1")
+    assert t1["cost"]["missing_hourly_cost_count"] == 1
+    assert t1["cost"]["total"] == 0.0
+
+
+async def test_summary_query_count_does_not_grow_with_teams(
+    client, session, engine
+):
+    await _seed(session)
+    statements: list[str] = []
+
+    def _before(_conn, _cursor, statement, _parameters, _context, _many):
+        if statement.lstrip().upper().startswith("SELECT"):
+            statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", _before)
+    try:
+        await client.get("/workforce/api/operations/summary")
+        baseline = len(statements)
+
+        for index in range(3):
+            team_id = f"tx{index}"
+            session.add(Team(id=team_id, name=f"X店{index}"))
+            session.add(
+                Publication(
+                    id=f"pub_{team_id}",
+                    team_id=team_id,
+                    session_id=f"sx{index}",
+                    version=1,
+                    period_start=date(2026, 12, 7),
+                    days=7,
+                    status="published",
+                    result_hash=f"hx{index}",
+                )
+            )
+        await session.commit()
+
+        statements.clear()
+        await client.get("/workforce/api/operations/summary")
+        assert len(statements) == baseline
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", _before)

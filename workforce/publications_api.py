@@ -1,3 +1,4 @@
+import logging
 from datetime import date, datetime
 from typing import Annotated
 
@@ -9,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.errors import ConflictError, ValidationError
 from common.ids import new_id
+from workforce import analytics
 from workforce.audit import record_audit
 from workforce.auth import Identity, get_identity, require_team_manager
 from workforce.db import get_session
@@ -26,6 +28,8 @@ from workforce.models import (
 router = APIRouter(tags=["workforce-publications"])
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 IdentityDep = Annotated[Identity, Depends(get_identity)]
+
+logger = logging.getLogger(__name__)
 
 
 class PublishIn(BaseModel):
@@ -438,6 +442,77 @@ async def publication_detail(
             }
             for row in sorted(confirmations, key=lambda item: item.employee_id)
         ],
+    }
+
+
+async def _analytics_metrics(
+    session: AsyncSession, publication: Publication
+) -> dict:
+    assignments = (
+        await session.scalars(
+            select(Assignment).where(Assignment.publication_id == publication.id)
+        )
+    ).all()
+    employees = await analytics.employees_by_id(
+        session, {item.employee_id for item in assignments}
+    )
+    try:
+        return {
+            "cost": analytics.cost_summary(assignments, employees),
+            "coverage": analytics.coverage_summary(publication, assignments, employees),
+        }
+    except analytics.InvalidShiftTime as exc:
+        logger.error(
+            "publication %s has an invalid assignment time: %s", publication.id, exc
+        )
+        raise HTTPException(status_code=500, detail="invalid_shift_time") from exc
+
+
+@router.get("/workforce/api/publications/{publication_id}/analytics")
+async def publication_analytics(
+    publication_id: str, session: SessionDep, identity: IdentityDep
+) -> dict:
+    publication = await session.get(Publication, publication_id)
+    if publication is None:
+        raise HTTPException(status_code=404, detail="not_found")
+    await require_team_manager(session, identity, publication.team_id)
+
+    metrics = await _analytics_metrics(session, publication)
+    previous = await session.scalar(
+        select(Publication)
+        .where(
+            Publication.team_id == publication.team_id,
+            Publication.period_start == publication.period_start,
+            Publication.version < publication.version,
+        )
+        .order_by(Publication.version.desc())
+        .limit(1)
+    )
+    previous_payload = None
+    if previous is not None:
+        previous_metrics = await _analytics_metrics(session, previous)
+        previous_payload = {
+            "publication_id": previous.id,
+            "version": previous.version,
+            "cost_delta": round(
+                metrics["cost"]["total"] - previous_metrics["cost"]["total"], 2
+            ),
+            "hours_delta": round(
+                metrics["cost"]["hours"] - previous_metrics["cost"]["hours"], 2
+            ),
+            "total_gap_delta": metrics["coverage"]["total_gap"]
+            - previous_metrics["coverage"]["total_gap"],
+        }
+    return {
+        "publication": {
+            "id": publication.id,
+            "version": publication.version,
+            "period_start": publication.period_start.isoformat(),
+            "days": publication.days,
+            "status": publication.status,
+        },
+        **metrics,
+        "previous": previous_payload,
     }
 
 

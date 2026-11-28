@@ -1,3 +1,4 @@
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -7,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.ids import new_id
+from workforce import analytics
 from workforce.audit import record_audit
 from workforce.auth import Identity, get_identity, require_team_manager
 from workforce.db import get_session
@@ -23,6 +25,8 @@ from workforce.models import (
 router = APIRouter(prefix="/workforce/api", tags=["workforce-operations"])
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 IdentityDep = Annotated[Identity, Depends(get_identity)]
+
+logger = logging.getLogger(__name__)
 
 
 def _publication_payload(row: Publication | None) -> dict | None:
@@ -104,6 +108,28 @@ async def operations_summary(session: SessionDep, identity: IdentityDep) -> dict
             bucket[status] = int(count)
             bucket["total"] += int(count)
 
+    costs: dict[str, dict] = {}
+    if publication_ids:
+        assignment_rows = (
+            await session.scalars(
+                select(Assignment).where(Assignment.publication_id.in_(publication_ids))
+            )
+        ).all()
+        grouped: dict[str, list[Assignment]] = {}
+        for row in assignment_rows:
+            grouped.setdefault(row.publication_id, []).append(row)
+        employees = await analytics.employees_by_id(
+            session, {row.employee_id for row in assignment_rows}
+        )
+        try:
+            for publication in latest.values():
+                costs[publication.id] = analytics.cost_totals(
+                    grouped.get(publication.id, []), employees
+                )
+        except analytics.InvalidShiftTime as exc:
+            logger.error("operations summary hit an invalid assignment time: %s", exc)
+            raise HTTPException(status_code=500, detail="invalid_shift_time") from exc
+
     items: list[dict] = []
     for team in teams:
         publication = latest.get(team.id)
@@ -116,6 +142,7 @@ async def operations_summary(session: SessionDep, identity: IdentityDep) -> dict
                 "team_name": team.name,
                 "publication": _publication_payload(publication),
                 "counts": counts,
+                "cost": costs.get(publication.id) if publication is not None else None,
             }
         )
 
