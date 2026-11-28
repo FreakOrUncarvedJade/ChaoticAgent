@@ -636,3 +636,127 @@ export function fillGap(
     body: JSON.stringify(body),
   });
 }
+
+export interface AssistantMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface AssistantToolCall {
+  name: string;
+  ok: boolean;
+  summary: string;
+}
+
+export interface AssistantCitation {
+  chunk_id: string;
+  content: string;
+  source: string;
+  heading: string;
+  score: number;
+  rerank_score?: number;
+}
+
+export interface AssistantChatResponse {
+  reply: string;
+  tool_calls: AssistantToolCall[];
+  citations: AssistantCitation[];
+  citations_valid: boolean;
+  model: string;
+  prompt_version: string;
+  degraded: boolean;
+}
+
+export interface DailyBriefNarrative {
+  title: string;
+  summary: string;
+  highlights: string[];
+  risks: string[];
+  actions: string[];
+  citation_ids: string[];
+}
+
+export interface BriefResponse {
+  facts: Record<string, unknown>;
+  narrative: DailyBriefNarrative;
+  degraded: boolean;
+}
+
+export interface HandoverNote {
+  summary: string;
+  key_events: string[];
+  pending_items: string[];
+  next_shift_notes: string[];
+  checklist: string[];
+}
+
+export interface HandoverResponse {
+  content: HandoverNote;
+  facts: Record<string, unknown>;
+  degraded?: boolean;
+}
+
+export interface NoticeResponse {
+  title: string;
+  body: string;
+  recipients: { employee_id: string; display_name: string }[];
+}
+
+export interface ShiftNote {
+  id: string;
+  team_id: string;
+  kind: "handover" | "brief";
+  note_date: string;
+  shift_id: string | null;
+  content: Record<string, unknown>;
+  status: string;
+  author_user_id: string;
+  created_at: string;
+}
+
+export function assistantChat(teamId: string, messages: AssistantMessage[]) {
+  return request<AssistantChatResponse>("/assistant/chat", {
+    method: "POST",
+    body: JSON.stringify({ team_id: teamId, messages }),
+  });
+}
+
+export function assistantBrief(teamId: string, date: string) {
+  return request<BriefResponse>("/assistant/brief", {
+    method: "POST",
+    body: JSON.stringify({ team_id: teamId, date }),
+  });
+}
+
+export function assistantHandover(teamId: string, date: string, shiftId: string | null, freeText: string) {
+  return request<HandoverResponse>("/assistant/handover/draft", {
+    method: "POST",
+    body: JSON.stringify({ team_id: teamId, date, shift_id: shiftId, free_text: freeText }),
+  });
+}
+
+export function assistantNotice(teamId: string) {
+  return request<NoticeResponse>("/assistant/notice/draft", {
+    method: "POST",
+    body: JSON.stringify({ team_id: teamId, tone: "concise" }),
+  });
+}
+
+export function saveAssistantNote(payload: {
+  team_id: string;
+  kind: "handover" | "brief";
+  note_date: string;
+  shift_id?: string | null;
+  content: Record<string, unknown>;
+  status?: "draft" | "final";
+}) {
+  return request<ShiftNote>("/assistant/notes", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listAssistantNotes(teamId: string, kind?: "handover" | "brief") {
+  const suffix = kind ? `&kind=${kind}` : "";
+  return request<{ items: ShiftNote[] }>(`/assistant/notes?team_id=${teamId}${suffix}`);
+}
