@@ -1,0 +1,100 @@
+from workforce.assistant.loop import run_turn
+from workforce.assistant.tools import ToolContext
+from workforce.auth import Identity
+from workforce.models import Team, TeamManager
+
+
+class FakeGateway:
+    def __init__(self, outputs):
+        self.outputs = list(outputs)
+        self.calls = []
+
+    async def complete(self, purpose, data):
+        self.calls.append(purpose)
+        return {
+            "output": self.outputs.pop(0),
+            "model": "mock",
+            "prompt_version": "v1",
+            "latency_ms": 1,
+        }
+
+
+class FakeKb:
+    async def search(self, queries, *, original_query, top_k=5):
+        return {
+            "hits": [
+                {
+                    "chunk_id": "a" * 16,
+                    "content": "客诉由主管处理",
+                    "source": "complaint.md",
+                    "heading": "受理",
+                    "score": 0.9,
+                }
+            ],
+            "corpus_version": "v1",
+        }
+
+
+async def _seed(session):
+    session.add(Team(id="t1", name="A店"))
+    session.add(TeamManager(team_id="t1", user_id="u1"))
+    await session.commit()
+
+
+async def test_tool_call_then_reply(session):
+    await _seed(session)
+    gateway = FakeGateway(
+        [
+            {"say": "", "tool_call": {"name": "team_members", "arguments": {"team_id": "t1"}}},
+            {"say": "当前没有员工。", "tool_call": None},
+        ]
+    )
+    ctx = ToolContext(session=session, identity=Identity("u1", "E1", False), kb=None)
+    result = await run_turn([{"role": "user", "content": "团队有哪些人？"}], ctx, gateway)
+    assert result["reply"] == "当前没有员工。"
+    assert result["tool_calls"][0]["name"] == "team_members"
+
+
+async def test_max_iterations_stops(session):
+    await _seed(session)
+    call = {"say": "", "tool_call": {"name": "team_members", "arguments": {"team_id": "t1"}}}
+    gateway = FakeGateway([call] * 10)
+    ctx = ToolContext(session=session, identity=Identity("u1", "E1", False), kb=None)
+    result = await run_turn([{"role": "user", "content": "循环"}], ctx, gateway)
+    assert len(gateway.calls) == 4
+    assert "缩小" in result["reply"]
+
+
+async def test_citations_are_validated(session):
+    await _seed(session)
+    chunk = "a" * 16
+    gateway = FakeGateway(
+        [
+            {"say": "", "tool_call": {"name": "search_sop", "arguments": {"queries": ["客诉"]}}},
+            {"say": f"按制度处理 [{chunk}]，另见 [{'b' * 16}]。", "tool_call": None},
+        ]
+    )
+    ctx = ToolContext(session=session, identity=Identity("u1", "E1", False), kb=FakeKb())
+    result = await run_turn([{"role": "user", "content": "客诉怎么处理？"}], ctx, gateway)
+    assert result["citations_valid"] is False
+    assert [item["chunk_id"] for item in result["citations"]] == [chunk]
+
+
+async def test_result_contract_and_blank_reply_fallback(session):
+    gateway = FakeGateway([{"say": "   ", "tool_call": None}])
+    ctx = ToolContext(session=session, identity=Identity("u1", "E1", False), kb=None)
+    result = await run_turn([{"role": "user", "content": "你好"}], ctx, gateway)
+    assert set(result) == {
+        "reply",
+        "tool_calls",
+        "citations",
+        "citations_valid",
+        "model",
+        "prompt_version",
+        "latency_ms",
+        "degraded",
+    }
+    assert result["latency_ms"] == 1
+    assert result["reply"].strip() != ""
+    assert result["citations_valid"] is True
+    assert result["degraded"] is False
