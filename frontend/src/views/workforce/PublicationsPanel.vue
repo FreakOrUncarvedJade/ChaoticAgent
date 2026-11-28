@@ -155,6 +155,8 @@ async function onSelect(event: Event): Promise<void> {
   try {
     await loadDetail(selectedId.value);
   } catch (e) {
+    // 切版失败时清空详情，避免继续展示上一版本的统计与成本。
+    detail.value = null;
     error.value = message(e);
   }
 }

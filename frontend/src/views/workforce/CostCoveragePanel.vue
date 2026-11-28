@@ -15,10 +15,8 @@ const hints = computed(() =>
     ? analyticsHints(analyticsData.value.cost, analyticsData.value.coverage)
     : [],
 );
-// 未配置时薪的员工已有单独提示，不在成本表里按 0 元展示。
-const costRows = computed(() =>
-  (analyticsData.value?.cost.by_employee ?? []).filter((row) => row.hourly_cost > 0),
-);
+// 与后端一致：未配置时薪的员工也列在成本表里（工时并列），但成本不计入合计。
+const costRows = computed(() => analyticsData.value?.cost.by_employee ?? []);
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : "加载失败";
@@ -128,8 +126,10 @@ watch(
             <tr v-for="row in costRows" :key="row.employee_id">
               <td>{{ row.employee_name || row.employee_no || row.employee_id }}</td>
               <td>{{ row.hours }}h</td>
-              <td>{{ formatCost(row.hourly_cost) }}</td>
-              <td>{{ formatCost(row.cost) }}</td>
+              <td v-if="row.hourly_cost > 0">{{ formatCost(row.hourly_cost) }}</td>
+              <td v-else class="unconfigured">未配置</td>
+              <td v-if="row.hourly_cost > 0">{{ formatCost(row.cost) }}</td>
+              <td v-else class="unconfigured">未计入</td>
             </tr>
           </tbody>
         </table>
@@ -155,6 +155,7 @@ td { padding: 6px 10px; border-bottom: 1px solid var(--border); text-align: left
 th { color: var(--muted); font-weight: 600; }
 .gap-short { color: #b91c1c; }
 .gap-over { color: var(--muted); }
+.unconfigured { color: var(--muted); }
 @media print {
   .cost-coverage { display: none !important; }
 }
