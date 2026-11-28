@@ -2,6 +2,7 @@
 import { computed, ref, watch } from "vue";
 import * as api from "../../api/workforce";
 import { buildPrintGrid } from "./publicationGrid";
+import { canRemind } from "./operationsLogic";
 
 const props = defineProps<{ teamId: string }>();
 
@@ -41,6 +42,7 @@ const counts = computed(() => {
   }
   return base;
 });
+const remindable = computed(() => canRemind(detail.value, counts.value));
 const reminding = ref(false);
 const reminderMessage = ref("");
 const skippedNoAccount = ref(0);
@@ -53,7 +55,7 @@ function resetReminderState(): void {
 
 async function remind(): Promise<void> {
   const current = detail.value;
-  if (!current || current.status !== "published" || reminding.value || !counts.value.pending) {
+  if (!current || !remindable.value || reminding.value) {
     return;
   }
   if (!window.confirm(`给 ${counts.value.pending} 位未确认员工发送站内提醒？`)) return;
@@ -198,7 +200,7 @@ watch(
         <button
           type="button"
           class="btn"
-          :disabled="reminding || detail.status !== 'published' || !counts.pending"
+          :disabled="reminding || !remindable"
           @click="remind"
         >
           {{ reminding ? "发送中…" : `提醒未确认 (${counts.pending})` }}

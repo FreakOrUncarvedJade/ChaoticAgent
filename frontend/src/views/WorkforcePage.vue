@@ -5,6 +5,7 @@ import * as api from "../api/workforce";
 import { useWorkforceStore } from "../stores/workforce";
 import AvailabilityPanel from "./workforce/AvailabilityPanel.vue";
 import EmployeesPanel from "./workforce/EmployeesPanel.vue";
+import { resolveInitialTeam } from "./workforce/operationsLogic";
 import PublicationsPanel from "./workforce/PublicationsPanel.vue";
 import TeamsPanel from "./workforce/TeamsPanel.vue";
 
@@ -97,11 +98,11 @@ const VALID_TABS: Tab[] = ["teams", "employees", "availability", "publications"]
 async function init(): Promise<void> {
   await refreshTeams();
   const team = typeof route.query.team === "string" ? route.query.team : "";
-  if (team && teams.value.some((row) => row.id === team)) {
-    activeTeamId.value = team;
+  const resolved = resolveInitialTeam(teams.value, team);
+  teamNotice.value = resolved.notice;
+  if (resolved.teamId && resolved.teamId !== activeTeamId.value) {
+    activeTeamId.value = resolved.teamId;
     await refreshEmployees();
-  } else if (team && teams.value.length) {
-    teamNotice.value = `该团队不可访问，已切换到 ${teams.value[0].name}`;
   }
   const requested = typeof route.query.tab === "string" ? route.query.tab : "";
   if (VALID_TABS.includes(requested as Tab)) tab.value = requested as Tab;

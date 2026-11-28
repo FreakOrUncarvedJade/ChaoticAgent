@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import * as api from "../../api/workforce";
+import { summaryEmptyText } from "./operationsLogic";
 
 const items = ref<api.OperationsSummaryItem[]>([]);
 const loading = ref(false);
 const error = ref("");
 
-const hasAction = computed(() => items.value.some((item) => item.counts.pending + item.counts.declined > 0));
+const todoCount = computed(
+  () => items.value.filter((item) => item.counts.pending + item.counts.declined > 0).length,
+);
+const emptyText = computed(() => summaryEmptyText(items.value.length, todoCount.value));
 
 async function load(): Promise<void> {
   loading.value = true;
@@ -38,10 +42,7 @@ onMounted(load);
 
     <p v-if="error" class="form-error" role="alert">{{ error }}</p>
     <p v-if="loading" class="hint">加载中…</p>
-    <p v-else-if="!items.length && !error" class="hint">
-      暂无团队。请先到「团队排班」创建团队并发布班表。
-    </p>
-    <p v-else-if="!hasAction && !error" class="hint">所有团队都已处理完，暂无待办。</p>
+    <p v-else-if="emptyText && !error" class="hint">{{ emptyText }}</p>
 
     <div v-if="items.length" class="cards">
       <article
