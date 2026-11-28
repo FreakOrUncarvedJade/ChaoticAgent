@@ -26,12 +26,15 @@ class InvalidShiftTime(ValueError):
 
 
 def _minutes(value: str) -> int:
-    if not isinstance(value, str) or len(value) != 5 or value[2] != ":":
+    """Mirror ``constraints.dsl.models.parse_hhmm`` so we never reject a valid publication."""
+    if not isinstance(value, str):
         raise InvalidShiftTime(str(value))
-    hours, minutes = value[:2], value[3:]
-    if not hours.isdigit() or not minutes.isdigit():
+    parts = value.split(":")
+    if len(parts) != 2 or not all(
+        part.isascii() and part.isdigit() for part in parts
+    ):
         raise InvalidShiftTime(str(value))
-    hour, minute = int(hours), int(minutes)
+    hour, minute = int(parts[0]), int(parts[1])
     if hour > 23 or minute > 59:
         raise InvalidShiftTime(str(value))
     return hour * 60 + minute

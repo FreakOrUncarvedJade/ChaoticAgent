@@ -370,9 +370,20 @@ async def test_empty_schedule_reports_full_demand_gap(client, session):
     assert body["coverage"]["total_gap"] == 7
 
 
+async def test_accepts_times_the_dsl_accepts(client, session):
+    await _seed(session, shifts=[{"id": "morning", "start": "8:00", "end": "17:00", "demand": 1}])
+    session.add(_assignment("a1", start="8:00"))
+    await session.commit()
+
+    resp = await client.get("/workforce/api/publications/pub_v2/analytics")
+
+    assert resp.status_code == 200
+    assert resp.json()["cost"]["hours"] == 9.0
+
+
 async def test_invalid_shift_time_is_500(client, session):
     await _seed(session)
-    session.add(_assignment("bad", start="9:00"))
+    session.add(_assignment("bad", start="25:00"))
     await session.commit()
 
     resp = await client.get("/workforce/api/publications/pub_v2/analytics")
