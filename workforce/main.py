@@ -9,6 +9,7 @@ from workforce import (
     availability_api,
     calendar_api,
     employees_api,
+    gaps_api,
     internal_api,
     leave_api,
     me_api,
@@ -44,6 +45,7 @@ app.include_router(operations_api.router)
 app.include_router(calendar_api.router)
 app.include_router(leave_api.router)
 app.include_router(swap_api.router)
+app.include_router(gaps_api.router)
 
 
 @app.exception_handler(SsaError)

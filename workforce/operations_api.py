@@ -19,6 +19,7 @@ from workforce.models import (
     LeaveRequest,
     Notification,
     Publication,
+    SwapRequest,
     Team,
     TeamManager,
 )
@@ -145,6 +146,22 @@ async def operations_summary(session: SessionDep, identity: IdentityDep) -> dict
         ).all()
         leave_counts = {team_id: int(count) for team_id, count in rows}
 
+    swap_counts: dict[str, int] = {}
+    if team_ids:
+        rows = (
+            await session.execute(
+                select(SwapRequest.team_id, func.count())
+                .where(
+                    SwapRequest.team_id.in_(team_ids),
+                    # Only manager approval is a manager task; pending_target is the
+                    # colleague's action and must not inflate this count.
+                    SwapRequest.status == "pending_manager",
+                )
+                .group_by(SwapRequest.team_id)
+            )
+        ).all()
+        swap_counts = {team_id: int(count) for team_id, count in rows}
+
     items: list[dict] = []
     for team in teams:
         publication = latest.get(team.id)
@@ -159,6 +176,7 @@ async def operations_summary(session: SessionDep, identity: IdentityDep) -> dict
                 "counts": counts,
                 "cost": costs.get(publication.id) if publication is not None else None,
                 "pending_leaves": leave_counts.get(team.id, 0),
+                "pending_swaps": swap_counts.get(team.id, 0),
             }
         )
 
