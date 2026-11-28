@@ -18,6 +18,7 @@ const activeTeamId = ref("");
 const employees = ref<api.Employee[]>([]);
 const selectedEmployeeId = ref("");
 const error = ref("");
+const teamNotice = ref("");
 let employeeRequestToken = 0;
 
 const isAdmin = computed(() => store.role === "admin");
@@ -65,6 +66,7 @@ async function loadTeams(): Promise<void> {
 
 async function refreshTeams(): Promise<void> {
   error.value = "";
+  teamNotice.value = "";
   try {
     await loadTeams();
     // 新建团队后同步 profile 内的团队列表，工作台的团队下拉才不会停留在旧数据。
@@ -98,6 +100,8 @@ async function init(): Promise<void> {
   if (team && teams.value.some((row) => row.id === team)) {
     activeTeamId.value = team;
     await refreshEmployees();
+  } else if (team && teams.value.length) {
+    teamNotice.value = `该团队不可访问，已切换到 ${teams.value[0].name}`;
   }
   const requested = typeof route.query.tab === "string" ? route.query.tab : "";
   if (VALID_TABS.includes(requested as Tab)) tab.value = requested as Tab;
@@ -116,6 +120,7 @@ onMounted(init);
     </header>
 
     <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+    <p v-if="teamNotice" class="hint" role="status">{{ teamNotice }}</p>
 
     <div class="tabs">
       <button type="button" class="btn" :class="{ active: tab === 'teams' }" @click="tab = 'teams'">
