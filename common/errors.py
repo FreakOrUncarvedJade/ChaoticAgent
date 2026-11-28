@@ -58,6 +58,14 @@ class AssistantUpstreamError(LlmError):
     code = "assistant_upstream_error"
 
 
+class KbUpstreamError(UpstreamError):
+    code = "kb_upstream_error"
+
+
+class KbNotConfigured(SsaError):
+    code, http_status = "kb_not_configured", 503
+
+
 class ReviewRoundsExceeded(SsaError):
     code, http_status = "review_rounds_exceeded", 409
 
