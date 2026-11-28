@@ -15,6 +15,7 @@ from workforce import (
     notifications_api,
     operations_api,
     publications_api,
+    swap_api,
     teams_api,
 )
 from workforce.config import get_workforce_settings
@@ -42,6 +43,7 @@ app.include_router(notifications_api.router)
 app.include_router(operations_api.router)
 app.include_router(calendar_api.router)
 app.include_router(leave_api.router)
+app.include_router(swap_api.router)
 
 
 @app.exception_handler(SsaError)
