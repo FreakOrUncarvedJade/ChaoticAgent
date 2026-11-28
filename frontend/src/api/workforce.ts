@@ -258,7 +258,10 @@ export function respondConfirmation(publicationId: string, action: "confirm" | "
 export interface OperationsSummaryItem {
   team_id: string;
   team_name: string;
-  publication: Publication | null;
+  publication: Pick<
+    Publication,
+    "id" | "version" | "period_start" | "days" | "status" | "published_at"
+  > | null;
   counts: { pending: number; confirmed: number; declined: number; total: number };
 }
 
