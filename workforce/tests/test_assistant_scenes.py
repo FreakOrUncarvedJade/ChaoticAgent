@@ -101,8 +101,26 @@ async def test_handover_draft_returns_sections(client, session):
         json={"team_id": "t1", "date": "2026-11-28", "shift_id": "late", "free_text": "设备正常"},
     )
     assert resp.status_code == 200
-    assert resp.json()["content"]["summary"] == "正常交接"
-    assert resp.json()["degraded"] is False
+    body = resp.json()
+    assert body["content"]["summary"] == "正常交接"
+    assert "citation_ids" not in body["content"]
+    assert body["citations_valid"] is True
+    assert body["degraded"] is False
+
+
+async def test_handover_strips_unvalidated_citations(client, session, monkeypatch):
+    await _seed(session)
+    monkeypatch.setattr(
+        assistant_api, "build_gateway", lambda: CitingGateway(["deadbeefdeadbeef"])
+    )
+    resp = await client.post(
+        "/workforce/api/assistant/handover/draft",
+        json={"team_id": "t1", "date": "2026-11-28", "free_text": "设备正常"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "citation_ids" not in body["content"]
+    assert body["citations_valid"] is False
 
 
 async def test_brief_drops_unvalidated_citations(client, session, monkeypatch):
@@ -173,6 +191,8 @@ async def test_notice_draft_lists_recipients(client, session, monkeypatch):
     body = resp.json()
     assert body["title"] == "请确认班表"
     assert body["recipients"] == [{"employee_id": "e1", "display_name": "张三"}]
+    assert "citation_ids" not in body
+    assert body["citations_valid"] is True
     assert body["degraded"] is False
 
     denied = await client.post("/workforce/api/assistant/notice/draft", json={"team_id": "t2"})

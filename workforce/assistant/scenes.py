@@ -9,12 +9,16 @@ from workforce.auth import Identity
 from workforce.models import Confirmation, Employee
 
 
-def _validate_citations(output: dict) -> tuple[dict, bool]:
+def _validate_citations(output: dict, *, keeps_citations: bool = False) -> tuple[dict, bool]:
     # Scene cards never call the KB, so no chunk id is legitimately citable in this turn.
     cited = list(output.get("citation_ids") or [])
     hits: frozenset[str] = frozenset()
     kept = [chunk_id for chunk_id in cited if chunk_id in hits]
-    return {**output, "citation_ids": kept}, not cited
+    validated = {key: value for key, value in output.items() if key != "citation_ids"}
+    if keeps_citations:
+        # Only DailyBrief declares ``citation_ids``; HandoverNote/NoticeDraft must not gain it.
+        validated["citation_ids"] = kept
+    return validated, not cited
 
 
 async def collect_facts(
@@ -55,7 +59,7 @@ async def brief(
                 "supervisor_brief", {"facts": facts, "date": day.isoformat()}
             )
         )["output"]
-        narrative, citations_valid = _validate_citations(output)
+        narrative, citations_valid = _validate_citations(output, keeps_citations=True)
         degraded = False
     except AssistantUpstreamError:
         narrative = {
