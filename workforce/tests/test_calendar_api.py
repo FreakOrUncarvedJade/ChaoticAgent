@@ -241,17 +241,21 @@ async def test_feed_filters_by_team_timezone_today(client, session, as_identity)
     assert local_today != utc_today
     team = await session.get(Team, "t1")
     team.timezone = timezone
+    # The edge period ends on team-local today; the other one ended exactly on
+    # team-local yesterday. A UTC-date filter gets one of them wrong in either
+    # branch: when local = UTC-1 the edge period is dropped; when local = UTC+1
+    # the ended period is kept.
     session.add(Publication(id="pub_ends_today", team_id="t1", session_id="s_edge",
                             version=1, period_start=local_today - timedelta(days=1),
                             days=2, status="published", result_hash="h_edge"))
     session.add(Publication(id="pub_ended", team_id="t1", session_id="s_done",
-                            version=1, period_start=local_today - timedelta(days=3),
+                            version=1, period_start=local_today - timedelta(days=2),
                             days=2, status="published", result_hash="h_done"))
     session.add(Assignment(id="a_edge", publication_id="pub_ends_today", employee_id="e1",
                            date=local_today - timedelta(days=1), shift_id="edge",
                            start_time="08:00", end_time="16:00"))
     session.add(Assignment(id="a_done", publication_id="pub_ended", employee_id="e1",
-                           date=local_today - timedelta(days=3), shift_id="done",
+                           date=local_today - timedelta(days=2), shift_id="done",
                            start_time="08:00", end_time="16:00"))
     await session.commit()
     as_identity(Identity("u1", "E1", False))
