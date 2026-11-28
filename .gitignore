@@ -17,3 +17,8 @@ workforce.db
 build/
 # 外部基准数据集（NSPLib 等）：体积大、可重新下载，不入库
 data/external/
+# 本地模型（体积大，禁止入库）
+BAAI--bge-small-zh-v1.5/
+bge-reranker-v2-m3/
+# 知识库索引
+kb_index/
