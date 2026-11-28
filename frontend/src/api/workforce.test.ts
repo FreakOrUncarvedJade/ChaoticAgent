@@ -1,16 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  decideLeaveRequest,
   downloadPublicationCsv,
   getOperationsSummary,
   getPublication,
   getPublicationAnalytics,
   humanizeWorkforceError,
+  listLeaveRequests,
   markNotificationRead,
   myCalendarUrl,
+  myLeaveRequests,
   resetCalendarToken,
   respondConfirmation,
   sendReminders,
+  submitLeaveRequest,
 } from "./workforce";
 
 describe("respondConfirmation", () => {
@@ -194,6 +198,111 @@ describe("publication analytics", () => {
     await expect(getPublicationAnalytics("pub_1")).rejects.toThrow(
       "班次时间数据异常，请检查该版本排班",
     );
+  });
+});
+
+describe("leave requests", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("submits a leave request", async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ id: "lv_1", status: "pending" }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await submitLeaveRequest({
+      start_date: "2026-12-01",
+      end_date: "2026-12-02",
+      reason: "家中有事",
+    });
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/workforce-api/me/leave-requests");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({
+      start_date: "2026-12-01",
+      end_date: "2026-12-02",
+      reason: "家中有事",
+    });
+  });
+
+  it("loads my leave requests", async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await myLeaveRequests();
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/workforce-api/me/leave-requests");
+  });
+
+  it("lists team requests with an optional status filter", async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await listLeaveRequests("team_1", "pending");
+
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "/workforce-api/leave-requests?team_id=team_1&status=pending",
+    );
+  });
+
+  it("posts a decision", async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ id: "lv_1", status: "approved", revisions: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await decideLeaveRequest("lv_1", "approve");
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/workforce-api/leave-requests/lv_1/decision");
+    expect(JSON.parse(String(init?.body))).toEqual({ action: "approve", note: "" });
+  });
+
+  it("maps overlap and expired failures to Chinese hints", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ detail: "leave_overlap" }), {
+            status: 409,
+            headers: { "Content-Type": "application/json" },
+          }),
+      ),
+    );
+    await expect(myLeaveRequests()).rejects.toThrow("该时间段已有未结束的请假申请");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ detail: "leave_expired" }), {
+            status: 409,
+            headers: { "Content-Type": "application/json" },
+          }),
+      ),
+    );
+    await expect(myLeaveRequests()).rejects.toThrow("请假日期已过去，无法批准");
   });
 });
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import * as api from "../api/workforce";
+import { leaveImpactText, leaveStatusText, validateLeaveForm } from "./workforce/leaveLogic";
 
 const schedule = ref<api.MySchedule | null>(null);
 const reason = ref("");
@@ -10,6 +11,13 @@ const loading = ref(false);
 const submitting = ref(false);
 const calendarUrl = ref("");
 const calendarError = ref("");
+const leaveStart = ref("");
+const leaveEnd = ref("");
+const leaveReason = ref("");
+const leaveErrors = ref<string[]>([]);
+const leaveNotice = ref("");
+const leaveSubmitting = ref(false);
+const leaveItems = ref<api.LeaveRequestItem[]>([]);
 
 const STATUS_LABELS: Record<string, string> = {
   pending: "待确认",
@@ -75,9 +83,51 @@ async function copyCalendar(): Promise<void> {
   await navigator.clipboard.writeText(calendarUrl.value);
 }
 
+function localToday(): string {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
+async function loadLeaves(): Promise<void> {
+  try {
+    leaveItems.value = (await api.myLeaveRequests()).items;
+  } catch {
+    leaveItems.value = [];
+  }
+}
+
+async function submitLeave(): Promise<void> {
+  leaveErrors.value = validateLeaveForm(
+    { start: leaveStart.value, end: leaveEnd.value, reason: leaveReason.value },
+    localToday(),
+  );
+  leaveNotice.value = "";
+  if (leaveErrors.value.length) return;
+  leaveSubmitting.value = true;
+  try {
+    const created = await api.submitLeaveRequest({
+      start_date: leaveStart.value,
+      end_date: leaveEnd.value,
+      reason: leaveReason.value.trim(),
+    });
+    leaveNotice.value = `已提交，${leaveImpactText(created.impact)}`;
+    leaveStart.value = "";
+    leaveEnd.value = "";
+    leaveReason.value = "";
+    await loadLeaves();
+  } catch (e) {
+    leaveErrors.value = [e instanceof Error ? e.message : "提交失败"];
+  } finally {
+    leaveSubmitting.value = false;
+  }
+}
+
 onMounted(() => {
   void load();
   void loadCalendar();
+  void loadLeaves();
 });
 </script>
 
@@ -133,6 +183,37 @@ onMounted(() => {
         </p>
       </template>
     </div>
+    <div class="leave card">
+      <h3>请假</h3>
+      <div class="leave-form">
+        <label class="field">
+          开始日期
+          <input v-model="leaveStart" class="input" type="date" />
+        </label>
+        <label class="field">
+          结束日期
+          <input v-model="leaveEnd" class="input" type="date" />
+        </label>
+        <label class="field">
+          原因
+          <input v-model="leaveReason" class="input" placeholder="例如：家中有事" />
+        </label>
+        <button class="btn btn-primary" :disabled="leaveSubmitting" @click="submitLeave">
+          提交请假
+        </button>
+      </div>
+      <ul v-if="leaveErrors.length" class="form-error">
+        <li v-for="item in leaveErrors" :key="item">{{ item }}</li>
+      </ul>
+      <p v-if="leaveNotice" class="hint" role="status">{{ leaveNotice }}</p>
+      <ul v-if="leaveItems.length" class="list">
+        <li v-for="item in leaveItems" :key="item.id">
+          {{ item.start_date }} ~ {{ item.end_date }} · {{ leaveStatusText(item.status) }}
+          <span v-if="item.decision_note" class="hint">（{{ item.decision_note }}）</span>
+        </li>
+      </ul>
+      <p v-else class="hint">暂无请假申请</p>
+    </div>
   </section>
 </template>
 
@@ -140,4 +221,6 @@ onMounted(() => {
 h1 { margin: 0 0 12px; font-size: 18px; }
 .list { padding-left: 18px; line-height: 1.9; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.leave-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.leave-form .field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 </style>

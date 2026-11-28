@@ -26,6 +26,14 @@ const WORKFORCE_ERROR_MESSAGES: Record<string, string> = {
   publication_superseded: "该版本已被替换，无法提醒",
   forbidden: "无权进行该操作",
   invalid_shift_time: "班次时间数据异常，请检查该版本排班",
+  leave_reason_required: "请假原因至少 2 个字",
+  invalid_date_range: "开始日期不能晚于结束日期",
+  leave_in_past: "不能为过去的日期请假",
+  leave_overlap: "该时间段已有未结束的请假申请",
+  leave_already_decided: "该申请已处理，请刷新",
+  leave_expired: "请假日期已过去，无法批准",
+  decision_note_required: "拒绝理由至少 2 个字",
+  leave_decision_conflict: "申请已被处理，请刷新后重试",
 };
 
 const WORKFORCE_VALIDATION_MESSAGE = "输入有误，请检查表单";
@@ -327,6 +335,7 @@ export interface OperationsSummaryItem {
   > | null;
   counts: { pending: number; confirmed: number; declined: number; total: number };
   cost: { total: number; hours: number; missing_hourly_cost_count: number } | null;
+  pending_leaves: number;
 }
 
 export function getOperationsSummary() {
@@ -351,5 +360,77 @@ export function resetCalendarToken(employeeId: string) {
   return request<{ url: string }>(
     `/employees/${encodeURIComponent(employeeId)}/calendar-token/reset`,
     { method: "POST" },
+  );
+}
+
+export interface LeaveImpact {
+  publications: {
+    publication_id: string;
+    version: number;
+    assignments: {
+      date: string;
+      shift_id: string;
+      start_time: string;
+      end_time: string;
+    }[];
+  }[];
+  assignment_count: number;
+}
+
+export interface LeaveRequestItem {
+  id: string;
+  employee_id: string;
+  employee_no: string;
+  employee_name: string;
+  team_id: string;
+  start_date: string;
+  end_date: string;
+  reason: string;
+  status: "pending" | "approved" | "rejected";
+  decision_note: string;
+  decided_by: string;
+  decided_at: string | null;
+  created_at: string | null;
+  impact?: LeaveImpact;
+}
+
+export function submitLeaveRequest(body: {
+  start_date: string;
+  end_date: string;
+  reason: string;
+}) {
+  return request<LeaveRequestItem>("/me/leave-requests", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function myLeaveRequests() {
+  return request<{ items: LeaveRequestItem[] }>("/me/leave-requests");
+}
+
+export function listLeaveRequests(teamId: string, status?: string) {
+  const suffix = status ? `&status=${encodeURIComponent(status)}` : "";
+  return request<{ items: LeaveRequestItem[] }>(
+    `/leave-requests?team_id=${encodeURIComponent(teamId)}${suffix}`,
+  );
+}
+
+export interface LeaveDecisionResult {
+  id: string;
+  status: string;
+  decision_note?: string;
+  availability_id?: string;
+  revisions: { publication_id: string; version: number; removed_assignments: number }[];
+}
+
+export function decideLeaveRequest(
+  requestId: string,
+  action: "approve" | "reject",
+  note = "",
+) {
+  return request<LeaveDecisionResult>(
+    `/leave-requests/${encodeURIComponent(requestId)}/decision`,
+    { method: "POST", body: JSON.stringify({ action, note }) },
   );
 }

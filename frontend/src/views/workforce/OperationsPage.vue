@@ -67,6 +67,13 @@ onMounted(load);
           <p v-if="summaryCostText(item.cost)" class="cost">{{ summaryCostText(item.cost) }}</p>
         </template>
         <router-link
+          v-if="item.pending_leaves > 0"
+          class="leaves"
+          :to="{ path: '/workforce', query: { team: item.team_id, tab: 'leaves' } }"
+        >
+          待审批请假 {{ item.pending_leaves }}
+        </router-link>
+        <router-link
           class="btn btn-primary"
           :to="{ path: '/workforce', query: { team: item.team_id, tab: 'publications' } }"
         >
@@ -90,4 +97,5 @@ onMounted(load);
 .counts .declined { color: #b91c1c; }
 .counts .confirmed { color: #15803d; }
 .cost { margin: 0; font-size: 13px; color: var(--muted); }
+.leaves { font-size: 13px; color: #b45309; }
 </style>
