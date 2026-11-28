@@ -152,7 +152,12 @@ def cost_totals(
 
 def _is_interval_demand(payload: dict) -> bool:
     problem = payload.get("problem") if isinstance(payload, dict) else None
-    constraints = problem.get("constraints") if isinstance(problem, dict) else None
+    if not isinstance(problem, dict):
+        return False
+    intervals = problem.get("demand_intervals")
+    if isinstance(intervals, list) and intervals:
+        return True
+    constraints = problem.get("constraints")
     if not isinstance(constraints, list):
         return False
     for item in constraints:
@@ -162,6 +167,34 @@ def _is_interval_demand(payload: dict) -> bool:
         if isinstance(params, dict) and params.get("source") == "interval_demand":
             return True
     return False
+
+
+def _min_by_shift(payload: dict) -> dict[str, int]:
+    """Per-shift headcount floors declared by coverage constraints.
+
+    Mirrors ``ScheduleProblem.effective_demand``: the solver and verifier enforce
+    ``max(demand, min_by_shift)``, so the dashboard must use the same number.
+    """
+    problem = payload.get("problem") if isinstance(payload, dict) else None
+    constraints = problem.get("constraints") if isinstance(problem, dict) else None
+    if not isinstance(constraints, list):
+        return {}
+    minimums: dict[str, int] = {}
+    for item in constraints:
+        if not isinstance(item, dict) or item.get("type") != "coverage":
+            continue
+        params = item.get("params")
+        if not isinstance(params, dict):
+            continue
+        raw = params.get("min_by_shift")
+        if not isinstance(raw, dict):
+            continue
+        for shift_id, count in raw.items():
+            if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
+                continue
+            key = str(shift_id)
+            minimums[key] = max(minimums.get(key, 0), count)
+    return minimums
 
 
 def _parse_shifts(raw: object) -> tuple[list[dict], list[str]]:
@@ -227,6 +260,8 @@ def _overtime_warnings(
     period_end = publication.period_start + timedelta(days=publication.days - 1)
     buckets: dict[tuple[str, date], float] = {}
     for item in assignments:
+        # Week attribution follows the assignment date; a Sunday night shift that
+        # runs past midnight is still counted in Sunday's week (accepted simplification).
         week_start = item.date - timedelta(days=item.date.weekday())
         # Only judge weeks fully covered by the period; a truncated week is not a valid signal.
         if week_start < publication.period_start or (
@@ -240,7 +275,13 @@ def _overtime_warnings(
     warnings: list[dict] = []
     for (employee_id, week_start), hours in buckets.items():
         employee = employees.get(employee_id)
-        limit = float(employee.max_weekly_hours) if employee is not None else 40.0
+        if employee is None:
+            logger.warning(
+                "employee %s is missing from the directory; skipping overtime check",
+                employee_id,
+            )
+            continue
+        limit = float(employee.max_weekly_hours)
         if hours <= limit:
             continue
         warnings.append(
@@ -279,11 +320,12 @@ def coverage_summary(
         }
 
     assigned_counts = Counter((item.date, item.shift_id) for item in rows)
+    minimums = _min_by_shift(payload)
     items: list[dict] = []
     for offset in range(publication.days):
         day = publication.period_start + timedelta(days=offset)
         for shift in shifts:
-            demand = _demand_for(shift, day)
+            demand = max(_demand_for(shift, day), minimums.get(shift["id"], 0))
             assigned = assigned_counts.get((day, shift["id"]), 0)
             items.append(
                 {

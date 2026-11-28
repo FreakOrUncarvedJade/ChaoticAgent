@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime
 
 import httpx
 import pytest
@@ -293,6 +293,22 @@ async def test_summary_query_count_does_not_grow_with_teams(
     client, session, engine
 ):
     await _seed(session)
+    for assignment_id, publication_id, employee_id in [
+        ("qc1", "pub_t1", "e1"),
+        ("qc2", "pub_t2", "e3"),
+    ]:
+        session.add(
+            Assignment(
+                id=assignment_id,
+                publication_id=publication_id,
+                employee_id=employee_id,
+                date=date(2026, 12, 7),
+                shift_id="morning",
+                start_time="09:00",
+                end_time="17:00",
+            )
+        )
+    await session.commit()
     statements: list[str] = []
 
     def _before(_conn, _cursor, statement, _parameters, _context, _many):
@@ -319,6 +335,26 @@ async def test_summary_query_count_does_not_grow_with_teams(
                     result_hash=f"hx{index}",
                 )
             )
+            session.add(
+                Employee(
+                    id=f"te{index}",
+                    team_id=team_id,
+                    employee_no=f"TX{index}",
+                    display_name=f"临时{index}",
+                    hourly_cost=10,
+                )
+            )
+            session.add(
+                Assignment(
+                    id=f"ta{index}",
+                    publication_id=f"pub_{team_id}",
+                    employee_id=f"te{index}",
+                    date=date(2026, 12, 7),
+                    shift_id="morning",
+                    start_time="09:00",
+                    end_time="17:00",
+                )
+            )
         await session.commit()
 
         statements.clear()
@@ -326,3 +362,43 @@ async def test_summary_query_count_does_not_grow_with_teams(
         assert len(statements) == baseline
     finally:
         event.remove(engine.sync_engine, "before_cursor_execute", _before)
+
+
+async def test_summary_uses_the_newest_published_version(client, session):
+    await _seed(session)
+    employee = await session.get(Employee, "e1")
+    employee.hourly_cost = 20
+    session.add(
+        Publication(
+            id="pub_t1_v3",
+            team_id="t1",
+            session_id="s3",
+            version=3,
+            period_start=date(2026, 12, 14),
+            days=7,
+            status="published",
+            result_hash="h3",
+            published_at=datetime(2030, 1, 1, tzinfo=UTC),
+        )
+    )
+    session.add(
+        Assignment(
+            id="c3",
+            publication_id="pub_t1_v3",
+            employee_id="e1",
+            date=date(2026, 12, 14),
+            shift_id="morning",
+            start_time="09:00",
+            end_time="17:00",
+        )
+    )
+    await session.commit()
+
+    summary = (await client.get("/workforce/api/operations/summary")).json()
+    t1 = next(item for item in summary["items"] if item["team_id"] == "t1")
+    assert t1["publication"]["id"] == "pub_t1_v3"
+    assert t1["cost"] == {
+        "total": 160.0,
+        "hours": 8.0,
+        "missing_hourly_cost_count": 0,
+    }

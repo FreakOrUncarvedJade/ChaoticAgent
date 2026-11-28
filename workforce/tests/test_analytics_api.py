@@ -288,8 +288,48 @@ async def test_unconfigured_shift_is_reported(client, session):
     assert {row["shift_id"] for row in body["coverage"]["items"]} == {"morning"}
 
 
+async def test_coverage_honours_min_by_shift_floor(client, session):
+    await _seed(
+        session,
+        shifts=[{"id": "morning", "start": "09:00", "end": "17:00", "demand": 1}],
+        constraints=[
+            {"type": "coverage", "level": "hard", "params": {"min_by_shift": {"morning": 3}}}
+        ],
+    )
+    session.add(_assignment("a1"))
+    await session.commit()
+
+    body = (await client.get("/workforce/api/publications/pub_v2/analytics")).json()
+
+    first = body["coverage"]["items"][0]
+    assert first["demand"] == 3
+    assert first["gap"] == 2
+    assert body["coverage"]["total_gap"] == 2 + 6 * 3
+
+
+async def test_interval_demand_detected_from_declared_intervals(client, session):
+    await _seed(session)
+    publication = await session.get(Publication, "pub_v2")
+    publication.payload = {
+        "problem": {
+            "shifts": [MORNING],
+            "constraints": [],
+            "demand_intervals": [{"weekday": 0, "start": "09:00", "end": "17:00", "agents_required": 2}],
+        },
+        "solution": {"assignments": []},
+    }
+    await session.commit()
+
+    body = (await client.get("/workforce/api/publications/pub_v2/analytics")).json()
+
+    assert body["coverage"]["basis"] == "interval_demand"
+
+
 async def test_overtime_only_warns_for_complete_weeks(client, session):
     await _seed(session)
+    # 上限压到 32h，使“截断周”用例的 40h 在守卫失效时必然报警，测试才有判别力。
+    employee = await session.get(Employee, "e1")
+    employee.max_weekly_hours = 32
     for offset in range(6):
         session.add(_assignment(f"ot{offset}", day_offset=offset))
     session.add(
@@ -319,7 +359,7 @@ async def test_overtime_only_warns_for_complete_weeks(client, session):
             "employee_name": "张三",
             "week_start": "2026-12-07",
             "hours": 48.0,
-            "max_weekly_hours": 40.0,
+            "max_weekly_hours": 32.0,
         }
     ]
 

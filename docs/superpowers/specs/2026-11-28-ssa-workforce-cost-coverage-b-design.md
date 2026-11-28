@@ -32,8 +32,8 @@ A 组解决了「发出去、催确认、导出」。主管紧接着要回答两
 - **工时**：`Assignment.start_time` / `end_time`（`HH:MM`）。`end <= start` 视为跨天，分钟数 = `end + 24*60 - start`；小时数 = 分钟数 / 60，四舍五入 2 位。例：`22:00–06:00` = 8.00h。
 - **成本**：`工时 × Employee.hourly_cost`，单条与合计四舍五入 2 位。金额单位沿用 `hourly_cost` 的录入单位，不做币种换算。
 - **时薪未配置**：`hourly_cost == 0` 或员工记录已不存在时，该员工不计入成本合计，列入 `missing_hourly_cost`（姓名回退为 `employee_id`），前端提示「未配置时薪 N 人，未计入合计」。
-- **需求**：来自 `Publication.payload["problem"]["shifts"]`。单日需求 = `demand_by_weekday[date.weekday()]`（存在时）否则 `demand`；与 `ScheduleProblem.demand_for` 完全一致，不另立规则。
-- **覆盖基准**：若 `problem.constraints` 中存在 `type == "coverage"` 且 `params.source == "interval_demand"`，说明该班表按时间片需求排班，班次级 `demand` 不代表真实需求；此时 `basis = "interval_demand"`，`items = []`，`total_gap = 0`，前端提示「该班表按时间片需求排班，不提供班次级缺口」。
+- **需求**：来自 `Publication.payload["problem"]["shifts"]`。单日需求 = `demand_by_weekday[date.weekday()]`（存在时）否则 `demand`；再与 `coverage` 约束声明的 `min_by_shift` 取较大者，即 `max(模板需求, min_by_shift)`。这与求解器 `ScheduleProblem.effective_demand` 及 `solver/verify.py` 的校验口径一致，不另立规则。
+- **覆盖基准**：若 `problem.demand_intervals` 非空，或 `problem.constraints` 中存在 `type == "coverage"` 且 `params.source == "interval_demand"`，说明该班表按时间片需求排班，班次级 `demand` 不代表真实需求；此时 `basis = "interval_demand"`，`items = []`，`total_gap = 0`，前端提示「该班表按时间片需求排班，不提供班次级缺口」。
 - **覆盖条目**：按 `(date, shift_id)` 聚合 assignment 条数（唯一约束保证同日同班同员工不重复）。`gap = demand - assigned`，正数为缺口，负数为超员。
 - **需求不可用**：`shifts` 非法、`demand` 非整数、`demand_by_weekday` 键值非法时，该班次 id 进入 `unconfigured_shifts`，不参与缺口计算，前端提示。
 - **周工时预警**：按 ISO 周（周一为起点）聚合员工工时；仅当该周 7 天全部落在周期 `[period_start, period_start + days - 1]` 内才判定，避免周期截断误报；`hours > max_weekly_hours` 时列入 `overtime_warnings`。
@@ -175,10 +175,10 @@ A 组解决了「发出去、催确认、导出」。主管紧接着要回答两
 2. 工时与成本：白天班 `09:00–17:00` × 时薪 20 = 160；夜班 `22:00–06:00` 计 8h。
 3. `hourly_cost == 0`：不计入 `total`，列入 `missing_hourly_cost`。
 4. `by_employee` / `by_date` / `by_shift` 聚合值与排序。
-5. 覆盖：`demand_by_weekday` 覆盖当周需求；缺口与超员的正负号。
-6. `interval_demand` 基准：`items` 为空、`basis = "interval_demand"`。
+5. 覆盖：`demand_by_weekday` 覆盖当周需求；`min_by_shift` 高于模板需求时取较大值；缺口与超员的正负号。
+6. `interval_demand` 基准：`items` 为空、`basis = "interval_demand"`（分别由 `constraints` 与 `demand_intervals` 触发）。
 7. 需求声明非法：班次进入 `unconfigured_shifts`，不参与缺口。
-8. 周工时：完整自然周内超限报警；跨周期截断的周不报警。
+8. 周工时：完整自然周内超限报警；跨周期截断的周不报警（用低于 32h 的上限构造，确保守卫失效时测试必红）。
 9. `previous`：取同周期低版本并给出正确差量；无上一版为 `null`。
 10. `superseded` 版本可查询。
 11. 无 assignment：全 0 且缺口按需求计。
