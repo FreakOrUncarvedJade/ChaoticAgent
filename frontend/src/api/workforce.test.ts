@@ -7,9 +7,12 @@ import {
   decideSwapRequest,
   decideSwapTarget,
   downloadPublicationCsv,
+  fillGap,
+  getGapCandidates,
   getOperationsSummary,
   getPublication,
   getPublicationAnalytics,
+  getPublicationGaps,
   humanizeWorkforceError,
   listLeaveRequests,
   listSwapRequests,
@@ -416,6 +419,61 @@ describe("swap requests", () => {
       shift_id: "morning",
     }).catch((e) => e);
     expect(error).toBeInstanceOf(WorkforceApiError);
+  });
+});
+
+describe("gap endpoints", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("loads gaps and candidates", async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getPublicationGaps("pub_1");
+    await getGapCandidates("pub_1", "2026-12-10", "morning");
+
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+      "/workforce-api/publications/pub_1/gaps",
+      "/workforce-api/publications/pub_1/gaps/candidates?date=2026-12-10&shift_id=morning",
+    ]);
+  });
+
+  it("posts a fill request", async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(
+          JSON.stringify({
+            publication_id: "pub_2",
+            version: 4,
+            date: "2026-12-10",
+            shift_id: "morning",
+            employee_id: "emp_1",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fillGap("pub_1", {
+      date: "2026-12-10",
+      shift_id: "morning",
+      employee_id: "emp_1",
+    });
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/workforce-api/publications/pub_1/gaps/fill");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({
+      date: "2026-12-10",
+      shift_id: "morning",
+      employee_id: "emp_1",
+    });
   });
 });
 

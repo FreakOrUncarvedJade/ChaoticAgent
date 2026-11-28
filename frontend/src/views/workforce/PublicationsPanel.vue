@@ -4,6 +4,7 @@ import * as api from "../../api/workforce";
 import { buildPrintGrid } from "./publicationGrid";
 import { canRemind } from "./operationsLogic";
 import CostCoveragePanel from "./CostCoveragePanel.vue";
+import GapPanel from "./GapPanel.vue";
 
 const props = defineProps<{ teamId: string }>();
 
@@ -161,6 +162,17 @@ async function onSelect(event: Event): Promise<void> {
   }
 }
 
+async function onGapFilled(result: { publication_id: string; version: number }): Promise<void> {
+  await load();
+  selectedId.value = result.publication_id;
+  try {
+    await loadDetail(selectedId.value);
+  } catch (e) {
+    detail.value = null;
+    error.value = message(e);
+  }
+}
+
 watch(
   () => props.teamId,
   () => {
@@ -213,6 +225,11 @@ watch(
       </div>
       <p v-if="detail.status !== 'published'" class="hint">该版本已被替换，仅可查看，无法提醒。</p>
       <CostCoveragePanel :publication-id="detail.id" />
+      <GapPanel
+        v-if="detail.status === 'published'"
+        :publication-id="detail.id"
+        @filled="onGapFilled"
+      />
       <div v-if="reminderMessage" class="reminder-box">
         <textarea class="input" rows="3" readonly :value="reminderMessage" />
         <button type="button" class="btn" @click="copyReminder">复制文案</button>

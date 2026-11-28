@@ -373,6 +373,7 @@ export interface OperationsSummaryItem {
   counts: { pending: number; confirmed: number; declined: number; total: number };
   cost: { total: number; hours: number; missing_hourly_cost_count: number } | null;
   pending_leaves: number;
+  pending_swaps: number;
 }
 
 export function getOperationsSummary() {
@@ -572,4 +573,66 @@ export function decideSwapRequest(
     `/swap-requests/${encodeURIComponent(requestId)}/decision`,
     { method: "POST", body: JSON.stringify({ action, note }) },
   );
+}
+
+export interface GapItem {
+  date: string;
+  shift_id: string;
+  demand: number;
+  assigned: number;
+  gap: number;
+  start_time: string;
+  end_time: string;
+  required_skills: string[];
+}
+
+export interface GapCandidate {
+  employee_id: string;
+  employee_no: string;
+  employee_name: string;
+  weekly_hours: number;
+  hours_after: number;
+  cost_delta: number;
+}
+
+export interface GapExcluded {
+  employee_id: string;
+  employee_no: string;
+  employee_name: string;
+  reason: string;
+}
+
+export interface GapList {
+  publication: { id: string; version: number };
+  basis: string;
+  items: GapItem[];
+}
+
+export function getPublicationGaps(publicationId: string) {
+  return request<GapList>(
+    `/publications/${encodeURIComponent(publicationId)}/gaps`,
+  );
+}
+
+export function getGapCandidates(publicationId: string, date: string, shiftId: string) {
+  return request<{ items: GapCandidate[]; excluded: GapExcluded[] }>(
+    `/publications/${encodeURIComponent(publicationId)}/gaps/candidates` +
+      `?date=${encodeURIComponent(date)}&shift_id=${encodeURIComponent(shiftId)}`,
+  );
+}
+
+export function fillGap(
+  publicationId: string,
+  body: { date: string; shift_id: string; employee_id: string },
+) {
+  return request<{
+    publication_id: string;
+    version: number;
+    date: string;
+    shift_id: string;
+    employee_id: string;
+  }>(`/publications/${encodeURIComponent(publicationId)}/gaps/fill`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 }

@@ -74,6 +74,13 @@ onMounted(load);
           待审批请假 {{ item.pending_leaves }}
         </router-link>
         <router-link
+          v-if="item.pending_swaps > 0"
+          class="leaves"
+          :to="{ path: '/workforce', query: { team: item.team_id, tab: 'swaps' } }"
+        >
+          待审批换班 {{ item.pending_swaps }}
+        </router-link>
+        <router-link
           class="btn btn-primary"
           :to="{ path: '/workforce', query: { team: item.team_id, tab: 'publications' } }"
         >
