@@ -24,7 +24,16 @@ from common.logging import setup_logging
 from common.models import SchedulePeriod, ScheduleSession, ScheduleTemplate, User
 from constraints.dsl.models import Constraint, DemandInterval, ScheduleProblem
 from constraints.dsl.templates import load_template
-from orchestrator import assistant_api, auth, internal_api, periods, reviews, settings_api, template_api
+from orchestrator import (
+    assistant_api,
+    auth,
+    internal_api,
+    llm_gateway,
+    periods,
+    reviews,
+    settings_api,
+    template_api,
+)
 from orchestrator.audit import AuditAdapter, AuditRepo
 from orchestrator.clients import HttpConstraintClient, HttpSolverClient
 from orchestrator.llm_runtime import DbLlm
@@ -103,6 +112,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="SSA Orchestrator", version="0.1.0", lifespan=lifespan)
 app.include_router(auth.router)
 app.include_router(internal_api.router)
+app.include_router(llm_gateway.api.router)
 app.include_router(settings_api.router)
 app.include_router(assistant_api.router)
 app.include_router(template_api.router)
