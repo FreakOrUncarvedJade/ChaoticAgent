@@ -9,6 +9,7 @@ import TemplatesPage from "./views/TemplatesPage.vue";
 import WorkforcePage from "./views/WorkforcePage.vue";
 import WorkspaceView from "./views/WorkspaceView.vue";
 import OperationsPage from "./views/workforce/OperationsPage.vue";
+import SupervisorAssistantPage from "./views/workforce/SupervisorAssistantPage.vue";
 import { useAuthStore } from "./stores/auth";
 import { useWorkforceStore } from "./stores/workforce";
 
@@ -30,6 +31,7 @@ export const router = createRouter({
         { path: "templates", name: "templates", component: TemplatesPage },
         { path: "workforce", name: "workforce", component: WorkforcePage },
         { path: "workforce/todos", name: "workforce-todos", component: OperationsPage },
+        { path: "workforce/assistant", name: "workforce-assistant", component: SupervisorAssistantPage },
         { path: "me", name: "me", component: EmployeePortalPage },
         { path: "settings/api", name: "settings-api", component: LlmSettingsPage },
         { path: "settings/profile", name: "settings-profile", component: ProfilePage },
@@ -62,6 +64,7 @@ router.beforeEach(async (to) => {
     if (to.name === "me" && wf.role !== "employee") return { name: "workforce" };
     if (to.name === "workforce" && wf.role === "employee") return { name: "me" };
     if (to.name === "workforce-todos" && wf.role === "employee") return { name: "me" };
+    if (to.name === "workforce-assistant" && wf.role === "employee") return { name: "me" };
   }
   if (user.must_change_password && to.name !== "settings-profile") {
     return { name: "settings-profile", query: { force: "1" } };

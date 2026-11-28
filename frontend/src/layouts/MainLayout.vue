@@ -44,6 +44,15 @@ async function onLogout(): Promise<void> {
           排班待办
         </router-link>
         <router-link
+          v-if="wf.role !== 'employee'"
+          to="/workforce/assistant"
+          class="nav-item"
+          :class="{ active: route.name === 'workforce-assistant' }"
+          :aria-current="route.name === 'workforce-assistant' ? 'page' : undefined"
+        >
+          值班助手
+        </router-link>
+        <router-link
           v-if="wf.role === 'employee'"
           to="/me"
           class="nav-item"
