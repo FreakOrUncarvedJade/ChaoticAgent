@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import type { KbDocument, KbStatus } from "../api/client";
 import { deleteKbDocument, listKbDocuments, reindexKb, uploadKbDocument } from "../api/client";
+import DocAuditPanel from "../components/DocAuditPanel.vue";
 import { useToastStore } from "../stores/toast";
 
 const toast = useToastStore();
@@ -13,6 +14,7 @@ const error = ref("");
 const selectedName = ref("");
 const selectedContent = ref("");
 const fileInput = ref<HTMLInputElement | null>(null);
+const auditPanel = ref<InstanceType<typeof DocAuditPanel> | null>(null);
 
 const canUpload = computed(
   () => Boolean(selectedName.value && selectedContent.value.trim() && !busy.value),
@@ -65,11 +67,12 @@ async function onUpload(): Promise<void> {
       name: selectedName.value,
       content: selectedContent.value,
     });
-    toast.push("success", `已上传 ${result.name ?? selectedName.value}，索引 ${result.chunks} 个片段`);
+    toast.push("success", `已提交审计：${result.audit_id}，审计通过后自动入库`);
     selectedName.value = "";
     selectedContent.value = "";
     if (fileInput.value) fileInput.value.value = "";
-    await load();
+    // 审计通过后才会入库，这里只刷新审计面板，不刷新语料列表。
+    void auditPanel.value?.refresh();
   } catch (e) {
     error.value = message(e);
     toast.push("error", error.value);
@@ -117,7 +120,7 @@ onMounted(load);
     <header class="page-head">
       <div>
         <h2>SOP 知识库</h2>
-        <p class="hint">维护值班助手检索使用的制度与 SOP 文档；上传或删除后自动重建索引。</p>
+        <p class="hint">维护值班助手检索使用的制度与 SOP 文档；上传后先进入审计，通过后自动入库。</p>
       </div>
       <button type="button" class="btn" :disabled="busy || loading" @click="onReindex">
         {{ busy ? "处理中…" : "重建索引" }}
@@ -183,6 +186,8 @@ onMounted(load);
       </table>
     </section>
 
+    <DocAuditPanel ref="auditPanel" scope="admin" @ingested="load" />
+
     <form class="card uploader" @submit.prevent="onUpload">
       <h3>上传语料</h3>
       <p class="hint">仅支持 .md 文件，单个文件不超过 200 KB。</p>
@@ -192,7 +197,7 @@ onMounted(load);
       </p>
       <div>
         <button type="submit" class="btn btn-primary" :disabled="!canUpload">
-          {{ busy ? "上传中…" : "上传并重建索引" }}
+          {{ busy ? "提交中…" : "提交审计" }}
         </button>
       </div>
     </form>

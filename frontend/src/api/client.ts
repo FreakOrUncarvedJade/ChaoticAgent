@@ -314,7 +314,7 @@ export function listKbDocuments(scope: KbScope = "admin") {
 }
 
 export function uploadKbDocument(body: { name: string; content: string }, scope: KbScope = "admin") {
-  return request<KbRebuildResult>(`/v1/kb/documents${kbQuery(scope)}`, {
+  return request<AuditSubmitResult>(`/v1/kb/documents${kbQuery(scope)}`, {
     method: "POST",
     body: JSON.stringify(body),
   });
@@ -329,6 +329,169 @@ export function deleteKbDocument(name: string, scope: KbScope = "admin") {
 
 export function reindexKb(scope: KbScope = "admin") {
   return request<KbRebuildResult>(`/v1/kb/reindex${kbQuery(scope)}`, { method: "POST" });
+}
+
+export type AuditVerdict = "allowed" | "unrelated" | "rejected";
+export type AuditAction = "allow" | "reject" | "archive";
+export type AuditTaskStatus =
+  | "pending"
+  | "reading"
+  | "retrieving"
+  | "analyzing"
+  | "verifying"
+  | "baseline"
+  | "summarizing"
+  | "ingesting"
+  | "pending_review"
+  | "needs_review"
+  | "ingested"
+  | "rejected_final"
+  | "archived"
+  | "failed";
+
+export interface AuditTask {
+  audit_id: string;
+  name: string;
+  scope: KbScope;
+  status: AuditTaskStatus;
+  stage: string;
+  progress: number;
+  verdict: AuditVerdict | null;
+  risk_score: number;
+  budget_exceeded: boolean;
+  summary: string;
+  review_hint: string;
+  token_usage: number;
+  reviewed_by: string | null;
+  review_action: AuditAction | null;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface AuditFinding {
+  dimension: string;
+  severity: string;
+  quote: string;
+  reason: string;
+  confidence: number;
+  agent: string;
+  verified_status: string;
+  rationale: string;
+}
+
+export interface AuditBaselineCheck {
+  rule_id: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface AuditEvidence {
+  source: string;
+  snippet: string;
+  score: number;
+}
+
+export interface AuditTaskDetail extends AuditTask {
+  baseline_version: number | null;
+  dimension_scores: Record<string, number>;
+  baseline_checks: AuditBaselineCheck[];
+  evidence: AuditEvidence[];
+  queries: string[];
+  review_comment: string | null;
+  reviewed_at: string | null;
+  review_log: Array<{ action: string; comment: string; by: string; at: string }>;
+  findings: AuditFinding[];
+}
+
+export interface AuditTaskList {
+  items: AuditTask[];
+  total: number;
+}
+
+export interface AuditSubmitResult {
+  audit_id: string;
+  status: AuditTaskStatus;
+}
+
+export interface AuditSensitivePattern {
+  name: string;
+  regex: string;
+  severity: string;
+}
+
+export interface AuditBaseline {
+  version: number;
+  doc_classes: string[];
+  required_elements: string[];
+  blacklist_keywords: string[];
+  blocked_topics: string[];
+  sensitive_patterns: AuditSensitivePattern[];
+}
+
+export interface AuditBudget {
+  used_today: number;
+  doc_token_budget: number;
+  daily_token_budget: number;
+}
+
+export interface AuditBudgetInput {
+  doc_token_budget: number;
+  daily_token_budget: number;
+}
+
+export function listAuditTasks(scope: KbScope = "admin", status?: string, limit = 50) {
+  const params = new URLSearchParams({ scope, limit: String(limit) });
+  if (status) params.set("status", status);
+  return request<AuditTaskList>(`/v1/audit/tasks?${params.toString()}`);
+}
+
+export function getAuditTask(auditId: string) {
+  return request<AuditTaskDetail>(`/v1/audit/tasks/${encodeURIComponent(auditId)}`);
+}
+
+export function getAuditSource(auditId: string) {
+  return request<{ audit_id: string; name: string; content: string }>(
+    `/v1/audit/tasks/${encodeURIComponent(auditId)}/source`,
+  );
+}
+
+export function reviewAuditTask(auditId: string, action: AuditAction, comment = "") {
+  return request<AuditTask>(`/v1/audit/tasks/${encodeURIComponent(auditId)}/review`, {
+    method: "POST",
+    body: JSON.stringify({ action, comment }),
+  });
+}
+
+export function retryAuditTask(auditId: string) {
+  return request<AuditTask>(`/v1/audit/tasks/${encodeURIComponent(auditId)}/retry`, {
+    method: "POST",
+  });
+}
+
+export function getAuditBaseline() {
+  return request<AuditBaseline>("/v1/audit/baseline");
+}
+
+export function saveAuditBaseline(body: AuditBaseline) {
+  return request<AuditBaseline>("/v1/audit/baseline", {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
+export function getAuditBudget() {
+  return request<AuditBudget>("/v1/audit/budget");
+}
+
+export function saveAuditBudget(body: AuditBudgetInput) {
+  return request<AuditBudget>("/v1/audit/budget", {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
+export function auditReportUrl(auditId: string, format: "md" | "json" = "md"): string {
+  return `${BASE}/v1/audit/tasks/${encodeURIComponent(auditId)}/report?format=${format}`;
 }
 
 export interface RagQuota {
