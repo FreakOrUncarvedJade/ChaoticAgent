@@ -2,13 +2,17 @@
 
 
 class ScriptedLlm:
-    def __init__(self, responses: dict[str, dict]):
+    def __init__(self, responses: dict[str, dict], *, fail_first: list[Exception] | None = None):
         self.responses = responses
+        # 故障注入：按顺序在返回成功结果前抛出，用于覆盖重试与失败路径。
+        self.fail_first = list(fail_first or [])
         self.calls: list[dict] = []
         self.last_usage = {"total_tokens": 100}
 
-    async def complete_json(self, *, system: str, user: str, schema, temperature: int = 0):
+    async def complete_json(self, *, system: str, user: str, schema, temperature: float = 0.0):
         self.calls.append({"system": system, "user": user})
+        if self.fail_first:
+            raise self.fail_first.pop(0)
         if schema.__name__ not in self.responses:
             raise AssertionError(f"missing scripted response for {schema.__name__}")
         return schema.model_validate(self.responses[schema.__name__])

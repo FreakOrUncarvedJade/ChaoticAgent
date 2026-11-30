@@ -49,6 +49,9 @@ def split_sections(text: str, *, max_chars: int = MAX_SECTION_CHARS) -> list[Sec
         content = "\n".join(body).strip()
         body = []
         if not content:
+            # 标题后无正文时仍保留该标题自身的原文，避免首个标题被后续标题覆盖而丢失。
+            if heading:
+                sections.append(Section(order=len(sections) + 1, heading=heading, text=heading, kind=kind))
             return
         for piece in _chunk(content, max_chars):
             sections.append(Section(order=len(sections) + 1, heading=heading, text=piece, kind=kind))

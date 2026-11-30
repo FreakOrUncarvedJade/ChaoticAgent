@@ -16,6 +16,7 @@ async def run_json(llm, *, system: str, user: str, schema: type[T], retries: int
         prompt = user if last is None else f"{user}\n\n上一次输出不合格：{last}。请只输出符合 schema 的 JSON。"
         try:
             return await llm.complete_json(system=system, user=prompt, schema=schema)
-        except (LlmError, PydanticValidationError, ValueError) as exc:
+        except (LlmError, PydanticValidationError) as exc:
             last = exc
-    raise LlmError("审计 Agent 输出无法解析", details={"cause": str(last)})
+    # 只记录异常类型，避免把模型回显的原文或敏感内容带进错误与日志。
+    raise LlmError("审计 Agent 输出无法解析", details={"cause": type(last).__name__})

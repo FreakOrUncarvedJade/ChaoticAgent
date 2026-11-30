@@ -1,14 +1,20 @@
+import pytest
+from pydantic import ValidationError
+
+from audit_service.agents.base import run_json
 from audit_service.agents.reader import read_document
-from audit_service.schemas import Section
+from audit_service.schemas import ReaderFactsOut, Section
 from audit_service.split import split_sections
 from audit_service.tests.fakes import ScriptedLlm
+from common.errors import LlmError
 
 
 def test_split_markdown_headings():
     sections = split_sections("# 请假制度\n\n## 发布部门\n\n人力资源部\n\n## 生效日期\n\n2026-01-01")
-    assert [s.heading for s in sections] == ["发布部门", "生效日期"]
+    assert [s.heading for s in sections] == ["请假制度", "发布部门", "生效日期"]
     assert sections[0].kind == "chapter"
-    assert sections[0].text == "人力资源部"
+    assert sections[0].text == "请假制度"
+    assert sections[1].text == "人力资源部"
 
 
 def test_split_long_paragraph_respects_limit():
@@ -23,19 +29,41 @@ def test_split_plain_text_returns_single_section():
     assert sections[0].kind == "paragraph"
 
 
+def test_split_legal_article_markers():
+    sections = split_sections("第一条 目的\n\n正文\n\n第二条 适用范围\n\n正文")
+    assert [s.heading for s in sections] == ["第一条 目的", "第二条 适用范围"]
+    assert all(s.kind == "article" for s in sections)
+    assert [s.order for s in sections] == [1, 2]
+
+
 async def test_reader_extracts_facts_per_section():
     llm = ScriptedLlm({"ReaderFactsOut": {"facts": [{"name": "发布部门", "value": "人力资源部"}]}})
     sections, facts = await read_document(
         llm, "# 请假制度\n\n## 发布部门\n\n人力资源部\n\n## 生效日期\n\n2026-01-01"
     )
-    assert len(sections) == 2
-    assert [f.section_order for f in facts] == [1, 2]
-    assert "章节标题：发布部门" in llm.calls[0]["user"]
+    assert len(sections) == 3
+    assert [f.section_order for f in facts] == [1, 2, 3]
+    assert any("章节标题：发布部门" in call["user"] for call in llm.calls)
+
+
+async def test_run_json_retries_with_failure_hint():
+    llm = ScriptedLlm(
+        {"ReaderFactsOut": {"facts": [{"name": "发布部门", "value": "人力资源部"}]}},
+        fail_first=[LlmError("模型输出不是合法 JSON")],
+    )
+    out = await run_json(llm, system="系统", user="用户", schema=ReaderFactsOut)
+    assert out.facts[0].name == "发布部门"
+    assert "上一次输出不合格" not in llm.calls[0]["user"]
+    assert "上一次输出不合格" in llm.calls[1]["user"]
+
+
+async def test_run_json_raises_llm_error_with_cause_after_retries():
+    llm = ScriptedLlm({"ReaderFactsOut": {"facts": []}}, fail_first=[LlmError("a"), LlmError("b")])
+    with pytest.raises(LlmError) as exc:
+        await run_json(llm, system="系统", user="用户", schema=ReaderFactsOut)
+    assert exc.value.details["cause"] == "LlmError"
 
 
 def test_section_schema_rejects_unknown_kind():
-    import pytest
-    from pydantic import ValidationError
-
     with pytest.raises(ValidationError):
         Section(order=1, text="x", kind="unknown")
