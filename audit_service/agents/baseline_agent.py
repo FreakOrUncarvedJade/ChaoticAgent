@@ -1,0 +1,105 @@
+"""基线 Agent：关键词与正则走确定性规则，模型只辅助分类。"""
+
+import re
+
+from audit_service.agents.base import run_json
+from audit_service.prompts import BASELINE_PROMPT, SYSTEM_PREFIX
+from audit_service.schemas import BaselineCheck, BaselineOut, FindingRecord, Section
+from common.audit_settings import AuditBaseline
+from common.llm import LlmClient
+
+
+def mask_value(value: str) -> str:
+    """敏感值只保留首 2 位与末 4 位，其余星号。"""
+    if len(value) <= 8:
+        return "*" * len(value)
+    return f"{value[:2]}{'*' * (len(value) - 6)}{value[-4:]}"
+
+
+def deterministic_checks(text: str, baseline: AuditBaseline) -> tuple[list[BaselineCheck], list[FindingRecord]]:
+    checks: list[BaselineCheck] = []
+    findings: list[FindingRecord] = []
+
+    for element in baseline.required_elements:
+        passed = element in text
+        checks.append(
+            BaselineCheck(rule_id=f"required:{element}", passed=passed, detail="已找到" if passed else "未找到")
+        )
+
+    for keyword in baseline.blacklist_keywords:
+        if keyword in text:
+            checks.append(BaselineCheck(rule_id=f"blacklist:{keyword}", passed=False, detail="命中黑名单", quote=keyword))
+            findings.append(
+                FindingRecord(
+                    dimension="malicious",
+                    severity="high",
+                    quote=keyword,
+                    reason=f"命中黑名单关键词：{keyword}",
+                    confidence=100,
+                    agent="baseline",
+                    verified_status="confirmed",
+                )
+            )
+
+    for topic in baseline.blocked_topics:
+        if topic in text:
+            checks.append(BaselineCheck(rule_id=f"blocked:{topic}", passed=False, detail="命中违禁主题", quote=topic))
+            findings.append(
+                FindingRecord(
+                    dimension="malicious",
+                    severity="high",
+                    quote=topic,
+                    reason=f"包含违禁主题：{topic}",
+                    confidence=100,
+                    agent="baseline",
+                    verified_status="confirmed",
+                )
+            )
+
+    seen: set[str] = set()
+    for pattern in baseline.sensitive_patterns:
+        match = re.search(pattern.regex, text)
+        if not match:
+            continue
+        quote = mask_value(match.group(0))
+        if quote in seen:
+            continue
+        seen.add(quote)
+        checks.append(
+            BaselineCheck(rule_id=f"sensitive:{pattern.name}", passed=False, detail="命中敏感信息", quote=quote)
+        )
+        findings.append(
+            FindingRecord(
+                dimension="sensitive",
+                severity=pattern.severity,
+                quote=quote,
+                reason=f"检测到{pattern.name}",
+                confidence=100,
+                agent="baseline",
+                verified_status="confirmed",
+            )
+        )
+    return checks, findings
+
+
+async def run_baseline(
+    llm: LlmClient, *, text: str, sections: list[Section], baseline: AuditBaseline
+) -> tuple[str, list[BaselineCheck], list[FindingRecord]]:
+    checks, findings = deterministic_checks(text, baseline)
+    user = f"可选分类：{'、'.join(baseline.doc_classes)}\n\n文档节选：\n{text[:1500]}"
+    out = await run_json(llm, system=SYSTEM_PREFIX + BASELINE_PROMPT, user=user, schema=BaselineOut)
+    existing = {item.rule_id for item in checks}
+    checks.extend(item for item in out.baseline_checks if item.rule_id not in existing)
+    findings.extend(
+        FindingRecord(
+            dimension=item.dimension,
+            severity=item.severity,
+            quote=item.quote[:1000],
+            reason=item.reason[:1000],
+            confidence=item.confidence,
+            agent="baseline",
+            verified_status="pending",
+        )
+        for item in out.findings
+    )
+    return out.doc_class.strip() or "其他", checks, findings

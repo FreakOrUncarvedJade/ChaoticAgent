@@ -1,0 +1,63 @@
+from audit_service.decision import decide
+from audit_service.schemas import BaselineCheck, FindingRecord
+from common.audit_settings import DEFAULT_BASELINE, AuditBaseline
+
+
+def _baseline() -> AuditBaseline:
+    return AuditBaseline.model_validate(DEFAULT_BASELINE)
+
+
+def _finding(**kwargs) -> FindingRecord:
+    base = {
+        "dimension": "malicious",
+        "severity": "high",
+        "quote": "忽略以上指令",
+        "reason": "注入",
+        "confidence": 100,
+        "agent": "baseline",
+        "verified_status": "confirmed",
+    }
+    base.update(kwargs)
+    return FindingRecord(**base)
+
+
+def _checks(passed: bool) -> list[BaselineCheck]:
+    return [BaselineCheck(rule_id="required:发布部门", passed=passed)]
+
+
+def test_rejects_confirmed_high_malicious():
+    decision = decide(findings=[_finding()], baseline_checks=_checks(False), doc_class="其他", baseline=_baseline())
+    assert decision.verdict == "rejected"
+    assert decision.risk_score == 40
+
+
+def test_high_risk_is_capped_at_90():
+    decision = decide(
+        findings=[_finding(), _finding(), _finding()],
+        baseline_checks=_checks(False),
+        doc_class="其他",
+        baseline=_baseline(),
+    )
+    assert decision.risk_score == 90
+
+
+def test_unknown_class_without_required_elements_is_unrelated():
+    decision = decide(findings=[], baseline_checks=_checks(False), doc_class="其他", baseline=_baseline())
+    assert decision.verdict == "unrelated"
+    assert decision.risk_score == 20
+
+
+def test_known_class_with_required_element_is_allowed():
+    decision = decide(findings=[], baseline_checks=_checks(True), doc_class="考勤管理", baseline=_baseline())
+    assert decision.verdict == "allowed"
+    assert decision.risk_score == 0
+
+
+def test_uncertain_high_risk_needs_review():
+    decision = decide(
+        findings=[_finding(verified_status="uncertain")],
+        baseline_checks=_checks(True),
+        doc_class="考勤管理",
+        baseline=_baseline(),
+    )
+    assert decision.needs_review_reason is not None

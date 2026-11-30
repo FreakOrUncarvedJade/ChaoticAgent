@@ -1,0 +1,56 @@
+"""三类判定与风险分；全部为确定性规则，保证语料回归稳定。"""
+
+from dataclasses import dataclass
+
+from audit_service.schemas import BaselineCheck, FindingRecord
+from common.audit_settings import AuditBaseline
+
+_UNCERTAIN_DIMENSIONS = ("malicious", "sensitive", "consistency")
+
+
+@dataclass
+class Decision:
+    verdict: str
+    risk_score: int
+    needs_review_reason: str | None
+
+
+def _risk_score(findings: list[FindingRecord], *, unrelated: bool) -> int:
+    high = min(40 * sum(1 for item in findings if item.severity == "high"), 90)
+    medium = 20 * sum(1 for item in findings if item.severity == "medium")
+    low = 5 * sum(1 for item in findings if item.severity == "low")
+    # 仅“无关内容”叠加主题相关性惩罚；已判为拒绝时高危项已体现风险，不再重复计分。
+    penalty = 20 if unrelated else 0
+    return min(high + medium + low + penalty, 100)
+
+
+def decide(
+    *, findings: list[FindingRecord], baseline_checks: list[BaselineCheck], doc_class: str, baseline: AuditBaseline
+) -> Decision:
+    confirmed = [item for item in findings if item.verified_status == "confirmed"]
+    required_passed = sum(1 for item in baseline_checks if item.rule_id.startswith("required:") and item.passed)
+    relevant = doc_class in baseline.doc_classes and required_passed >= 1
+
+    severe = [
+        item for item in confirmed if item.severity == "high" and item.dimension in ("malicious", "sensitive")
+    ]
+    if severe:
+        verdict = "rejected"
+    elif not relevant:
+        verdict = "unrelated"
+    else:
+        verdict = "allowed"
+
+    uncertain = [
+        item
+        for item in findings
+        if item.verified_status == "uncertain"
+        and item.severity in ("high", "medium")
+        and item.dimension in _UNCERTAIN_DIMENSIONS
+    ]
+    reason = "存在无法确认的风险项，需人工复核" if uncertain else None
+    return Decision(
+        verdict=verdict,
+        risk_score=_risk_score(confirmed, unrelated=verdict == "unrelated"),
+        needs_review_reason=reason,
+    )
