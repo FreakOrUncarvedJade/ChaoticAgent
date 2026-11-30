@@ -8,7 +8,7 @@ from pathlib import Path
 from common.config import get_settings
 from common.errors import ValidationError
 
-_SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+_SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,40}")
 
 
 def _base(root: str | None = None) -> Path:
@@ -16,7 +16,7 @@ def _base(root: str | None = None) -> Path:
 
 
 def _safe_id(audit_id: str) -> str:
-    if not _SAFE_ID.match(audit_id):
+    if not isinstance(audit_id, str) or not _SAFE_ID.fullmatch(audit_id):
         raise ValidationError("审计编号非法")
     return audit_id
 

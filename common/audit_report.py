@@ -4,7 +4,8 @@ _VERDICTS = {"allowed": "允许纳入", "unrelated": "无关内容", "rejected":
 
 
 def _esc(value: object) -> str:
-    return str(value if value is not None else "").replace("|", "\\|").replace("\n", " ")
+    text = str(value if value is not None else "")
+    return text.replace("|", "\\|").replace("`", "\\`").replace("\n", " ")
 
 
 def render_markdown(report: dict) -> str:
