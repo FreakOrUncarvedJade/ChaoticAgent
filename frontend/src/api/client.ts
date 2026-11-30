@@ -162,6 +162,54 @@ export function getAuditDiff(id: string, a: number, b: number) {
   return request<AuditDiff>(`/v1/sessions/${id}/audit/${a}/diff/${b}`);
 }
 
+export interface AuditOverviewSummary {
+  versions: number;
+  reviews: number;
+  approved: number;
+  rejected: number;
+  auto_runs: number;
+  auto_failed: number;
+  published_periods: number;
+}
+
+export interface AuditVersionRow {
+  session_id: string;
+  version: number;
+  kind: string;
+  actor: string;
+  created_at: string;
+}
+
+export interface AuditReviewRow {
+  session_id: string;
+  gate: string;
+  decision: string;
+  comment: string | null;
+  actor: string;
+  created_at: string;
+}
+
+export interface AuditAutoRunRow {
+  session_id: string | null;
+  team_id: string;
+  period_start: string;
+  days: number;
+  status: string;
+  message: string | null;
+  created_at: string;
+}
+
+export interface AuditOverview {
+  summary: AuditOverviewSummary;
+  versions: AuditVersionRow[];
+  reviews: AuditReviewRow[];
+  auto_runs: AuditAutoRunRow[];
+}
+
+export function getAuditOverview(limit = 20) {
+  return request<AuditOverview>(`/v1/audit/overview?limit=${limit}`);
+}
+
 export function subscribeEvents(
   id: string,
   onEvent: (payload: { stage: string; status: string | null; progress: number; message: string | null }) => void,

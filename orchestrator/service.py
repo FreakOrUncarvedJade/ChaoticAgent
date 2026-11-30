@@ -26,6 +26,7 @@ from constraints.dsl.models import Constraint, DemandInterval, ScheduleProblem
 from constraints.dsl.templates import load_template
 from orchestrator import (
     assistant_api,
+    audit_api,
     auth,
     internal_api,
     kb_api,
@@ -128,6 +129,7 @@ app.include_router(auth.router)
 app.include_router(internal_api.router)
 app.include_router(llm_gateway.api.router)
 app.include_router(settings_api.router)
+app.include_router(audit_api.router)
 app.include_router(kb_api.router)
 app.include_router(assistant_api.router)
 app.include_router(assistant_api.session_router)

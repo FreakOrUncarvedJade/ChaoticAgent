@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.errors import NotFoundError
 from common.ids import new_id
-from common.models import ArtifactVersion, ReviewEvent
+from common.models import ArtifactVersion, AutoScheduleRun, ReviewEvent, SchedulePeriod
 
 
 class AuditRepo:
@@ -97,6 +97,97 @@ class AuditRepo:
             if pa.get(key) != pb.get(key)
         }
         return {"from": a, "to": b, "changed_keys": sorted(changed), "changes": changed}
+
+
+class AuditDashboardRepo:
+    """跨会话审计概览：供管理员审计看板展示最近发布、审核与自动排班记录。"""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def _count(self, stmt) -> int:
+        return int(await self.session.scalar(stmt) or 0)
+
+    async def overview(self, limit: int = 20) -> dict:
+        limit = max(1, min(limit, 100))
+        versions = (
+            await self.session.scalars(
+                select(ArtifactVersion)
+                .order_by(ArtifactVersion.created_at.desc(), ArtifactVersion.id.desc())
+                .limit(limit)
+            )
+        ).all()
+        reviews = (
+            await self.session.scalars(
+                select(ReviewEvent)
+                .order_by(ReviewEvent.created_at.desc(), ReviewEvent.id.desc())
+                .limit(limit)
+            )
+        ).all()
+        runs = (
+            await self.session.scalars(
+                select(AutoScheduleRun)
+                .order_by(AutoScheduleRun.created_at.desc(), AutoScheduleRun.id.desc())
+                .limit(limit)
+            )
+        ).all()
+        summary = {
+            "versions": await self._count(select(func.count()).select_from(ArtifactVersion)),
+            "reviews": await self._count(select(func.count()).select_from(ReviewEvent)),
+            "approved": await self._count(
+                select(func.count()).select_from(ReviewEvent).where(ReviewEvent.decision == "approve")
+            ),
+            "rejected": await self._count(
+                select(func.count()).select_from(ReviewEvent).where(ReviewEvent.decision == "reject")
+            ),
+            "auto_runs": await self._count(select(func.count()).select_from(AutoScheduleRun)),
+            "auto_failed": await self._count(
+                select(func.count())
+                .select_from(AutoScheduleRun)
+                .where(AutoScheduleRun.status == "failed")
+            ),
+            "published_periods": await self._count(
+                select(func.count())
+                .select_from(SchedulePeriod)
+                .where(SchedulePeriod.published_version.is_not(None))
+            ),
+        }
+        return {
+            "summary": summary,
+            "versions": [
+                {
+                    "session_id": row.session_id,
+                    "version": row.version,
+                    "kind": row.kind,
+                    "actor": row.actor,
+                    "created_at": row.created_at.isoformat(),
+                }
+                for row in versions
+            ],
+            "reviews": [
+                {
+                    "session_id": row.session_id,
+                    "gate": row.gate,
+                    "decision": row.decision,
+                    "comment": row.comment,
+                    "actor": row.actor,
+                    "created_at": row.created_at.isoformat(),
+                }
+                for row in reviews
+            ],
+            "auto_runs": [
+                {
+                    "session_id": row.session_id,
+                    "team_id": row.team_id,
+                    "period_start": row.period_start.isoformat(),
+                    "days": row.days,
+                    "status": row.status,
+                    "message": row.message,
+                    "created_at": row.created_at.isoformat(),
+                }
+                for row in runs
+            ],
+        }
 
 
 class AuditAdapter:

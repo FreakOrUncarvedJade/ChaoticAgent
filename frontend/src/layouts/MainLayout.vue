@@ -85,6 +85,15 @@ async function onLogout(): Promise<void> {
           知识库
         </router-link>
         <router-link
+          v-if="auth.user?.is_admin"
+          to="/audit"
+          class="nav-item"
+          :class="{ active: route.name === 'audit-dashboard' }"
+          :aria-current="route.name === 'audit-dashboard' ? 'page' : undefined"
+        >
+          审计看板
+        </router-link>
+        <router-link
           to="/settings/profile"
           class="nav-item"
           :class="{ active: route.name === 'settings-profile' }"
