@@ -1,4 +1,4 @@
-# SSA backend image: one image, six services (orchestrator/constraints/solver/data/eval/workforce).
+# SSA backend image: one image, seven services (orchestrator/constraints/solver/data/eval/workforce/audit).
 # The service entrypoint is chosen per container in docker-compose.yml.
 FROM python:3.12-slim
 
@@ -23,6 +23,7 @@ COPY data_service ./data_service
 COPY evalsvc ./evalsvc
 COPY orchestrator ./orchestrator
 COPY workforce ./workforce
+COPY audit_service ./audit_service
 
 # Installs runtime dependencies from pyproject plus the packaged data files
 # (constraints/templates/*.json, common/prompts/*.md, constraints/policy/clauses.jsonl).
@@ -34,6 +35,6 @@ RUN pip install . \
 USER ssa
 WORKDIR /app
 
-EXPOSE 8000 8001 8002 8003 8004 8005
+EXPOSE 8000 8001 8002 8003 8004 8005 8007
 
 CMD ["python", "-m", "uvicorn", "orchestrator.service:app", "--host", "0.0.0.0", "--port", "8000"]
