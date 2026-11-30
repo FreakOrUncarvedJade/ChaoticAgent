@@ -30,6 +30,10 @@ class ConflictError(SsaError):
     code, http_status = "conflict", 409
 
 
+class GoneError(SsaError):
+    code, http_status = "gone", 410
+
+
 class InfeasibleError(SsaError):
     code, http_status = "infeasible", 409
 
