@@ -7,7 +7,7 @@ from audit_service.agents.analyst import analyze_sections
 from audit_service.agents.base import run_json
 from audit_service.agents.reader import read_document
 from audit_service.agents.retriever import retrieve
-from audit_service.agents.verifier import verify_findings
+from audit_service.agents.verifier import _quote_in_text, verify_findings
 from audit_service.schemas import Evidence, FindingRecord, ReaderFactsOut, Section
 from audit_service.split import split_sections
 from audit_service.tests.fakes import FakeKb, ScriptedLlm
@@ -150,3 +150,62 @@ async def test_verifier_marks_missing_result_uncertain():
     verified, _ = await verify_findings(llm, findings=[_record()], sections=[], evidence=[])
     assert verified[0].verified_status == "uncertain"
     assert verified[0].rationale
+
+
+async def test_verifier_keeps_sensitive_confirmed_without_quote_match():
+    # 敏感摘录按提示词要求只给脱敏形式，必然匹配不到原文；确认结果应保留，交给基线正则负责确定性判定。
+    llm = ScriptedLlm(
+        {"VerifierOut": {"results": [{"finding_index": 0, "verified_status": "confirmed", "rationale": "成立"}]}}
+    )
+    sections = [Section(order=1, text="值班人员联系方式：138****0000。")]
+    finding = _record(dimension="sensitive", quote="138****0000", reason="手机号")
+    verified, conflict = await verify_findings(llm, findings=[finding], sections=sections, evidence=[])
+    assert verified[0].verified_status == "confirmed"
+    assert conflict is None
+
+
+async def test_verifier_downgrades_non_sensitive_unmatched_quote():
+    llm = ScriptedLlm(
+        {"VerifierOut": {"results": [{"finding_index": 0, "verified_status": "confirmed", "rationale": "成立"}]}}
+    )
+    sections = [Section(order=1, text="本制度适用于值班人员。")]
+    verified, conflict = await verify_findings(
+        llm, findings=[_record(dimension="relevance", quote="今日头条")], sections=sections, evidence=[]
+    )
+    assert verified[0].verified_status == "uncertain"
+    assert verified[0].rationale == "摘录未在原文中定位"
+    assert conflict is not None
+
+
+async def test_verifier_ignores_out_of_range_index_and_passes_rejected():
+    llm = ScriptedLlm(
+        {
+            "VerifierOut": {
+                "results": [
+                    {"finding_index": 0, "verified_status": "rejected", "rationale": "断章取义"},
+                    {"finding_index": 9, "verified_status": "confirmed", "rationale": "越界"},
+                ]
+            }
+        }
+    )
+    finding = _record(quote="本制度适用于值班人员")
+    verified, conflict = await verify_findings(
+        llm, findings=[finding], sections=[Section(order=1, text="本制度适用于值班人员。")], evidence=[]
+    )
+    assert verified[0].verified_status == "rejected"
+    assert verified[0].rationale == "断章取义"
+    assert conflict is None
+
+
+def test_quote_in_text_does_not_match_across_section_boundaries():
+    sections = [Section(order=1, text="本制度适用"), Section(order=2, text="于值班人员。")]
+    assert _quote_in_text("适用于", sections) is False
+
+
+async def test_verifier_returns_same_list_when_no_findings():
+    llm = ScriptedLlm({"VerifierOut": {"results": []}})
+    findings: list[FindingRecord] = []
+    verified, conflict = await verify_findings(llm, findings=findings, sections=[], evidence=[])
+    assert verified is findings
+    assert conflict is None
+    assert llm.calls == []
