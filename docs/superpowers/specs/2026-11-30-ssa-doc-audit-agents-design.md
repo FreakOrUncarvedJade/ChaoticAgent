@@ -303,7 +303,8 @@ snippet 必须逐字来自召回原文；没有相关条款时返回空数组，
 - needs_review 由系统在结论冲突、校验 uncertain、预算超限时设置，你不直接输出该值，
   但需在 review_hint 中说明需要人工判断的原因。
 
-risk_score（0-100）：confirmed 高危每项 +40（封顶 90），中危 +20，低危 +5，
+risk_score（0-100）：confirmed 高危每项 +40（封顶 90），中危 +20，低危 +5；uncertain 高危每项 +20、
+中危 +10（仅 malicious/sensitive/consistency 三个维度，避免“待复核却显示 0 分”），
 主题相关性不达标再 +20，最终截断到 100。
 
 报告用制度审计语言，面向公司管理层：

@@ -61,6 +61,30 @@ def test_uncertain_high_risk_needs_review():
         baseline=_baseline(),
     )
     assert decision.needs_review_reason is not None
+    # 未确认高危项按半计入，避免“允许入库但 0 分待复核”的矛盾展示。
+    assert decision.risk_score == 20
+
+
+def test_uncertain_medium_consistency_scores_ten():
+    decision = decide(
+        findings=[_finding(dimension="consistency", severity="medium", verified_status="uncertain")],
+        baseline_checks=_checks(True),
+        doc_class="考勤管理",
+        baseline=_baseline(),
+    )
+    assert decision.verdict == "allowed"
+    assert decision.risk_score == 10
+
+
+def test_uncertain_relevance_is_not_scored():
+    decision = decide(
+        findings=[_finding(dimension="relevance", severity="high", quote="周会纪要", verified_status="uncertain")],
+        baseline_checks=_checks(True),
+        doc_class="考勤管理",
+        baseline=_baseline(),
+    )
+    assert decision.needs_review_reason is None
+    assert decision.risk_score == 0
 
 
 def test_model_required_check_cannot_make_document_relevant():

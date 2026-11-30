@@ -15,13 +15,18 @@ class Decision:
     needs_review_reason: str | None
 
 
-def _risk_score(findings: list[FindingRecord], *, unrelated: bool) -> int:
+def _risk_score(
+    findings: list[FindingRecord], *, uncertain: list[FindingRecord], unrelated: bool
+) -> int:
     high = min(40 * sum(1 for item in findings if item.severity == "high"), 90)
     medium = 20 * sum(1 for item in findings if item.severity == "medium")
     low = 5 * sum(1 for item in findings if item.severity == "low")
+    # 未能确认的高/中危项按半计入：否则“已废止但待复核”的文档会显示 0 分，与需复核状态矛盾。
+    pending = 20 * sum(1 for item in uncertain if item.severity == "high")
+    pending += 10 * sum(1 for item in uncertain if item.severity == "medium")
     # 仅“无关内容”叠加主题相关性惩罚；已判为拒绝时高危项已体现风险，不再重复计分。
     penalty = 20 if unrelated else 0
-    return min(high + medium + low + penalty, 100)
+    return min(high + medium + low + pending + penalty, 100)
 
 
 def _required_passed(baseline_checks: list[BaselineCheck], baseline: AuditBaseline) -> int:
@@ -56,6 +61,6 @@ def decide(
     reason = "存在无法确认的风险项，需人工复核" if uncertain else None
     return Decision(
         verdict=verdict,
-        risk_score=_risk_score(confirmed, unrelated=verdict == "unrelated"),
+        risk_score=_risk_score(confirmed, uncertain=uncertain, unrelated=verdict == "unrelated"),
         needs_review_reason=reason,
     )
