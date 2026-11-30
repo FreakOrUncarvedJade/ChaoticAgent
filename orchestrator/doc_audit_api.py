@@ -1,14 +1,16 @@
 """文档审计任务查询、报告/原文下载、基线与预算管理。"""
 
+from datetime import timedelta
 from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
+from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from common.audit_isolation import read_isolated
+from common.audit_isolation import delete_isolated, read_isolated
 from common.audit_report import render_markdown
 from common.audit_settings import (
     AuditBaseline,
@@ -19,16 +21,37 @@ from common.audit_settings import (
     save_budget,
     today_usage,
 )
-from common.audit_status import progress_for
+from common.audit_status import REVIEWABLE_STATUSES, progress_for
+from common.config import get_settings
 from common.db import get_session
 from common.errors import ConflictError, GoneError, NotFoundError
-from common.models import DocAudit, DocAuditFinding, User
+from common.jobs import create_job
+from common.models import DocAudit, DocAuditFinding, User, utcnow
 from orchestrator.auth import require_admin
+from orchestrator.kb_api import _scope_params, call_kb
 
 router = APIRouter(prefix="/v1/audit", tags=["doc-audit"])
 AdminDep = Annotated[User, Depends(require_admin)]
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 Scope = Literal["admin", "employee"]
+_KB_PATH = "/internal/kb/documents"
+# 驳回按 spec §6/§12 仅保留结论与风险摘要；review_log 需保留以维持复核留痕。
+_REJECT_KEEP_KEYS = (
+    "audit_id",
+    "doc_name",
+    "scope",
+    "verdict",
+    "risk_score",
+    "summary",
+    "review_hint",
+    "tokens",
+    "review_log",
+)
+
+
+class ReviewIn(BaseModel):
+    action: Literal["allow", "reject", "archive"]
+    comment: str = ""
 
 
 def _task_out(audit: DocAudit) -> dict:
@@ -182,3 +205,99 @@ async def write_budget(body: AuditBudget, _admin: AdminDep, session: SessionDep)
         "doc_token_budget": budget.doc_token_budget,
         "daily_token_budget": budget.daily_token_budget,
     }
+
+
+def _log_review(audit: DocAudit, action: str, comment: str, admin: str) -> None:
+    """复核留痕追加到 report_json.review_log，保留历史记录不覆盖。"""
+    report = dict(audit.report_json or {})
+    log = list(report.get("review_log", []))
+    log.append(
+        {
+            "action": action,
+            "comment": comment,
+            "by": admin,
+            "at": utcnow().isoformat(),
+        }
+    )
+    report["review_log"] = log
+    audit.report_json = report
+
+
+def _prune_report_for_reject(audit: DocAudit) -> None:
+    """驳回后删除完整报告，仅保留结论与风险摘要（spec §6/§12）。"""
+    report = audit.report_json or {}
+    audit.report_json = {key: report[key] for key in _REJECT_KEEP_KEYS if key in report}
+
+
+@router.post("/tasks/{audit_id}/review")
+async def review_task(
+    audit_id: str,
+    body: ReviewIn,
+    admin: AdminDep,
+    session: SessionDep,
+) -> dict:
+    audit = await _load(session, audit_id)
+    if audit.status not in REVIEWABLE_STATUSES:
+        raise ConflictError("当前状态不可复核", details={"status": audit.status})
+
+    if body.action == "allow":
+        # 先入库，成功后才落状态；kb 失败保持原状态，便于原样重试。
+        await call_kb(
+            "POST",
+            _KB_PATH,
+            {"name": audit.name, "content": audit.content},
+            params=_scope_params(audit.scope),
+        )
+        audit.status = "ingested"
+        audit.verdict = "allowed"
+        audit.stage = "ingesting"
+        audit.isolated_path = None
+        delete_isolated(audit.id)
+    elif body.action == "reject":
+        # 驳回只保留结论与风险摘要，不保留原文。
+        audit.status = "rejected_final"
+        audit.verdict = "rejected"
+        audit.content = ""
+        audit.isolated_path = None
+        _prune_report_for_reject(audit)
+        delete_isolated(audit.id)
+    else:
+        audit.status = "archived"
+        audit.verdict = audit.verdict or "unrelated"
+        audit.isolated_path = None
+        delete_isolated(audit.id)
+
+    audit.reviewed_by = admin.username
+    audit.review_action = body.action
+    audit.review_comment = body.comment
+    audit.reviewed_at = utcnow()
+    audit.finished_at = utcnow()
+    _log_review(audit, body.action, body.comment, admin.username)
+    await session.commit()
+    return _task_out(audit)
+
+
+@router.post("/tasks/{audit_id}/retry")
+async def retry_task(audit_id: str, _admin: AdminDep, session: SessionDep) -> dict:
+    audit = await _load(session, audit_id)
+    if audit.status != "failed":
+        raise ConflictError("仅失败任务可重试", details={"status": audit.status})
+
+    audit.status = "pending"
+    audit.stage = "pending"
+    audit.verdict = None
+    audit.risk_score = 0
+    audit.budget_exceeded = False
+    audit.report_json = None
+    audit.isolated_path = None
+    audit.finished_at = None
+    delete_isolated(audit.id)
+    # token_usage 保留：当日与单文档预算按实际消耗累计，避免重试绕过成本上限。
+    await create_job(
+        session,
+        kind="doc_audit",
+        payload={"audit_id": audit.id},
+        deadline_at=utcnow() + timedelta(seconds=get_settings().audit_deadline_s),
+    )
+    await session.commit()
+    return _task_out(audit)

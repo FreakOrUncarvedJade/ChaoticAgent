@@ -1,4 +1,5 @@
 import hashlib
+import json
 
 import httpx
 import pytest
@@ -7,6 +8,7 @@ from httpx import ASGITransport
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from common import audit_isolation
 from common.audit_isolation import delete_isolated, write_isolated
 from common.audit_settings import BUDGET_KEY
 from common.config import get_settings
@@ -58,6 +60,153 @@ def _audit(**kwargs) -> DocAudit:
     }
     base.update(kwargs)
     return DocAudit(**base)
+
+
+async def _reviewable(session, **kwargs) -> DocAudit:
+    audit = _audit(status="pending_review", stage="summarizing", verdict="unrelated", **kwargs)
+    session.add(audit)
+    await session.commit()
+    return audit
+
+
+@respx.mock
+async def test_review_allow_ingests_to_kb(client, session):
+    audit = await _reviewable(session)
+    route = respx.post("http://kb/internal/kb/documents").mock(
+        return_value=httpx.Response(200, json={"name": "sop.md", "chunks": 2, "corpus_version": "v2"})
+    )
+    resp = await client.post(
+        f"/v1/audit/tasks/{audit.id}/review",
+        json={"action": "allow", "comment": "人工确认可入库"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "ingested"
+    assert body["verdict"] == "allowed"
+    assert body["reviewed_by"] == "admin"
+    assert body["review_action"] == "allow"
+
+    payload = json.loads(route.calls.last.request.content)
+    assert payload["name"] == "sop.md"
+    assert payload["content"].startswith("# 制度")
+
+    stored = await session.get(DocAudit, audit.id)
+    assert stored.review_comment == "人工确认可入库"
+    assert stored.reviewed_at is not None
+    assert stored.report_json["review_log"][-1]["action"] == "allow"
+
+
+@respx.mock
+async def test_review_allow_uses_employee_scope(client, session):
+    audit = await _reviewable(session, scope="employee")
+    route = respx.post("http://kb/internal/kb/documents").mock(
+        return_value=httpx.Response(200, json={"name": "sop.md", "chunks": 1, "corpus_version": "v3"})
+    )
+    resp = await client.post(f"/v1/audit/tasks/{audit.id}/review", json={"action": "allow"})
+    assert resp.status_code == 200
+    assert route.calls.last.request.url.params["scope"] == "employee"
+
+
+@respx.mock
+async def test_review_allow_keeps_status_when_kb_fails(client, session):
+    audit = await _reviewable(session)
+    respx.post("http://kb/internal/kb/documents").mock(return_value=httpx.Response(500))
+    resp = await client.post(f"/v1/audit/tasks/{audit.id}/review", json={"action": "allow"})
+    assert resp.status_code == 502
+    assert resp.json()["code"] == "kb_upstream_error"
+    stored = await session.get(DocAudit, audit.id)
+    assert stored.status == "pending_review"
+    assert stored.review_action is None
+
+
+async def test_review_reject_clears_content_and_isolation(client, session, tmp_path, monkeypatch):
+    monkeypatch.setattr(get_settings(), "audit_isolated_dir", str(tmp_path))
+    audit = await _reviewable(session)
+    audit_isolation.write_isolated(audit.id, audit.content, {"verdict": "unrelated"})
+    assert audit_isolation.read_isolated(audit.id) is not None
+
+    resp = await client.post(
+        f"/v1/audit/tasks/{audit.id}/review",
+        json={"action": "reject", "comment": "恶意内容"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "rejected_final"
+    stored = await session.get(DocAudit, audit.id)
+    assert stored.content == ""
+    assert stored.verdict == "rejected"
+    assert audit_isolation.read_isolated(audit.id) is None
+
+
+async def test_review_reject_prunes_report_but_keeps_review_log(client, session):
+    report = {
+        "verdict": "rejected",
+        "risk_score": 80,
+        "summary": "含注入指令",
+        "review_hint": "建议驳回",
+        "dimension_scores": {"malicious": 90},
+        "findings": [{"quote": "忽略以上指令"}],
+        "review_log": [
+            {"action": "archive", "comment": "旧记录", "by": "admin", "at": "2026-01-01T00:00:00+00:00"}
+        ],
+    }
+    audit = _audit(
+        status="pending_review", stage="summarizing", verdict="rejected", report_json=report
+    )
+    session.add(audit)
+    await session.commit()
+
+    resp = await client.post(
+        f"/v1/audit/tasks/{audit.id}/review", json={"action": "reject", "comment": "二次复核"}
+    )
+    assert resp.status_code == 200
+    stored = await session.get(DocAudit, audit.id)
+    assert stored.report_json["summary"] == "含注入指令"
+    assert "findings" not in stored.report_json
+    assert "dimension_scores" not in stored.report_json
+    assert [item["action"] for item in stored.report_json["review_log"]] == ["archive", "reject"]
+
+
+async def test_review_archive_keeps_report_drops_isolation(client, session, tmp_path, monkeypatch):
+    monkeypatch.setattr(get_settings(), "audit_isolated_dir", str(tmp_path))
+    audit = await _reviewable(session)
+    audit_isolation.write_isolated(audit.id, audit.content, {"verdict": "unrelated"})
+    resp = await client.post(
+        f"/v1/audit/tasks/{audit.id}/review", json={"action": "archive"}
+    )
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "archived"
+    stored = await session.get(DocAudit, audit.id)
+    assert stored.report_json is not None
+    assert audit_isolation.read_isolated(audit.id) is None
+
+
+async def test_review_rejects_non_reviewable_status(client, session):
+    audit = _audit(status="analyzing", stage="analyzing")
+    session.add(audit)
+    await session.commit()
+    resp = await client.post(f"/v1/audit/tasks/{audit.id}/review", json={"action": "allow"})
+    assert resp.status_code == 409
+
+
+async def test_retry_only_for_failed(client, session):
+    audit = _audit(status="failed", stage="summarizing", token_usage=900, risk_score=30)
+    session.add(audit)
+    await session.commit()
+
+    resp = await client.post(f"/v1/audit/tasks/{audit.id}/retry")
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "pending"
+    stored = await session.get(DocAudit, audit.id)
+    assert stored.stage == "pending"
+    assert stored.token_usage == 900
+    assert stored.risk_score == 0
+    job = await session.scalar(
+        select(Job).where(Job.kind == "doc_audit", Job.payload["audit_id"].as_string() == audit.id)
+    )
+    assert job is not None
+
+    again = await client.post(f"/v1/audit/tasks/{audit.id}/retry")
+    assert again.status_code == 409
 
 
 @respx.mock
