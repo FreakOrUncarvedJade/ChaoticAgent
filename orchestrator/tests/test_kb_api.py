@@ -1,5 +1,3 @@
-import json
-
 import httpx
 import pytest
 import respx
@@ -84,31 +82,6 @@ async def test_status_proxies_healthz(client):
     assert resp.status_code == 200
     assert resp.json()["corpus_version"] == "abc12345"
     assert route.calls.last.request.headers["X-SSA-Service-Token"] == "tok"
-
-
-@respx.mock
-async def test_upload_forwards_document(client):
-    route = respx.post("http://kb/internal/kb/documents").mock(
-        return_value=httpx.Response(
-            200,
-            json={
-                "name": "sop.md",
-                "chunks": 2,
-                "corpus_version": "new",
-                "semantic_available": True,
-                "rerank_available": False,
-            },
-        )
-    )
-    resp = await client.post(
-        "/v1/kb/documents", json={"name": "sop.md", "content": "# 制度\n\n## 一\n\n内容"}
-    )
-    assert resp.status_code == 200
-    assert resp.json()["name"] == "sop.md"
-    sent = route.calls.last.request
-    payload = json.loads(sent.content)
-    assert payload["name"] == "sop.md"
-    assert payload["content"].startswith("# 制度")
 
 
 @respx.mock

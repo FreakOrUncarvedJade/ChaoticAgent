@@ -1,24 +1,49 @@
+import hashlib
+import re
+from datetime import timedelta
 from typing import Annotated, Literal
 from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from common.audit_settings import get_budget, today_usage
+from common.audit_status import IN_FLIGHT_STATUSES
 from common.config import get_settings
-from common.errors import KbNotConfigured, KbUpstreamError, NotFoundError, ValidationError
-from common.models import User
+from common.db import get_session
+from common.errors import (
+    ConflictError,
+    KbNotConfigured,
+    KbUpstreamError,
+    NotFoundError,
+    ValidationError,
+)
+from common.ids import new_id
+from common.jobs import create_job
+from common.models import DocAudit, User, utcnow
 from orchestrator.auth import require_admin
 
 router = APIRouter(prefix="/v1/kb", tags=["kb"])
 AdminDep = Annotated[User, Depends(require_admin)]
+SessionDep = Annotated[AsyncSession, Depends(get_session)]
 Scope = Literal["admin", "employee"]
 _HEADER = "X-SSA-Service-Token"
+_SAFE_MD = re.compile(r"^[^./\\][^/\\]*\.md$")
 
 
 class DocumentIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     content: str = Field(min_length=1, max_length=200_000)
+
+
+def _validate_name(name: str) -> str:
+    cleaned = name.strip()
+    if not _SAFE_MD.fullmatch(cleaned):
+        raise ValidationError("仅支持上传 .md 文档，文件名不得包含路径分隔符")
+    return cleaned
 
 
 async def call_kb(
@@ -65,14 +90,58 @@ async def kb_documents(_admin: AdminDep, scope: Scope = "admin") -> dict:
     return await call_kb("GET", "/internal/kb/documents", params=_scope_params(scope))
 
 
-@router.post("/documents")
-async def kb_upload(body: DocumentIn, _admin: AdminDep, scope: Scope = "admin") -> dict:
-    return await call_kb(
-        "POST",
-        "/internal/kb/documents",
-        {"name": body.name, "content": body.content},
-        params=_scope_params(scope),
+@router.post("/documents", status_code=202)
+async def kb_upload(
+    body: DocumentIn,
+    _admin: AdminDep,
+    session: SessionDep,
+    scope: Scope = "admin",
+) -> dict:
+    """上传文档改为提交审计任务：校验通过后落审计行与 Job，由 audit_service 消费。"""
+    name = _validate_name(body.name)
+    if "\x00" in body.content:
+        raise ValidationError("文档内容包含非法字符")
+    if "\ufffd" in body.content:
+        raise ValidationError("文档编码必须为 UTF-8")
+    in_flight = await session.scalar(
+        select(DocAudit.id)
+        .where(
+            DocAudit.scope == scope,
+            DocAudit.name == name,
+            DocAudit.status.in_(IN_FLIGHT_STATUSES),
+        )
+        .limit(1)
     )
+    if in_flight:
+        raise ConflictError("同名文档正在审计中")
+
+    audit = DocAudit(
+        id=new_id("aud_"),
+        scope=scope,
+        name=name,
+        content_hash=hashlib.sha256(body.content.encode("utf-8")).hexdigest(),
+        content=body.content,
+        created_by=_admin.username,
+    )
+    session.add(audit)
+    budget = await get_budget(session)
+    if await today_usage(session) >= budget.daily_token_budget:
+        # 当日预算已耗尽：直接进入人工复核，不消耗 Agent 预算。
+        audit.status = "needs_review"
+        audit.stage = "pending"
+        audit.budget_exceeded = True
+        audit.finished_at = utcnow()
+        await session.commit()
+        return {"audit_id": audit.id, "status": audit.status}
+
+    await create_job(
+        session,
+        kind="doc_audit",
+        payload={"audit_id": audit.id},
+        deadline_at=utcnow() + timedelta(seconds=get_settings().audit_deadline_s),
+    )
+    await session.commit()
+    return {"audit_id": audit.id, "status": "pending"}
 
 
 @router.delete("/documents/{name}")
