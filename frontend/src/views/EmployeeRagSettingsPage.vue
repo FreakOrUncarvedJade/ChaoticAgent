@@ -15,6 +15,7 @@ import {
   type RagQuotaList,
   type RagUsage,
 } from "../api/client";
+import DocAuditPanel from "../components/DocAuditPanel.vue";
 
 const form = reactive({ enabled: true, daily_token_limit: 20000 });
 const quotas = ref<RagQuotaList | null>(null);
@@ -27,6 +28,7 @@ const message = ref("");
 const error = ref("");
 const saving = ref(false);
 const uploading = ref(false);
+const auditPanel = ref<InstanceType<typeof DocAuditPanel> | null>(null);
 
 function errorText(err: unknown): string {
   if (err instanceof ApiError) return err.message;
@@ -51,8 +53,12 @@ async function loadUsage(): Promise<void> {
 }
 
 async function loadDocuments(): Promise<void> {
-  const data = await listKbDocuments("employee");
-  documents.value = data.documents;
+  try {
+    const data = await listKbDocuments("employee");
+    documents.value = data.documents;
+  } catch (err) {
+    error.value = errorText(err);
+  }
 }
 
 async function loadAll(): Promise<void> {
@@ -124,10 +130,14 @@ async function onUpload(): Promise<void> {
   }
   uploading.value = true;
   try {
-    await uploadKbDocument({ name: docName.value, content: docContent.value }, "employee");
-    message.value = `已上传 ${docName.value} 并重建员工制度索引`;
+    const result = await uploadKbDocument(
+      { name: docName.value, content: docContent.value },
+      "employee",
+    );
+    message.value = `已提交审计：${result.audit_id}，审计通过后员工即可检索`;
     docContent.value = "";
-    await Promise.all([loadDocuments(), loadUsage()]);
+    auditPanel.value?.refresh();
+    await loadUsage();
   } catch (err) {
     error.value = errorText(err);
   } finally {
@@ -245,6 +255,7 @@ onMounted(loadAll);
         </li>
       </ul>
       <div class="upload">
+        <p class="hint">提交后先审计，通过后才会进入员工制度库。</p>
         <label class="field">
           文件名（.md）
           <input v-model="docName" class="input" placeholder="leave-policy.md" />
@@ -255,10 +266,12 @@ onMounted(loadAll);
           <textarea v-model="docContent" class="input" rows="6" placeholder="# 请假制度…" />
         </label>
         <button class="btn btn-primary" type="button" :disabled="uploading" @click="onUpload">
-          {{ uploading ? "上传中…" : "上传并重建索引" }}
+          {{ uploading ? "提交中…" : "提交审计" }}
         </button>
       </div>
     </section>
+
+    <DocAuditPanel ref="auditPanel" scope="employee" @ingested="loadDocuments" />
 
     <section class="card">
       <h2>近 7 天用量</h2>

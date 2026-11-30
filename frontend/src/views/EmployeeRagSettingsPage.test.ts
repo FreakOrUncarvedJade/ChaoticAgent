@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { flushPromises, mount } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as client from "../api/client";
+import DocAuditPanel from "../components/DocAuditPanel.vue";
 import EmployeeRagSettingsPage from "./EmployeeRagSettingsPage.vue";
 
 vi.mock("../api/client", async () => {
@@ -17,6 +19,12 @@ vi.mock("../api/client", async () => {
     uploadKbDocument: vi.fn(),
     deleteKbDocument: vi.fn(),
     reindexKb: vi.fn(),
+    listAuditTasks: vi.fn(),
+    getAuditBudget: vi.fn(),
+    getAuditTask: vi.fn(),
+    reviewAuditTask: vi.fn(),
+    retryAuditTask: vi.fn(),
+    auditReportUrl: vi.fn(),
   };
 });
 
@@ -59,6 +67,7 @@ const listing = {
 };
 
 function mountPage() {
+  setActivePinia(createPinia());
   return mount(EmployeeRagSettingsPage);
 }
 
@@ -71,6 +80,12 @@ describe("EmployeeRagSettingsPage", () => {
     vi.mocked(client.listKbDocuments).mockResolvedValue(listing);
     vi.mocked(client.saveEmployeeRagSettings).mockResolvedValue(settings);
     vi.mocked(client.setRagQuota).mockResolvedValue({ username: "emp1", daily_token_limit: 800 });
+    vi.mocked(client.listAuditTasks).mockResolvedValue({ items: [], total: 0 });
+    vi.mocked(client.getAuditBudget).mockResolvedValue({
+      used_today: 0,
+      doc_token_budget: 80000,
+      daily_token_budget: 1000000,
+    });
   });
 
   it("loads settings, quotas and employee documents", async () => {
@@ -115,5 +130,66 @@ describe("EmployeeRagSettingsPage", () => {
     await wrapper.get("tbody button").trigger("click");
     await flushPromises();
     expect(client.setRagQuota).toHaveBeenLastCalledWith("emp1", null);
+  });
+
+  it("mounts the audit panel with employee scope", async () => {
+    const wrapper = mountPage();
+    await flushPromises();
+    const panel = wrapper.findComponent(DocAuditPanel);
+    expect(panel.exists()).toBe(true);
+    expect(panel.props("scope")).toBe("employee");
+    expect(client.listAuditTasks).toHaveBeenCalledWith("employee");
+  });
+
+  it("submits employee documents for audit without reloading the library", async () => {
+    vi.mocked(client.uploadKbDocument).mockResolvedValue({ audit_id: "aud_emp", status: "pending" });
+    const wrapper = mountPage();
+    await flushPromises();
+
+    await wrapper.get('input[placeholder="leave-policy.md"]').setValue("leave.md");
+    await wrapper.get("textarea").setValue("# 请假制度\n\n正文");
+    const submit = wrapper.findAll("button").find((btn) => btn.text().includes("提交审计"));
+    expect(submit).toBeTruthy();
+    await submit!.trigger("click");
+    await flushPromises();
+
+    expect(client.uploadKbDocument).toHaveBeenCalledWith(
+      { name: "leave.md", content: "# 请假制度\n\n正文" },
+      "employee",
+    );
+    expect(client.listKbDocuments).toHaveBeenCalledTimes(1);
+    // 面板挂载时刷新 1 次，提交审计后再 refresh 1 次。
+    expect(client.listAuditTasks).toHaveBeenCalledTimes(2);
+    expect(wrapper.text()).toContain("已提交审计");
+  });
+
+  it("surfaces an error when the audit panel reports an ingested document", async () => {
+    type RejectionListener = (reason: unknown) => void;
+    const nodeProcess = globalThis as unknown as {
+      process: {
+        on(event: "unhandledRejection", listener: RejectionListener): void;
+        off(event: "unhandledRejection", listener: RejectionListener): void;
+      };
+    };
+    const unhandled: unknown[] = [];
+    const onUnhandled: RejectionListener = (reason) => unhandled.push(reason);
+    nodeProcess.process.on("unhandledRejection", onUnhandled);
+    try {
+      vi.mocked(client.listKbDocuments)
+        .mockResolvedValueOnce(listing)
+        .mockRejectedValueOnce(new Error("制度库暂不可用"));
+      const wrapper = mountPage();
+      await flushPromises();
+
+      wrapper.findComponent(DocAuditPanel).vm.$emit("ingested");
+      await flushPromises();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(client.listKbDocuments).toHaveBeenCalledTimes(2);
+      expect(wrapper.get('[data-testid="rag-error"]').text()).toContain("请求失败");
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      nodeProcess.process.off("unhandledRejection", onUnhandled);
+    }
   });
 });
