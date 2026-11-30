@@ -127,12 +127,12 @@ async def get_report(
     audit_id: str,
     _admin: AdminDep,
     session: SessionDep,
-    format: Literal["md", "json"] = "json",
+    fmt: Literal["md", "json"] = "json",
 ):
     audit = await _load(session, audit_id)
     if not audit.report_json:
         raise ConflictError("审计报告尚未生成")
-    if format == "md":
+    if fmt == "md":
         text = render_markdown(audit.report_json)
         filename = quote(f"{audit.name}-audit.md", safe="")
         return Response(

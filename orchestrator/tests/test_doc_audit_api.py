@@ -1,16 +1,20 @@
+import hashlib
+
 import httpx
 import pytest
 import respx
 from httpx import ASGITransport
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
+from common.audit_isolation import delete_isolated, write_isolated
 from common.audit_settings import BUDGET_KEY
 from common.config import get_settings
 from common.db import get_session as db_dep
 from common.ids import new_id
 from common.models import AppSetting, DocAudit, DocAuditFinding, Job, User
 from common.security import hash_password
-from orchestrator import auth
+from orchestrator import auth, kb_api
 from orchestrator.service import app
 
 PASSWORD = "secret-pass"
@@ -59,9 +63,8 @@ def _audit(**kwargs) -> DocAudit:
 @respx.mock
 async def test_upload_creates_audit_task_without_touching_kb(client, session):
     route = respx.post("http://kb/internal/kb/documents")
-    resp = await client.post(
-        "/v1/kb/documents", json={"name": "sop.md", "content": "# 制度\n\n## 一\n\n内容"}
-    )
+    content = "# 制度\n\n## 一\n\n内容"
+    resp = await client.post("/v1/kb/documents", json={"name": "sop.md", "content": content})
     assert resp.status_code == 202
     body = resp.json()
     assert body["status"] == "pending"
@@ -71,9 +74,21 @@ async def test_upload_creates_audit_task_without_touching_kb(client, session):
     audit = await session.get(DocAudit, body["audit_id"])
     assert audit.scope == "admin"
     assert audit.created_by == "admin"
+    assert audit.status == "pending"
+    assert audit.stage == "pending"
+    assert audit.content_hash == hashlib.sha256(content.encode("utf-8")).hexdigest()
     job = await session.scalar(select(Job).where(Job.kind == "doc_audit"))
     assert job.payload == {"audit_id": audit.id}
     assert job.deadline_at is not None
+
+
+async def test_upload_records_employee_scope(client, session):
+    resp = await client.post(
+        "/v1/kb/documents?scope=employee", json={"name": "员工手册.md", "content": "# 手册"}
+    )
+    assert resp.status_code == 202
+    audit = await session.get(DocAudit, resp.json()["audit_id"])
+    assert audit.scope == "employee"
 
 
 async def test_upload_rejects_non_markdown(client):
@@ -93,6 +108,13 @@ async def test_upload_rejects_nul_byte(client, session):
     assert await session.scalar(select(func.count()).select_from(DocAudit)) == 0
 
 
+async def test_upload_rejects_nul_in_name(client, session):
+    resp = await client.post("/v1/kb/documents", json={"name": "bad\x00.md", "content": "x"})
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "validation_error"
+    assert await session.scalar(select(func.count()).select_from(DocAudit)) == 0
+
+
 async def test_upload_rejects_non_utf8_content(client, session):
     # 前端以 UTF-8 解码文件；解码失败会出现替换字符 U+FFFD。
     resp = await client.post("/v1/kb/documents", json={"name": "bad.md", "content": "# \ufffd\ufffd"})
@@ -104,6 +126,39 @@ async def test_upload_rejects_non_utf8_content(client, session):
 async def test_upload_conflicts_with_in_flight_audit(client, session):
     session.add(_audit(name="sop.md", status="analyzing", stage="analyzing"))
     await session.commit()
+    resp = await client.post("/v1/kb/documents", json={"name": "sop.md", "content": "x"})
+    assert resp.status_code == 409
+    assert resp.json()["code"] == "conflict"
+
+
+async def test_in_flight_unique_index_rejects_duplicate_name(session):
+    session.add(_audit(scope="admin", name="dup.md", status="pending"))
+    await session.commit()
+
+    session.add(_audit(scope="admin", name="dup.md", status="reading"))
+    with pytest.raises(IntegrityError):
+        await session.commit()
+    await session.rollback()
+
+
+async def test_upload_allowed_when_previous_audit_is_terminal(client, session):
+    session.add(_audit(name="sop.md", status="ingested", stage="ingesting"))
+    await session.commit()
+
+    resp = await client.post("/v1/kb/documents", json={"name": "sop.md", "content": "# 新版制度"})
+    assert resp.status_code == 202
+    assert resp.json()["status"] == "pending"
+
+
+async def test_upload_maps_unique_violation_to_conflict(client, session, monkeypatch):
+    # 模拟并发竞态：预检放行，但写入时被数据库局部唯一索引拦下。
+    session.add(_audit(name="sop.md", status="analyzing"))
+    await session.commit()
+
+    async def never_exists(_session, _scope, _name):
+        return False
+
+    monkeypatch.setattr(kb_api, "_in_flight_exists", never_exists)
     resp = await client.post("/v1/kb/documents", json={"name": "sop.md", "content": "x"})
     assert resp.status_code == 409
     assert resp.json()["code"] == "conflict"
@@ -194,7 +249,7 @@ async def test_task_list_and_detail_expose_report(client, session):
     assert payload["findings"][0]["verified_status"] == "confirmed"
     assert payload["baseline_checks"][0]["rule_id"] == "required:适用范围"
 
-    md = await client.get("/v1/audit/tasks/aud_seed/report?format=md")
+    md = await client.get("/v1/audit/tasks/aud_seed/report?fmt=md")
     assert md.status_code == 200
     assert md.headers["content-type"].startswith("text/markdown")
     assert "文档审计报告" in md.text
@@ -203,7 +258,44 @@ async def test_task_list_and_detail_expose_report(client, session):
     assert js.json()["verdict"] == "unrelated"
 
 
-async def test_source_preview_and_gone_after_reject(client, session):
+async def test_audit_api_requires_login(session):
+    async def dep():
+        yield session
+
+    app.dependency_overrides[db_dep] = dep
+    async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        assert (await c.get("/v1/audit/tasks")).status_code == 401
+    app.dependency_overrides.clear()
+
+
+async def test_audit_api_requires_admin(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "admin_username", "someone-else")
+    resp = await client.get("/v1/audit/tasks")
+    assert resp.status_code == 403
+
+
+async def test_missing_audit_returns_404(client):
+    for path in (
+        "/v1/audit/tasks/aud_nope",
+        "/v1/audit/tasks/aud_nope/report",
+        "/v1/audit/tasks/aud_nope/source",
+    ):
+        resp = await client.get(path)
+        assert resp.status_code == 404, path
+        assert resp.json()["code"] == "not_found"
+
+
+async def test_report_not_ready_returns_conflict(client, session):
+    session.add(_audit(id="aud_noreport"))
+    await session.commit()
+
+    resp = await client.get("/v1/audit/tasks/aud_noreport/report")
+    assert resp.status_code == 409
+    assert resp.json()["code"] == "conflict"
+
+
+async def test_source_preview_and_gone_after_reject(client, session, monkeypatch, tmp_path):
+    monkeypatch.setattr(get_settings(), "audit_isolated_dir", str(tmp_path))
     audit = _audit(id="aud_src")
     session.add(audit)
     await session.commit()
@@ -217,6 +309,27 @@ async def test_source_preview_and_gone_after_reject(client, session):
     gone = await client.get("/v1/audit/tasks/aud_src/source")
     assert gone.status_code == 410
     assert gone.json()["code"] == "gone"
+
+
+async def test_source_falls_back_to_isolated_copy(client, session, monkeypatch, tmp_path):
+    monkeypatch.setattr(get_settings(), "audit_isolated_dir", str(tmp_path))
+    audit = _audit(id="aud_disk", content="")
+    session.add(audit)
+    await session.commit()
+    write_isolated(audit.id, "# 隔离原文", {"verdict": "rejected"})
+
+    ok = await client.get("/v1/audit/tasks/aud_disk/source")
+    assert ok.status_code == 200
+    assert ok.json()["content"] == "# 隔离原文"
+
+    delete_isolated(audit.id)
+    gone = await client.get("/v1/audit/tasks/aud_disk/source")
+    assert gone.status_code == 410
+
+
+async def test_source_rejects_path_traversal(client):
+    resp = await client.get("/v1/audit/tasks/..%2F..%2Fx/source")
+    assert 400 <= resp.status_code < 500
 
 
 async def test_baseline_and_budget_roundtrip(client, session):

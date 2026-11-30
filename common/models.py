@@ -3,6 +3,7 @@ from datetime import UTC, date, datetime
 from sqlalchemy import JSON, Boolean, Date, DateTime, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
+from common.audit_status import IN_FLIGHT_STATUSES
 from common.db import Base
 
 
@@ -277,3 +278,12 @@ Index("ux_schedule_templates_name_lower", func.lower(ScheduleTemplate.name), uni
 Index("ix_session_events_session_id_id", SessionEvent.session_id, SessionEvent.id)
 Index("ix_doc_audit_scope_status_created", DocAudit.scope, DocAudit.status, DocAudit.created_at)
 Index("ix_doc_audit_finding_audit_dim", DocAuditFinding.audit_id, DocAuditFinding.dimension)
+# 同名文档在途审计只能有一条；局部唯一索引做数据库级兜底，避免上传接口的 TOCTOU 竞态。
+Index(
+    "uq_doc_audit_in_flight_name",
+    DocAudit.scope,
+    DocAudit.name,
+    unique=True,
+    sqlite_where=DocAudit.status.in_(IN_FLIGHT_STATUSES),
+    postgresql_where=DocAudit.status.in_(IN_FLIGHT_STATUSES),
+)

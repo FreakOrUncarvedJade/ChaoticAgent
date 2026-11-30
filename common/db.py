@@ -3,6 +3,7 @@ from collections.abc import AsyncIterator
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
+from common.audit_status import IN_FLIGHT_STATUSES
 from common.config import get_settings
 
 
@@ -46,6 +47,17 @@ def _ensure_columns(sync_conn) -> None:
         sync_conn.execute(
             text("CREATE INDEX IF NOT EXISTS ix_schedule_sessions_team_id ON schedule_sessions (team_id)")
         )
+    if "doc_audit" in set(inspector.get_table_names()):
+        doc_index_names = {idx["name"] for idx in inspector.get_indexes("doc_audit")}
+        if "uq_doc_audit_in_flight_name" not in doc_index_names:
+            # 状态列表由状态机常量生成，避免与 models 里的索引定义出现第二份事实源。
+            in_flight = ", ".join(f"'{status}'" for status in IN_FLIGHT_STATUSES)
+            sync_conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_doc_audit_in_flight_name "
+                    f"ON doc_audit (scope, name) WHERE status IN ({in_flight})"
+                )
+            )
 
 
 _engine: AsyncEngine | None = None

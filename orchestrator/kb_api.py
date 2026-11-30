@@ -8,6 +8,7 @@ import httpx
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.audit_settings import get_budget, today_usage
@@ -41,9 +42,22 @@ class DocumentIn(BaseModel):
 
 def _validate_name(name: str) -> str:
     cleaned = name.strip()
-    if not _SAFE_MD.fullmatch(cleaned):
+    if "\x00" in cleaned or not _SAFE_MD.fullmatch(cleaned):
         raise ValidationError("仅支持上传 .md 文档，文件名不得包含路径分隔符")
     return cleaned
+
+
+async def _in_flight_exists(session: AsyncSession, scope: str, name: str) -> bool:
+    found = await session.scalar(
+        select(DocAudit.id)
+        .where(
+            DocAudit.scope == scope,
+            DocAudit.name == name,
+            DocAudit.status.in_(IN_FLIGHT_STATUSES),
+        )
+        .limit(1)
+    )
+    return found is not None
 
 
 async def call_kb(
@@ -103,16 +117,7 @@ async def kb_upload(
         raise ValidationError("文档内容包含非法字符")
     if "\ufffd" in body.content:
         raise ValidationError("文档编码必须为 UTF-8")
-    in_flight = await session.scalar(
-        select(DocAudit.id)
-        .where(
-            DocAudit.scope == scope,
-            DocAudit.name == name,
-            DocAudit.status.in_(IN_FLIGHT_STATUSES),
-        )
-        .limit(1)
-    )
-    if in_flight:
+    if await _in_flight_exists(session, scope, name):
         raise ConflictError("同名文档正在审计中")
 
     audit = DocAudit(
@@ -124,6 +129,13 @@ async def kb_upload(
         created_by=_admin.username,
     )
     session.add(audit)
+    try:
+        # 预检到写入之间仍可能被并发请求插队，先 flush 让 (scope, name) 局部唯一索引兜底。
+        await session.flush()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise ConflictError("同名文档正在审计中") from exc
+
     budget = await get_budget(session)
     if await today_usage(session) >= budget.daily_token_budget:
         # 当日预算已耗尽：直接进入人工复核，不消耗 Agent 预算。
