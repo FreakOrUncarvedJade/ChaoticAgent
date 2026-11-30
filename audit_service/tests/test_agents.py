@@ -152,13 +152,15 @@ async def test_verifier_marks_missing_result_uncertain():
     assert verified[0].rationale
 
 
-async def test_verifier_keeps_sensitive_confirmed_without_quote_match():
-    # 敏感摘录按提示词要求只给脱敏形式，必然匹配不到原文；确认结果应保留，交给基线正则负责确定性判定。
+async def test_verifier_keeps_sensitive_confirmed_when_masked_quote_absent_from_raw_text():
+    # 原文是未脱敏手机号，摘录是脱敏形式，因此摘录确实不在原文中；
+    # 按提示词约定敏感摘录只输出脱敏形式，校验确认结果应保留，确定性判定由基线正则负责。
     llm = ScriptedLlm(
         {"VerifierOut": {"results": [{"finding_index": 0, "verified_status": "confirmed", "rationale": "成立"}]}}
     )
-    sections = [Section(order=1, text="值班人员联系方式：138****0000。")]
+    sections = [Section(order=1, text="值班人员联系方式：13800000000。")]
     finding = _record(dimension="sensitive", quote="138****0000", reason="手机号")
+    assert _quote_in_text(finding.quote, sections) is False
     verified, conflict = await verify_findings(llm, findings=[finding], sections=sections, evidence=[])
     assert verified[0].verified_status == "confirmed"
     assert conflict is None
