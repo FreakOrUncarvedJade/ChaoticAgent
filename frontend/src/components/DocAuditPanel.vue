@@ -29,7 +29,12 @@ const baselineOpen = ref(false);
 const baselineDraft = ref("");
 const source = ref<string | null>(null);
 const budgetDraft = reactive({ doc_token_budget: 80000, daily_token_budget: 1000000 });
+// 用于计算进行中任务耗时，轮询时刷新。
+const clock = ref(Date.now());
 let timer: ReturnType<typeof setInterval> | null = null;
+let disposed = false;
+let refreshing = false;
+let refreshQueued = false;
 
 const IN_FLIGHT = new Set([
   "pending",
@@ -45,6 +50,7 @@ const active = computed(() => tasks.value.filter((item) => IN_FLIGHT.has(item.st
 const reviewable = computed(() =>
   tasks.value.filter((item) => item.status === "pending_review" || item.status === "needs_review"),
 );
+const failed = computed(() => tasks.value.filter((item) => item.status === "failed"));
 const canViewSource = computed(() =>
   detail.value ? ["pending_review", "needs_review", "failed"].includes(detail.value.status) : false,
 );
@@ -91,22 +97,58 @@ function time(value: string | null): string {
   return value ? new Date(value).toLocaleString() : "—";
 }
 
+function elapsed(value: string): string {
+  const started = new Date(value).getTime();
+  if (Number.isNaN(started)) return "—";
+  const seconds = Math.max(0, Math.floor((clock.value - started) / 1000));
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  return minutes > 0 ? `已用时 ${minutes} 分 ${rest} 秒` : `已用时 ${rest} 秒`;
+}
+
 async function refresh(): Promise<void> {
+  // 慢请求叠加保护：进行中的刷新结束后再补跑一次最新的刷新。
+  if (refreshing) {
+    refreshQueued = true;
+    return;
+  }
+  refreshing = true;
   try {
-    const data = await listAuditTasks(props.scope);
-    tasks.value = data.items;
-    budget.value = await getAuditBudget();
-    error.value = "";
-  } catch (e) {
-    error.value = message(e);
+    do {
+      refreshQueued = false;
+      const [listResult, budgetResult] = await Promise.allSettled([
+        listAuditTasks(props.scope),
+        getAuditBudget(),
+      ]);
+      if (listResult.status === "fulfilled") {
+        tasks.value = listResult.value.items;
+        error.value = "";
+      } else {
+        error.value = message(listResult.reason);
+      }
+      // 预算失败只保留旧值，不影响任务列表展示。
+      if (budgetResult.status === "fulfilled") budget.value = budgetResult.value;
+    } while (refreshQueued && !disposed);
+  } finally {
+    refreshing = false;
   }
 }
 
 async function openDetail(task: AuditTask): Promise<void> {
+  // 切换任务时先清空旧抽屉内容，避免回显上一个任务的原文。
+  detail.value = null;
+  source.value = null;
   try {
     detail.value = await getAuditTask(task.audit_id);
   } catch (e) {
     toast.push("error", message(e));
+  }
+}
+
+function clearStaleDetail(auditId: string): void {
+  if (detail.value?.audit_id === auditId) {
+    detail.value = null;
+    source.value = null;
   }
 }
 
@@ -141,9 +183,16 @@ async function toggleBaseline(): Promise<void> {
 }
 
 async function saveBaseline(): Promise<void> {
+  let parsed: AuditBaseline;
+  try {
+    parsed = JSON.parse(baselineDraft.value) as AuditBaseline;
+  } catch {
+    toast.push("error", "基线 JSON 格式不正确，请修正后再保存");
+    return;
+  }
   busy.value = true;
   try {
-    baseline.value = await saveAuditBaseline(JSON.parse(baselineDraft.value) as AuditBaseline);
+    baseline.value = await saveAuditBaseline(parsed);
     baselineDraft.value = JSON.stringify(baseline.value, null, 2);
     toast.push("success", "审计基线已保存");
   } catch (e) {
@@ -168,10 +217,13 @@ async function saveBudget(): Promise<void> {
 async function act(task: AuditTask, action: AuditAction): Promise<void> {
   const label = action === "allow" ? "放行" : action === "reject" ? "驳回" : "归档";
   if (!window.confirm(`确认${label}「${task.name}」？`)) return;
-  const comment = window.prompt("复核备注（可留空）", "") ?? "";
+  const comment = window.prompt("复核备注（可留空）", "");
+  // 用户取消备注时中止，不执行复核。
+  if (comment === null) return;
   busy.value = true;
   try {
     await reviewAuditTask(task.audit_id, action, comment);
+    clearStaleDetail(task.audit_id);
     toast.push("success", `已${label} ${task.name}`);
     if (action === "allow") emit("ingested");
     await refresh();
@@ -188,6 +240,7 @@ async function retry(task: AuditTask): Promise<void> {
   busy.value = true;
   try {
     await retryAuditTask(task.audit_id);
+    clearStaleDetail(task.audit_id);
     toast.push("success", `已重新提交 ${task.name}`);
     await refresh();
   } catch (e) {
@@ -201,16 +254,24 @@ function downloadReport(task: AuditTask): void {
   window.open(auditReportUrl(task.audit_id, "md"), "_blank");
 }
 
-onMounted(async () => {
-  await refresh();
-  // 仅在有进行中任务时轮询，避免空转。
+onMounted(() => {
+  clock.value = Date.now();
+  // 先创建定时器再发起首次加载，避免首次请求期间卸载时遗漏清理。
   timer = setInterval(() => {
+    if (disposed) return;
+    clock.value = Date.now();
+    // 仅在有进行中任务时轮询，避免空转。
     if (active.value.length > 0) void refresh();
   }, 2000);
+  void refresh();
 });
 
 onUnmounted(() => {
-  if (timer) clearInterval(timer);
+  disposed = true;
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
 });
 
 defineExpose({ refresh });
@@ -238,7 +299,7 @@ defineExpose({ refresh });
           <span class="badge badge-warn">{{ statusLabel(task.status) }}</span>
         </div>
         <div class="progress"><i :style="{ width: `${task.progress}%` }" /></div>
-        <p class="hint">{{ statusLabel(task.stage) }} · {{ task.progress }}% · {{ time(task.created_at) }}</p>
+        <p class="hint">{{ statusLabel(task.stage) }} · {{ task.progress }}% · {{ elapsed(task.created_at) }}</p>
       </article>
     </div>
 
@@ -259,12 +320,33 @@ defineExpose({ refresh });
       </article>
     </div>
 
-    <p v-if="!active.length && !reviewable.length" class="hint">暂无审计任务。</p>
+    <p v-if="!active.length && !reviewable.length && !failed.length" class="hint">暂无审计任务。</p>
+
+    <div v-if="failed.length" class="audit-failed">
+      <article v-for="task in failed" :key="task.audit_id" class="audit-item">
+        <div class="row">
+          <strong>{{ task.name }}</strong>
+          <span class="badge badge-warn">{{ statusLabel(task.status) }}</span>
+        </div>
+        <p class="hint">{{ task.summary || task.review_hint || "审计失败，可重试或查看详情" }}</p>
+        <p class="hint">{{ time(task.finished_at ?? task.created_at) }}</p>
+        <div class="actions">
+          <button type="button" class="btn" @click="openDetail(task)">详情</button>
+          <button type="button" class="btn" :disabled="busy" @click="retry(task)">重试</button>
+        </div>
+      </article>
+    </div>
 
     <div v-if="scope === 'admin'" class="baseline">
       <button type="button" class="btn" @click="toggleBaseline">审计基线</button>
       <template v-if="baselineOpen">
-        <textarea v-model="baselineDraft" class="baseline-editor" rows="10" />
+        <textarea
+          id="audit-baseline-editor"
+          v-model="baselineDraft"
+          class="baseline-editor"
+          rows="10"
+          aria-label="审计基线 JSON"
+        />
         <button type="button" class="btn btn-primary" :disabled="busy" @click="saveBaseline">保存基线</button>
         <div class="budget-edit">
           <label>单文档 token 预算 <input v-model.number="budgetDraft.doc_token_budget" class="input" type="number" min="1000" /></label>
@@ -333,7 +415,8 @@ defineExpose({ refresh });
 .audit-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .audit-head h3 { margin: 0 0 4px; font-size: 15px; }
 .audit-list,
-.audit-review { display: flex; flex-direction: column; gap: 10px; }
+.audit-review,
+.audit-failed { display: flex; flex-direction: column; gap: 10px; }
 .audit-item { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .progress,
