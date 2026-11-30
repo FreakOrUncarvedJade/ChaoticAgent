@@ -50,6 +50,20 @@ class AnalystOut(BaseModel):
     findings: list[Finding] = []
 
 
+class FindingRecord(BaseModel):
+    """跨 Agent 传递的风险明细；verified_status 为最终可落库状态。"""
+
+    dimension: Dimension
+    severity: Severity
+    quote: str
+    reason: str
+    confidence: int = Field(default=0, ge=0, le=100)
+    agent: Literal["analyst", "baseline"] = "analyst"
+    verified_status: Literal["pending", "confirmed", "rejected", "uncertain"] = "pending"
+    rationale: str = ""
+    section_order: int | None = None
+
+
 class VerifyResult(BaseModel):
     finding_index: int = Field(ge=0)
     verified_status: Verification
