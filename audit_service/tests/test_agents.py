@@ -1,11 +1,14 @@
+from types import SimpleNamespace
+
 import pytest
 from pydantic import ValidationError
 
 from audit_service.agents.base import run_json
 from audit_service.agents.reader import read_document
+from audit_service.agents.retriever import retrieve
 from audit_service.schemas import ReaderFactsOut, Section
 from audit_service.split import split_sections
-from audit_service.tests.fakes import ScriptedLlm
+from audit_service.tests.fakes import FakeKb, ScriptedLlm
 from common.errors import LlmError
 
 
@@ -67,3 +70,22 @@ async def test_run_json_raises_llm_error_with_cause_after_retries():
 def test_section_schema_rejects_unknown_kind():
     with pytest.raises(ValidationError):
         Section(order=1, text="x", kind="unknown")
+
+
+async def test_retriever_caps_queries_and_maps_hits():
+    llm = ScriptedLlm({"RetrieverOut": {"queries": ["考勤 适用范围", "排班 交接", "请假 审批", "多余"]}})
+    kb = FakeKb([{"source": "admin/sop.md", "snippet": "制度", "score": 0.9, "query": ""}])
+    deps = SimpleNamespace(llm=llm, kb=kb)
+    sections = [Section(order=1, heading="总则", text="本制度适用于全体值班人员。")]
+    queries, evidence = await retrieve(deps, sections=sections, facts=[], scope="admin")
+    assert queries == ["考勤 适用范围", "排班 交接", "请假 审批"]
+    assert evidence[0].source == "admin/sop.md"
+    assert evidence[0].query == "考勤 适用范围"
+
+
+async def test_retriever_falls_back_when_model_returns_nothing():
+    llm = ScriptedLlm({"RetrieverOut": {"queries": []}})
+    deps = SimpleNamespace(llm=llm, kb=FakeKb([]))
+    queries, evidence = await retrieve(deps, sections=[], facts=[], scope="admin")
+    assert queries == ["公司制度 适用范围"]
+    assert evidence == []
