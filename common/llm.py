@@ -24,6 +24,7 @@ class MockLlm:
         if not self._responses:
             raise ValueError("MockLlm 至少需要一条预设响应")
         self.calls: list[tuple[str, str]] = []
+        self.last_usage: dict[str, Any] | None = None
 
     async def complete_json(self, *, system: str, user: str, schema: type[T], temperature: float = 0) -> T:
         self.calls.append((system, user))
@@ -48,6 +49,8 @@ class OpenAiLlm:
         self.timeout_s = timeout_s
         self.provider = provider
         self._client = client
+        # 最近一次成功调用的 provider usage，供上层统计 token 消耗。
+        self.last_usage: dict[str, Any] | None = None
 
     async def complete_json(self, *, system: str, user: str, schema: type[T], temperature: float = 0) -> T:
         body: dict[str, Any] = {
@@ -88,7 +91,10 @@ class OpenAiLlm:
                         details={"status_code": resp.status_code},
                     )
                 else:
-                    content = resp.json()["choices"][0]["message"]["content"]
+                    data = resp.json()
+                    usage = data.get("usage")
+                    self.last_usage = usage if isinstance(usage, dict) else None
+                    content = data["choices"][0]["message"]["content"]
                     return schema.model_validate(json.loads(content))
             except LlmError:
                 raise

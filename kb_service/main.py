@@ -2,7 +2,7 @@ import hmac
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, Request
 from fastapi.encoders import jsonable_encoder
@@ -35,11 +35,22 @@ class DocumentIn(BaseModel):
     content: str = Field(min_length=1, max_length=200_000)
 
 
-def _corpus_dir() -> Path:
-    return Path(get_kb_settings().kb_corpus_dir)
+Scope = Literal["admin", "employee"]
 
 
-def _document_path(name: str) -> Path:
+def _scope_dirs(scope: Scope) -> tuple[Path, Path]:
+    """管理端 SOP 与员工制度库各自独立目录与索引，互不污染。"""
+    settings = get_kb_settings()
+    if scope == "employee":
+        return Path(settings.kb_employee_corpus_dir), Path(settings.kb_employee_index_dir)
+    return Path(settings.kb_corpus_dir), Path(settings.kb_index_dir)
+
+
+def _retriever_attr(scope: Scope) -> str:
+    return "employee_retriever" if scope == "employee" else "retriever"
+
+
+def _document_path(scope: Scope, name: str) -> Path:
     # 只允许语料根目录下的 .md 文件，阻断路径穿越与子目录写入。
     if (
         not name.endswith(".md")
@@ -49,11 +60,18 @@ def _document_path(name: str) -> Path:
         or Path(name).name != name
     ):
         raise ValidationError("文档名必须是不含路径的 .md 文件名")
-    return _corpus_dir() / name
+    return _scope_dirs(scope)[0] / name
 
 
-def _documents(retriever: Retriever) -> list[dict]:
-    dir_path = _corpus_dir()
+def _retriever(app: FastAPI, scope: Scope) -> Retriever:
+    retriever = getattr(app.state, _retriever_attr(scope), None)
+    if retriever is None:
+        _rebuild(app, scope)
+        retriever = getattr(app.state, _retriever_attr(scope))
+    return retriever
+
+
+def _documents(retriever: Retriever, dir_path: Path) -> list[dict]:
     if not dir_path.is_dir():
         return []
     counts: dict[str, int] = {}
@@ -94,14 +112,15 @@ def _rerank_available(retriever: Retriever) -> bool:
     return bool(reranker and getattr(reranker, "available", False))
 
 
-def _rebuild(app: FastAPI) -> dict:
-    settings = get_kb_settings()
-    chunks = load_corpus(Path(settings.kb_corpus_dir))
-    index = build_index(chunks, app.state.embedder)
-    save_index(index, Path(settings.kb_index_dir))
+def _rebuild(app: FastAPI, scope: Scope = "admin") -> dict:
+    corpus_dir, index_dir = _scope_dirs(scope)
+    embedder = getattr(app.state, "embedder", None)
+    chunks = load_corpus(corpus_dir)
+    index = build_index(chunks, embedder)
+    save_index(index, index_dir)
     reranker = getattr(app.state, "reranker", None)
-    retriever = Retriever(index, embedder=app.state.embedder, reranker=reranker)
-    app.state.retriever = retriever
+    retriever = Retriever(index, embedder=embedder, reranker=reranker)
+    setattr(app.state, _retriever_attr(scope), retriever)
     return {
         "chunks": len(index.chunks),
         "corpus_version": index.corpus_version,
@@ -110,15 +129,12 @@ def _rebuild(app: FastAPI) -> dict:
     }
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    settings = get_kb_settings()
-    embedder, reranker = build_models(settings)
-    app.state.embedder = embedder
-    app.state.reranker = reranker
-    cached = load_index(Path(settings.kb_index_dir))
-    chunks = load_corpus(Path(settings.kb_corpus_dir))
+def _boot(app: FastAPI, scope: Scope) -> None:
+    corpus_dir, index_dir = _scope_dirs(scope)
+    cached = load_index(index_dir)
+    chunks = load_corpus(corpus_dir)
     expected_version = build_index(chunks, None).corpus_version
+    embedder = getattr(app.state, "embedder", None)
     expected_model = getattr(embedder, "model_name", "")
     reusable = (
         cached is not None
@@ -128,9 +144,22 @@ async def lifespan(app: FastAPI):
         and (embedder is not None or not cached.semantic_available)
     )
     if reusable:
-        app.state.retriever = Retriever(cached, embedder=embedder, reranker=reranker)
+        retriever = Retriever(
+            cached, embedder=embedder, reranker=getattr(app.state, "reranker", None)
+        )
+        setattr(app.state, _retriever_attr(scope), retriever)
     else:
-        _rebuild(app)
+        _rebuild(app, scope)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_kb_settings()
+    embedder, reranker = build_models(settings)
+    app.state.embedder = embedder
+    app.state.reranker = reranker
+    _boot(app, "admin")
+    _boot(app, "employee")
     yield
 
 
@@ -142,10 +171,11 @@ def create_app() -> FastAPI:
         return JSONResponse(status_code=exc.http_status, content=jsonable_encoder(exc.to_payload()))
 
     @app.get("/healthz", dependencies=[Depends(require_token)])
-    async def healthz(request: Request) -> dict:
-        retriever: Retriever = request.app.state.retriever
+    async def healthz(request: Request, scope: Scope = "admin") -> dict:
+        retriever = _retriever(request.app, scope)
         return {
             "status": "ok",
+            "scope": scope,
             "corpus_version": retriever.index.corpus_version,
             "semantic_available": retriever.index.semantic_available,
             "rerank_available": _rerank_available(retriever),
@@ -153,8 +183,8 @@ def create_app() -> FastAPI:
         }
 
     @app.post("/internal/kb/search", dependencies=[Depends(require_token)])
-    async def search(body: SearchIn, request: Request) -> dict:
-        retriever: Retriever = request.app.state.retriever
+    async def search(body: SearchIn, request: Request, scope: Scope = "admin") -> dict:
+        retriever = _retriever(request.app, scope)
         settings = get_kb_settings()
         hits = retriever.search(
             body.queries,
@@ -169,14 +199,14 @@ def create_app() -> FastAPI:
         }
 
     @app.post("/internal/kb/reindex", dependencies=[Depends(require_token)])
-    async def reindex(request: Request) -> dict:
-        return _rebuild(request.app)
+    async def reindex(request: Request, scope: Scope = "admin") -> dict:
+        return _rebuild(request.app, scope)
 
     @app.get("/internal/kb/documents", dependencies=[Depends(require_token)])
-    async def list_documents(request: Request) -> dict:
-        retriever: Retriever = request.app.state.retriever
+    async def list_documents(request: Request, scope: Scope = "admin") -> dict:
+        retriever = _retriever(request.app, scope)
         return {
-            "documents": _documents(retriever),
+            "documents": _documents(retriever, _scope_dirs(scope)[0]),
             "corpus_version": retriever.index.corpus_version,
             "semantic_available": retriever.index.semantic_available,
             "rerank_available": _rerank_available(retriever),
@@ -184,22 +214,22 @@ def create_app() -> FastAPI:
         }
 
     @app.post("/internal/kb/documents", dependencies=[Depends(require_token)])
-    async def upload_document(body: DocumentIn, request: Request) -> dict:
-        path = _document_path(body.name)
+    async def upload_document(body: DocumentIn, request: Request, scope: Scope = "admin") -> dict:
+        path = _document_path(scope, body.name)
         path.parent.mkdir(parents=True, exist_ok=True)
         # 先写临时文件再原子替换，避免重建索引时读到半截内容。
         tmp = path.with_name(f".{path.name}.tmp")
         tmp.write_text(body.content, encoding="utf-8")
         tmp.replace(path)
-        return {"name": body.name, **_rebuild(request.app)}
+        return {"name": body.name, **_rebuild(request.app, scope)}
 
     @app.delete("/internal/kb/documents/{name}", dependencies=[Depends(require_token)])
-    async def delete_document(name: str, request: Request) -> dict:
-        path = _document_path(name)
+    async def delete_document(name: str, request: Request, scope: Scope = "admin") -> dict:
+        path = _document_path(scope, name)
         if not path.is_file():
             raise NotFoundError("文档不存在", details={"name": name})
         path.unlink()
-        return {"name": name, **_rebuild(request.app)}
+        return {"name": name, **_rebuild(request.app, scope)}
 
     return app
 

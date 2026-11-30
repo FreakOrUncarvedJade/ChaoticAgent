@@ -60,6 +60,7 @@ class DbLlm:
 
     def __init__(self, settings: Settings | None = None) -> None:
         self._settings = settings or get_settings()
+        self.last_usage: dict | None = None
 
     async def _client(self) -> LlmClient:
         config: LlmConfig | None = None
@@ -82,6 +83,8 @@ class DbLlm:
 
     async def complete_json(self, *, system: str, user: str, schema: type[T], temperature: float = 0) -> T:
         client = await self._client()
-        return await client.complete_json(
+        result = await client.complete_json(
             system=system, user=user, schema=schema, temperature=temperature
         )
+        self.last_usage = getattr(client, "last_usage", None)
+        return result

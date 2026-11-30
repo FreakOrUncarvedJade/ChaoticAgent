@@ -88,3 +88,61 @@ async def test_delete_missing_document_returns_404(client):
     resp = await client.delete("/internal/kb/documents/missing.md", headers=TOKEN)
     assert resp.status_code == 404
     assert resp.json()["code"] == "not_found"
+
+
+@pytest.fixture
+def employee_dirs(monkeypatch, tmp_path):
+    from kb_service import config
+
+    settings = config.get_kb_settings()
+    corpus = tmp_path / "employee"
+    corpus.mkdir()
+    (corpus / "leave.md").write_text("# 请假\n\n## 一\n\n年假 5 天", encoding="utf-8")
+    monkeypatch.setattr(settings, "kb_employee_corpus_dir", str(corpus))
+    monkeypatch.setattr(settings, "kb_employee_index_dir", str(tmp_path / "index_employee"))
+    return corpus
+
+
+async def test_employee_scope_uses_separate_corpus(client, employee_dirs):
+    admin_names = [d["name"] for d in (await client.get("/internal/kb/documents", headers=TOKEN)).json()["documents"]]
+    assert "leave.md" not in admin_names
+
+    resp = await client.get(
+        "/internal/kb/documents", params={"scope": "employee"}, headers=TOKEN
+    )
+    assert resp.status_code == 200
+    assert [d["name"] for d in resp.json()["documents"]] == ["leave.md"]
+
+    upload = await client.post(
+        "/internal/kb/documents",
+        json={"name": "overtime.md", "content": "# 加班\n\n## 一\n\n可调休"},
+        params={"scope": "employee"},
+        headers=TOKEN,
+    )
+    assert upload.status_code == 200
+    assert (employee_dirs / "overtime.md").is_file()
+
+    admin_names = [d["name"] for d in (await client.get("/internal/kb/documents", headers=TOKEN)).json()["documents"]]
+    assert "overtime.md" not in admin_names
+
+    search = await client.post(
+        "/internal/kb/search",
+        json={"queries": ["年假"]},
+        params={"scope": "employee"},
+        headers=TOKEN,
+    )
+    assert search.status_code == 200
+    assert search.json()["hits"]
+
+    delete = await client.delete(
+        "/internal/kb/documents/leave.md", params={"scope": "employee"}, headers=TOKEN
+    )
+    assert delete.status_code == 200
+    assert not (employee_dirs / "leave.md").exists()
+
+
+async def test_unknown_scope_rejected(client):
+    resp = await client.get(
+        "/internal/kb/documents", params={"scope": "other"}, headers=TOKEN
+    )
+    assert resp.status_code == 422

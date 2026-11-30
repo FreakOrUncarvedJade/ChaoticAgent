@@ -67,6 +67,15 @@ async function onLogout(): Promise<void> {
           我的班表
         </router-link>
         <router-link
+          v-if="wf.role === 'employee'"
+          to="/me/qa"
+          class="nav-item"
+          :class="{ active: route.name === 'me-qa' }"
+          :aria-current="route.name === 'me-qa' ? 'page' : undefined"
+        >
+          制度问答
+        </router-link>
+        <router-link
           v-if="auth.user?.is_admin"
           to="/templates"
           class="nav-item"
@@ -90,6 +99,15 @@ async function onLogout(): Promise<void> {
           :aria-current="route.name === 'settings-kb' ? 'page' : undefined"
         >
           知识库
+        </router-link>
+        <router-link
+          v-if="auth.user?.is_admin"
+          to="/settings/employee-rag"
+          class="nav-item"
+          :class="{ active: route.name === 'settings-employee-rag' }"
+          :aria-current="route.name === 'settings-employee-rag' ? 'page' : undefined"
+        >
+          员工问答
         </router-link>
         <router-link
           v-if="auth.user?.is_admin"

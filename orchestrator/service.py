@@ -41,6 +41,7 @@ from orchestrator.autoschedule import autoschedule_loop
 from orchestrator.clients import HttpConstraintClient, HttpSolverClient
 from orchestrator.llm_runtime import DbLlm
 from orchestrator.pipeline import Deps
+from orchestrator.rag import api as rag_api
 from orchestrator.scorecard import build_scorecard
 from orchestrator.session_events import list_session_events, record_session_event
 from orchestrator.state import initial_state
@@ -134,6 +135,7 @@ app.include_router(kb_api.router)
 app.include_router(assistant_api.router)
 app.include_router(assistant_api.session_router)
 app.include_router(template_api.router)
+app.include_router(rag_api.router)
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 

@@ -303,25 +303,137 @@ export interface KbRebuildResult extends KbStatus {
   name?: string;
 }
 
-export function listKbDocuments() {
-  return request<KbDocumentList>("/v1/kb/documents");
+export type KbScope = "admin" | "employee";
+
+function kbQuery(scope: KbScope): string {
+  return scope === "employee" ? "?scope=employee" : "";
 }
 
-export function uploadKbDocument(body: { name: string; content: string }) {
-  return request<KbRebuildResult>("/v1/kb/documents", {
+export function listKbDocuments(scope: KbScope = "admin") {
+  return request<KbDocumentList>(`/v1/kb/documents${kbQuery(scope)}`);
+}
+
+export function uploadKbDocument(body: { name: string; content: string }, scope: KbScope = "admin") {
+  return request<KbRebuildResult>(`/v1/kb/documents${kbQuery(scope)}`, {
     method: "POST",
     body: JSON.stringify(body),
   });
 }
 
-export function deleteKbDocument(name: string) {
-  return request<KbRebuildResult>(`/v1/kb/documents/${encodeURIComponent(name)}`, {
-    method: "DELETE",
+export function deleteKbDocument(name: string, scope: KbScope = "admin") {
+  return request<KbRebuildResult>(
+    `/v1/kb/documents/${encodeURIComponent(name)}${kbQuery(scope)}`,
+    { method: "DELETE" },
+  );
+}
+
+export function reindexKb(scope: KbScope = "admin") {
+  return request<KbRebuildResult>(`/v1/kb/reindex${kbQuery(scope)}`, { method: "POST" });
+}
+
+export interface RagQuota {
+  enabled: boolean;
+  daily_limit: number;
+  used_today: number;
+  remaining: number;
+}
+
+export interface RagTokens {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  estimated: boolean;
+}
+
+export interface RagAnswerResponse {
+  answer: string;
+  citations: string[];
+  tokens: RagTokens;
+  quota: RagQuota;
+}
+
+export interface RagHistoryItem {
+  id: string;
+  question: string;
+  answer: string;
+  citations: string[];
+  prompt_tokens: number;
+  completion_tokens: number;
+  estimated: boolean;
+  created_at: string;
+}
+
+export interface RagSettings {
+  enabled: boolean;
+  daily_token_limit: number;
+  updated_at: string | null;
+}
+
+export interface RagQuotaRow {
+  user_id: string;
+  username: string;
+  daily_token_limit: number | null;
+  effective_limit: number;
+  used_today: number;
+  remaining: number;
+}
+
+export interface RagQuotaList {
+  daily_limit: number;
+  items: RagQuotaRow[];
+}
+
+export interface RagUsageDay {
+  date: string;
+  requests: number;
+  tokens: number;
+}
+
+export interface RagUsage {
+  total_requests: number;
+  total_tokens: number;
+  days: RagUsageDay[];
+}
+
+export function askEmployeeQuestion(question: string) {
+  return request<RagAnswerResponse>("/v1/rag/ask", {
+    method: "POST",
+    body: JSON.stringify({ question }),
   });
 }
 
-export function reindexKb() {
-  return request<KbRebuildResult>("/v1/kb/reindex", { method: "POST" });
+export function getRagQuota() {
+  return request<RagQuota>("/v1/rag/quota");
+}
+
+export function getRagHistory(limit = 20) {
+  return request<RagHistoryItem[]>(`/v1/rag/history?limit=${limit}`);
+}
+
+export function getEmployeeRagSettings() {
+  return request<RagSettings>("/v1/rag/admin/settings");
+}
+
+export function saveEmployeeRagSettings(body: { enabled: boolean; daily_token_limit: number }) {
+  return request<RagSettings>("/v1/rag/admin/settings", {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
+export function listRagQuotas() {
+  return request<RagQuotaList>("/v1/rag/admin/quotas");
+}
+
+export function setRagQuota(username: string, daily_token_limit: number | null) {
+  return request<{ username: string; daily_token_limit: number | null }>("/v1/rag/admin/quotas", {
+    method: "PUT",
+    body: JSON.stringify({ username, daily_token_limit }),
+  });
+}
+
+export function getRagUsage(days = 7) {
+  return request<RagUsage>(`/v1/rag/admin/usage?days=${days}`);
 }
 
 export function listTemplates() {

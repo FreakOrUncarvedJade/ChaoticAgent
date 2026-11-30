@@ -3,6 +3,8 @@ import AuthLayout from "./layouts/AuthLayout.vue";
 import MainLayout from "./layouts/MainLayout.vue";
 import AuditDashboardPage from "./views/AuditDashboardPage.vue";
 import EmployeePortalPage from "./views/EmployeePortalPage.vue";
+import EmployeeQaPage from "./views/EmployeeQaPage.vue";
+import EmployeeRagSettingsPage from "./views/EmployeeRagSettingsPage.vue";
 import KbPage from "./views/KbPage.vue";
 import LlmSettingsPage from "./views/LlmSettingsPage.vue";
 import LoginPage from "./views/LoginPage.vue";
@@ -45,8 +47,15 @@ export const router = createRouter({
           meta: { staff: true },
         },
         { path: "me", name: "me", component: EmployeePortalPage, meta: { employee: true } },
+        { path: "me/qa", name: "me-qa", component: EmployeeQaPage, meta: { employee: true } },
         { path: "settings/api", name: "settings-api", component: LlmSettingsPage, meta: { admin: true } },
         { path: "settings/kb", name: "settings-kb", component: KbPage, meta: { admin: true } },
+        {
+          path: "settings/employee-rag",
+          name: "settings-employee-rag",
+          component: EmployeeRagSettingsPage,
+          meta: { admin: true },
+        },
         { path: "audit", name: "audit-dashboard", component: AuditDashboardPage, meta: { admin: true } },
         { path: "settings/profile", name: "settings-profile", component: ProfilePage },
       ],

@@ -181,6 +181,38 @@ class AppSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class EmployeeRagQuota(Base):
+    """员工制度问答的每日 token 额度覆盖；未设置时使用全局默认额度。"""
+
+    __tablename__ = "employee_rag_quotas"
+
+    user_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    daily_token_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class RagUsageLog(Base):
+    """员工制度问答记录：按日累计 token 消耗，同时提供个人问答历史。"""
+
+    __tablename__ = "rag_usage_logs"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(40), index=True)
+    username: Mapped[str] = mapped_column(String(64))
+    question: Mapped[str] = mapped_column(String(100))
+    answer: Mapped[str] = mapped_column(String(8000))
+    citations: Mapped[list] = mapped_column(JSON, default=list)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    # provider 未回传 usage 时按字数估算，标记出来避免误当精确值。
+    estimated: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+
+
 class ScheduleTemplate(Base):
     """User-created scheduling template; payload is a full ScheduleProblem document."""
 
