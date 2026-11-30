@@ -70,6 +70,24 @@ class ScheduleSession(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class SessionEvent(Base):
+    """会话进度事件：每次状态/阶段变化追加一行，SSE 按自增 id 顺序回放。
+
+    仅靠轮询快照会合并两次轮询之间的变化；落库后配合 ``Last-Event-ID`` 可保证不丢事件、
+    断线也能续传。
+    """
+
+    __tablename__ = "session_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(40), index=True)
+    stage: Mapped[str] = mapped_column(String(40), default="")
+    status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    progress: Mapped[int] = mapped_column(Integer, default=0)
+    message: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class SchedulePeriod(Base):
     """计划周期：同一 plan_id 下按排班周期串联，供自动累积公平历史使用。
 
@@ -140,3 +158,4 @@ class ScheduleTemplate(Base):
 
 
 Index("ux_schedule_templates_name_lower", func.lower(ScheduleTemplate.name), unique=True)
+Index("ix_session_events_session_id_id", SessionEvent.session_id, SessionEvent.id)

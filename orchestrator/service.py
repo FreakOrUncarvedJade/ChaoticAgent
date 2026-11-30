@@ -38,6 +38,7 @@ from orchestrator.audit import AuditAdapter, AuditRepo
 from orchestrator.clients import HttpConstraintClient, HttpSolverClient
 from orchestrator.llm_runtime import DbLlm
 from orchestrator.pipeline import Deps
+from orchestrator.session_events import list_session_events, record_session_event
 from orchestrator.state import initial_state
 from orchestrator.worker import worker_loop
 from orchestrator.workforce_client import (
@@ -350,6 +351,7 @@ async def start_session(body: StartIn, session: SessionDep) -> dict:
     )
     record.latest_job_id = job.id
     await session.commit()
+    await record_session_event(session, session_id)
     return {
         "session_id": session_id,
         "job_id": job.id,
@@ -438,6 +440,7 @@ async def submit_session_review(session_id: str, body: ReviewIn, session: Sessio
     # gate 已被受理，清空等待态，避免详情继续回放旧审核内容。
     record.pending_gate = None
     await session.commit()
+    await record_session_event(session, session_id)
     return {"job_id": job_id, "duplicate": False}
 
 
@@ -450,6 +453,7 @@ async def cancel_session(session_id: str, session: SessionDep) -> dict:
         return {"cancelled": False}
     # 终态任务由 request_cancel 抛 409，保留该语义给调用方区分。
     await request_cancel(session, record.latest_job_id)
+    await record_session_event(session, session_id)
     return {"cancelled": True}
 
 
@@ -491,7 +495,16 @@ async def publish_session(
     return await publish_publication(body)
 
 
-async def _event_stream(session_id: str, request: Request) -> AsyncIterator[str]:
+async def _event_stream(
+    session_id: str, request: Request, last_event_id: int = 0
+) -> AsyncIterator[str]:
+    """按事件表回放进度，事件之后再追加快照兜底。
+
+    每次状态变化在写入点落一行 ``session_events``，这里从 ``last_event_id`` 之后按 id
+    顺序推送，因此两次轮询之间完成的状态变化不会被合并；浏览器重连带 ``Last-Event-ID``
+    时可从断点续传。快照只在没有新事件且与最后一条不一致时补发（兼容历史会话）。
+    """
+    last_seq = max(0, last_event_id)
     last_payload: str | None = None
     idle_s = 0.0
     while True:
@@ -502,6 +515,7 @@ async def _event_stream(session_id: str, request: Request) -> AsyncIterator[str]
         status: str | None = None
         progress = 0
         message: str | None = None
+        events = []
         # SSE 可能长时间存活：每轮新开 session，读完立即归还连接，不复用请求级 session。
         async for poll_session in get_session():
             record = await poll_session.get(ScheduleSession, session_id, populate_existing=True)
@@ -511,19 +525,34 @@ async def _event_stream(session_id: str, request: Request) -> AsyncIterator[str]
                 if record.latest_job_id:
                     job = await get_job(poll_session, record.latest_job_id)
                     status, progress, message = job.status, job.progress, job.message
+                events = await list_session_events(poll_session, session_id, after_id=last_seq)
             await poll_session.rollback()
         if not found:
             yield 'event: error\ndata: {"code": "not_found"}\n\n'
             return
-        payload = json.dumps(
+        for event in events:
+            last_seq = event["id"]
+            last_payload = json.dumps(
+                {
+                    "stage": event["stage"],
+                    "status": event["status"],
+                    "progress": event["progress"],
+                    "message": event["message"],
+                },
+                ensure_ascii=False,
+            )
+            yield f"id: {event['id']}\ndata: {last_payload}\n\n"
+        if events:
+            idle_s = 0.0
+        snapshot = json.dumps(
             {"stage": stage, "status": status, "progress": progress, "message": message},
             ensure_ascii=False,
         )
-        if payload != last_payload:
-            last_payload = payload
+        if snapshot != last_payload:
+            last_payload = snapshot
             idle_s = 0.0
-            yield f"data: {payload}\n\n"
-        else:
+            yield f"data: {snapshot}\n\n"
+        elif not events:
             idle_s += SSE_POLL_INTERVAL_S
             if idle_s >= SSE_KEEPALIVE_S:
                 idle_s = 0.0
@@ -539,8 +568,16 @@ async def session_events(session_id: str, request: Request, session: SessionDep)
     record = await session.get(ScheduleSession, session_id)
     if record is None:
         raise NotFoundError("会话不存在", details={"session_id": session_id})
+    # 浏览器重连时 EventSource 自动带上 Last-Event-ID，从该事件之后继续回放。
+    resume_from = 0
+    raw_last_id = request.headers.get("last-event-id")
+    if raw_last_id:
+        try:
+            resume_from = max(0, int(raw_last_id))
+        except ValueError:
+            resume_from = 0
     return StreamingResponse(
-        _event_stream(session_id, request),
+        _event_stream(session_id, request, resume_from),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

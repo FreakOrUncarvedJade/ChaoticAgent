@@ -4732,7 +4732,7 @@ git commit -m "feat: add hitl review endpoints with idempotency and audit versio
   - `POST /v1/sessions/{id}/cancel` → `202 {cancelled: bool}`
   - `GET /v1/sessions/{id}/events`（`text/event-stream`，事件 `{stage, status, progress, message}`，20 秒无变化发送注释心跳，任务终态后关闭）
   - `GET /v1/sessions/{id}/audit` → 版本列表；`GET /v1/sessions/{id}/audit/{a}/diff/{b}` → diff
-- 说明：SSE 不依赖 Redis，直接轮询 `jobs` 表（0.5s），既简单又能跨进程。
+- 说明：SSE 不依赖 Redis。每次状态/阶段变化追加一行 `session_events`（自增 id），流式接口从 `Last-Event-ID` 之后按序回放，再以 0.5s 轮询 + 快照兜底等待新事件；既跨进程，也不会把轮询间隔内的快速状态变化合并丢失。
 
 - [ ] **Step 1: 写失败的测试**
 
