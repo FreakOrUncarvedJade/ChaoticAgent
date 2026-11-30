@@ -13,7 +13,10 @@ MAX_TOOL_BYTES = 8192
 # tool schema and team context so a long history never surfaces as a 502.
 MAX_PROMPT_CHARS = 28000
 _FALLBACK_REPLY = "请补充更多信息。"
-_CITATION = re.compile(r"\[([0-9a-f]{16})\]")
+# 模型可能输出 ``[<id>]``，也可能带 ``[chunk_id: <id>]`` 前缀（含中文冒号/空格）。
+_CITATION = re.compile(
+    r"\[\s*(?:chunk[_ ]?id\s*[:：]\s*)?([0-9a-f]{16})\s*\]", re.IGNORECASE
+)
 
 
 def _hits_from(traces: list[dict]) -> dict[str, dict]:

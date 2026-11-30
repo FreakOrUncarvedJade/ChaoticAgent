@@ -27,3 +27,9 @@ def test_prompt_versions_are_stable():
     second = get_purpose("supervisor_turn").prompt.version
     assert first == second
     assert len(first) == 8
+
+
+def test_brief_prompt_requires_empty_citations_without_hits():
+    text = get_purpose("supervisor_brief").prompt.text
+    assert "citation_ids" in text
+    assert "空数组" in text

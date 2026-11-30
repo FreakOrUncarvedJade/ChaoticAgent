@@ -1,3 +1,5 @@
+import pytest
+
 from workforce.assistant.loop import run_turn
 from workforce.assistant.tools import ToolContext
 from workforce.auth import Identity
@@ -105,6 +107,22 @@ async def test_citations_are_validated(session):
     ctx = ToolContext(session=session, identity=Identity("u1", "E1", False), kb=FakeKb())
     result = await run_turn([{"role": "user", "content": "客诉怎么处理？"}], ctx, gateway)
     assert result["citations_valid"] is False
+    assert [item["chunk_id"] for item in result["citations"]] == [chunk]
+
+
+@pytest.mark.parametrize("prefix", ["", "chunk_id: ", "chunk_id：", "chunk id : "])
+async def test_prefixed_chunk_id_citation_is_recognized(session, prefix):
+    await _seed(session)
+    chunk = "a" * 16
+    gateway = FakeGateway(
+        [
+            {"say": "", "tool_call": {"name": "search_sop", "arguments": {"queries": ["客诉"]}}},
+            {"say": f"按制度处理 [{prefix}{chunk}]。", "tool_call": None},
+        ]
+    )
+    ctx = ToolContext(session=session, identity=Identity("u1", "E1", False), kb=FakeKb())
+    result = await run_turn([{"role": "user", "content": "客诉怎么处理？"}], ctx, gateway)
+    assert result["citations_valid"] is True
     assert [item["chunk_id"] for item in result["citations"]] == [chunk]
 
 
