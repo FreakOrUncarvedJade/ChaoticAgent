@@ -35,6 +35,7 @@ from orchestrator import (
     template_api,
 )
 from orchestrator.audit import AuditAdapter, AuditRepo
+from orchestrator.autoschedule import autoschedule_loop
 from orchestrator.clients import HttpConstraintClient, HttpSolverClient
 from orchestrator.llm_runtime import DbLlm
 from orchestrator.pipeline import Deps
@@ -102,12 +103,22 @@ async def lifespan(_app: FastAPI):
     deps = build_deps()
     _app.state.deps = deps
     task = asyncio.create_task(worker_loop(deps))
+    autoschedule_task = (
+        asyncio.create_task(autoschedule_loop())
+        if get_settings().autoschedule_enabled
+        else None
+    )
     try:
         yield
     finally:
         task.cancel()
+        if autoschedule_task is not None:
+            autoschedule_task.cancel()
         with suppress(asyncio.CancelledError):
             await task
+        if autoschedule_task is not None:
+            with suppress(asyncio.CancelledError):
+                await autoschedule_task
 
 
 app = FastAPI(title="SSA Orchestrator", version="0.1.0", lifespan=lifespan)

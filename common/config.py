@@ -36,6 +36,9 @@ class Settings(BaseSettings):
 
     solver_max_time_s: float = 30.0
     solver_workers: int = 2
+    # 自动排班扫描：后台按间隔检查到期团队，为下一周期创建会话（团队默认关闭）
+    autoschedule_enabled: bool = True
+    autoschedule_interval_s: float = 300.0
     hitl_enabled: bool = True
     rag_enabled: bool = False
     max_review_rounds: int = 3

@@ -7,9 +7,11 @@ const emit = defineEmits<{ changed: [] }>();
 
 const form = reactive({ name: "", description: "" });
 const managerDraft = ref<Record<string, string>>({});
+const autoDraft = ref<Record<string, { enabled: boolean; lead: number }>>({});
 const error = ref("");
 const notice = ref("");
 const savingId = ref("");
+const savingAutoId = ref("");
 const creating = ref(false);
 
 watch(
@@ -18,6 +20,12 @@ watch(
     for (const team of teams) {
       if (managerDraft.value[team.id] === undefined) {
         managerDraft.value[team.id] = team.managers.join(", ");
+      }
+      if (autoDraft.value[team.id] === undefined) {
+        autoDraft.value[team.id] = {
+          enabled: team.auto_schedule_enabled,
+          lead: team.schedule_lead_days,
+        };
       }
     }
   },
@@ -47,6 +55,26 @@ async function create(): Promise<void> {
     error.value = message(e);
   } finally {
     creating.value = false;
+  }
+}
+
+async function saveAutoSchedule(team: api.Team): Promise<void> {
+  error.value = "";
+  notice.value = "";
+  const draft = autoDraft.value[team.id];
+  if (!draft) return;
+  savingAutoId.value = team.id;
+  try {
+    await api.updateTeam(team.id, {
+      auto_schedule_enabled: draft.enabled,
+      schedule_lead_days: Math.max(0, Math.min(30, Number(draft.lead) || 0)),
+    });
+    notice.value = "自动排班设置已更新";
+    emit("changed");
+  } catch (e) {
+    error.value = message(e);
+  } finally {
+    savingAutoId.value = "";
   }
 }
 
@@ -86,6 +114,31 @@ async function saveManagers(team: api.Team): Promise<void> {
         <p class="hint">{{ team.description || "暂无描述" }}</p>
         <p class="hint">时区：{{ team.timezone }}</p>
         <p class="hint">主管：{{ team.managers.length ? team.managers.join("、") : "未设置" }}</p>
+        <div v-if="isAdmin && autoDraft[team.id]" class="auto-row">
+          <label class="auto-toggle">
+            <input v-model="autoDraft[team.id].enabled" type="checkbox" />
+            自动排下一周期
+          </label>
+          <label class="auto-lead">
+            提前
+            <input
+              v-model.number="autoDraft[team.id].lead"
+              class="input"
+              type="number"
+              min="0"
+              max="30"
+            />
+            天
+          </label>
+          <button
+            type="button"
+            class="btn btn-sm"
+            :disabled="savingAutoId === team.id"
+            @click="saveAutoSchedule(team)"
+          >
+            {{ savingAutoId === team.id ? "保存中…" : "保存自动排班" }}
+          </button>
+        </div>
         <div v-if="isAdmin" class="manager-row">
           <input
             v-model="managerDraft[team.id]"
@@ -137,6 +190,10 @@ async function saveManagers(team: api.Team): Promise<void> {
   background: var(--primary-weak);
   color: var(--primary);
 }
+.auto-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.auto-toggle { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+.auto-lead { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+.auto-lead .input { width: 56px; }
 .manager-row { display: flex; gap: 8px; margin-top: 6px; }
 .manager-row .input { flex: 1; }
 .create-form { display: flex; flex-direction: column; gap: 12px; }

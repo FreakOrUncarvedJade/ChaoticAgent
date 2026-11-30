@@ -43,6 +43,28 @@ async def fetch_snapshot(team_id: str, start: date, days: int) -> dict:
     return data
 
 
+async def fetch_auto_schedule_teams() -> list[dict]:
+    """Fetch teams that enabled automatic scheduling, with their latest published period."""
+    settings = get_settings()
+    if not settings.workforce_url:
+        raise WorkforceUnavailable(
+            "workforce 服务未配置", details={"code": "workforce_not_configured"}
+        )
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(
+                f"{settings.workforce_url}/internal/teams/auto-schedule",
+                headers={"X-SSA-Service-Token": settings.service_token},
+            )
+    except httpx.HTTPError as exc:
+        raise WorkforceUnavailable("workforce 服务不可用") from exc
+    if resp.status_code >= 400:
+        raise WorkforceUnavailable(
+            "workforce 自动排班配置返回异常", details={"status": resp.status_code}
+        )
+    return resp.json().get("items") or []
+
+
 async def assert_team_access(team_id: str, cookie: str) -> None:
     """Verify the caller is an admin or a manager of this team via the workforce profile."""
     settings = get_settings()

@@ -18,6 +18,10 @@ class Team(Base):
     description: Mapped[str] = mapped_column(String(300), default="")
     timezone: Mapped[str] = mapped_column(String(64), default="Asia/Shanghai")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # 自动排班：到期后自动为下一周期创建排班会话（默认关闭）
+    auto_schedule_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 提前多少天触发；只影响“什么时候自动开始”，不影响发布日期
+    schedule_lead_days: Mapped[int] = mapped_column(Integer, default=3)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

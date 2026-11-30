@@ -125,12 +125,29 @@ export interface Team {
   description: string;
   timezone: string;
   active: boolean;
+  auto_schedule_enabled: boolean;
+  schedule_lead_days: number;
   managers: string[];
   employee_count: number;
 }
 
 export function listTeams() {
   return request<{ items: Team[] }>("/teams");
+}
+
+export function updateTeam(
+  teamId: string,
+  body: Partial<
+    Pick<
+      Team,
+      "name" | "description" | "timezone" | "active" | "auto_schedule_enabled" | "schedule_lead_days"
+    >
+  >,
+) {
+  return request<Team>(`/teams/${encodeURIComponent(teamId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
 }
 
 export function createTeam(body: { name: string; description?: string }) {

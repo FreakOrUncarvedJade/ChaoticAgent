@@ -20,6 +20,8 @@ class TeamIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     description: str = Field(default="", max_length=300)
     timezone: str = Field(default="Asia/Shanghai", max_length=64)
+    auto_schedule_enabled: bool = False
+    schedule_lead_days: int = Field(default=3, ge=0, le=30)
 
 
 class TeamPatch(BaseModel):
@@ -27,6 +29,8 @@ class TeamPatch(BaseModel):
     description: str | None = Field(default=None, max_length=300)
     timezone: str | None = Field(default=None, max_length=64)
     active: bool | None = None
+    auto_schedule_enabled: bool | None = None
+    schedule_lead_days: int | None = Field(default=None, ge=0, le=30)
 
     @model_validator(mode="after")
     def _reject_null(self) -> "TeamPatch":
@@ -47,6 +51,8 @@ def _team_payload(team: Team, managers: list[str], employee_count: int) -> dict:
         "description": team.description,
         "timezone": team.timezone,
         "active": team.active,
+        "auto_schedule_enabled": team.auto_schedule_enabled,
+        "schedule_lead_days": team.schedule_lead_days,
         "managers": managers,
         "employee_count": employee_count,
     }
@@ -84,7 +90,14 @@ async def create_team(body: TeamIn, session: SessionDep, _admin: AdminDep) -> di
     exists = await session.scalar(select(Team).where(Team.name == body.name))
     if exists is not None:
         raise HTTPException(status_code=409, detail="team_name_exists")
-    team = Team(id=new_id("team_"), name=body.name, description=body.description, timezone=body.timezone)
+    team = Team(
+        id=new_id("team_"),
+        name=body.name,
+        description=body.description,
+        timezone=body.timezone,
+        auto_schedule_enabled=body.auto_schedule_enabled,
+        schedule_lead_days=body.schedule_lead_days,
+    )
     session.add(team)
     await session.commit()
     return _team_payload(team, [], 0)

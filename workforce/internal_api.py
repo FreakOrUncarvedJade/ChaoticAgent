@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from workforce.config import get_workforce_settings
 from workforce.db import get_session
-from workforce.models import Availability, Employee, Team
+from workforce.models import Availability, Employee, Publication, Team
 
 router = APIRouter(prefix="/internal", tags=["workforce-internal"])
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
@@ -89,3 +89,37 @@ async def snapshot(
     if ignored_time_windowed:
         logger.warning("ignoring time-windowed availability rows count=%s", ignored_time_windowed)
     return {"team_id": team_id, "employees": items}
+
+
+@router.get("/teams/auto-schedule", dependencies=[Depends(require_service_token)])
+async def auto_schedule_teams(session: SessionDep) -> dict:
+    """自动排班扫描输入：已启用团队 + 最近一期已发布班表（复用其班次与约束）。"""
+    teams = (
+        await session.scalars(
+            select(Team).where(Team.active.is_(True), Team.auto_schedule_enabled.is_(True))
+            .order_by(Team.name)
+        )
+    ).all()
+    items = []
+    for team in teams:
+        publication = await session.scalar(
+            select(Publication)
+            .where(Publication.team_id == team.id, Publication.status == "published")
+            .order_by(Publication.period_start.desc(), Publication.version.desc())
+            .limit(1)
+        )
+        items.append(
+            {
+                "team_id": team.id,
+                "name": team.name,
+                "schedule_lead_days": team.schedule_lead_days,
+                "last_publication": None
+                if publication is None
+                else {
+                    "period_start": publication.period_start.isoformat(),
+                    "days": publication.days,
+                    "problem": (publication.payload or {}).get("problem") or {},
+                },
+            }
+        )
+    return {"items": items}

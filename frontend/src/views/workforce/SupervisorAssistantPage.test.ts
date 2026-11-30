@@ -29,6 +29,8 @@ function team(id = "t1", name = "客服一组"): Team {
     active: true,
     managers: [],
     employee_count: 8,
+    auto_schedule_enabled: false,
+    schedule_lead_days: 3,
   };
 }
 

@@ -1,6 +1,6 @@
 from datetime import UTC, date, datetime
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Index, Integer, String, func
+from sqlalchemy import JSON, Boolean, Date, DateTime, Index, Integer, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from common.db import Base
@@ -110,6 +110,25 @@ class SchedulePeriod(Base):
     source: Mapped[dict] = mapped_column(JSON, default=dict)
     published_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AutoScheduleRun(Base):
+    """自动排班执行记录：team_id + period_start 唯一，保证同一周期只自动创建一次会话。"""
+
+    __tablename__ = "auto_schedule_runs"
+    __table_args__ = (
+        UniqueConstraint("team_id", "period_start", name="uq_auto_schedule_team_period"),
+    )
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    team_id: Mapped[str] = mapped_column(String(40), index=True)
+    period_start: Mapped[date] = mapped_column(Date)
+    days: Mapped[int] = mapped_column(Integer)
+    session_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # created / failed；失败记录保留，避免对同一周期反复重试造成会话堆积
+    status: Mapped[str] = mapped_column(String(24), default="created")
+    message: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
