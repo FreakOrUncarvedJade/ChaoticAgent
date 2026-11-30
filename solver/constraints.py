@@ -200,6 +200,18 @@ def _add_hours_bounds(ctx: SolveContext, c: Constraint) -> None:
             ctx.model.Add(sum(terms) >= limit)
 
 
+def _add_cost_budget(ctx: SolveContext, c: Constraint) -> None:
+    """全周期人力成本硬上限；口径与目标函数成本项一致（hourly_cost × 班次工时，分为单位）。"""
+    limit = round(float(c.params["max_cost"]) * 100)
+    terms = []
+    for (eid, _day, sid), var in ctx.x.items():
+        cents = round(ctx.employee_by_id[eid].hourly_cost * shift_hours(ctx.shift_by_id[sid]) * 100)
+        if cents:
+            terms.append(var * cents)
+    if terms:
+        ctx.model.Add(sum(terms) <= limit)
+
+
 def _add_forbidden_successions(ctx: SolveContext, c: Constraint) -> None:
     """相邻两天的班次继任限制；历史最后一天的班次也参与边界判断。"""
     pairs = [(prev, nxt) for prev, nxt in (c.params.get("pairs") or [])]
@@ -242,6 +254,7 @@ _HANDLERS = {
     "max_consecutive_days": _add_max_consecutive,
     "max_weekly_hours": _add_hours_bounds,
     "min_weekly_hours": _add_hours_bounds,
+    "cost_budget": _add_cost_budget,
     "required_day_off": _add_day_off,
     "forbidden_successions": _add_forbidden_successions,
 }

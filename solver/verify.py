@@ -8,6 +8,7 @@ from constraints.dsl.models import (
     covering_shifts,
     demand_intervals_for,
     parse_hhmm,
+    shift_hours,
 )
 from solver.model import Assignment, attribute_mismatch
 
@@ -266,6 +267,28 @@ def verify_solution(problem: ScheduleProblem, assignments: list[Assignment]) -> 
                     constraint_type="min_weekly_hours",
                     message=f"{emp.id} 周工时 {total:.1f}h 低于下限 {required_min_hours}h",
                     details={"employee_id": emp.id, "hours": total, "limit": required_min_hours},
+                )
+            )
+
+    hard_cost_budgets = [
+        float(c.params["max_cost"])
+        for c in problem.constraints
+        if c.type == "cost_budget" and c.level == "hard"
+    ]
+    if hard_cost_budgets:
+        budget = min(hard_cost_budgets)
+        total_cost = sum(
+            employees[a.employee_id].hourly_cost * shift_hours(shifts[a.shift_id])
+            for a in assignments
+            if a.employee_id in employees and a.shift_id in shifts
+        )
+        if total_cost > budget + 1e-6:
+            violations.append(
+                ConstraintViolation(
+                    constraint_index=_ci(problem, "cost_budget"),
+                    constraint_type="cost_budget",
+                    message=f"人力成本 {total_cost:.2f} 元超过预算 {budget:.2f} 元",
+                    details={"cost": total_cost, "limit": budget},
                 )
             )
 

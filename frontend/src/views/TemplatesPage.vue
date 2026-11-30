@@ -56,6 +56,11 @@ const CONSTRAINT_DEFS: ConstraintDef[] = [
     label: "周期工时下限",
     params: [{ key: "hours", label: "下限（小时）", kind: "number", default: 0, min: 0 }],
   },
+  {
+    type: "cost_budget",
+    label: "人力成本预算",
+    params: [{ key: "max_cost", label: "上限（元）", kind: "number", default: 10000, min: 0 }],
+  },
   { type: "max_one_shift_per_day", label: "一天最多一班", params: [] },
   {
     type: "max_consecutive_days",

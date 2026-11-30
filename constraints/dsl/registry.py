@@ -32,6 +32,14 @@ class HoursParams(BaseModel):
     hours: float = Field(default=40, ge=0, le=1344)
 
 
+class CostBudgetParams(BaseModel):
+    """全周期人力成本上限（元）：按员工 hourly_cost × 班次工时累计。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_cost: float = Field(ge=0)
+
+
 class ConsecutiveParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -184,6 +192,7 @@ PARAM_MODELS: dict[str, type[BaseModel]] = {
     "rest_between_shifts": RestParams,
     "max_weekly_hours": HoursParams,
     "min_weekly_hours": HoursParams,
+    "cost_budget": CostBudgetParams,
     "max_consecutive_days": ConsecutiveParams,
     "max_one_shift_per_day": DayOffParams,
     "skill_match": SkillParams,
