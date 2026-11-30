@@ -1,6 +1,7 @@
 """六阶段审计编排：读取 → 检索 → 分析 → 校验 → 基线 → 汇总。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,15 +19,11 @@ from common.audit_status import progress_for
 from common.errors import SsaError
 from common.ids import new_id
 from common.jobs import set_progress
-from common.models import DocAudit, DocAuditFinding
+from common.models import DocAudit, DocAuditFinding, utcnow
 
 
 class BudgetExceeded(SsaError):
     code, http_status = "audit_budget_exceeded", 409
-
-
-class AuditConflict(SsaError):
-    code, http_status = "audit_conflict", 409
 
 
 @dataclass
@@ -37,27 +34,66 @@ class AuditOutcome:
     report: dict
 
 
-async def _enter(session: AsyncSession, audit: DocAudit, job_id: str, status: str) -> None:
+@dataclass
+class _TokenMeter:
+    """按每次模型调用累计 token；一个阶段可能并发调用多次，必须在调用处记账。"""
+
+    llm: object
+    stage_tokens: int = 0
+
+    async def complete_json(self, *, system: str, user: str, schema, temperature: float = 0.0):
+        out = await self.llm.complete_json(
+            system=system, user=user, schema=schema, temperature=temperature
+        )
+        self.stage_tokens += self._usage(user)
+        return out
+
+    def _usage(self, prompt: str) -> int:
+        usage = getattr(self.llm, "last_usage", None)
+        if isinstance(usage, dict):
+            total = usage.get("total_tokens")
+            if isinstance(total, int) and total > 0:
+                return total
+        return max(1, len(prompt) // 2)
+
+    def take(self) -> int:
+        tokens, self.stage_tokens = self.stage_tokens, 0
+        return tokens
+
+
+@dataclass
+class _StageClock:
+    items: list[dict] = field(default_factory=list)
+
+    def start(self, stage: str) -> None:
+        now = utcnow().isoformat()
+        if self.items:
+            self.items[-1]["finished_at"] = now
+        self.items.append({"stage": stage, "started_at": now, "finished_at": ""})
+
+    def close(self) -> None:
+        if self.items:
+            self.items[-1]["finished_at"] = utcnow().isoformat()
+
+    def as_list(self) -> list[dict]:
+        return [dict(item) for item in self.items]
+
+
+async def _enter(
+    session: AsyncSession, audit: DocAudit, job_id: str, clock: _StageClock, status: str
+) -> None:
+    clock.start(status)
     audit.status = status
     audit.stage = status
     await session.commit()
     await set_progress(session, job_id, progress_for(status))
 
 
-def _tokens(llm, *, prompt_chars: int) -> int:
-    usage = getattr(llm, "last_usage", None)
-    if isinstance(usage, dict):
-        total = usage.get("total_tokens")
-        if isinstance(total, int) and total > 0:
-            return total
-    return max(1, prompt_chars // 2)
-
-
 async def _charge(
-    session: AsyncSession, audit: DocAudit, deps, *, prompt_chars: int, budget: AuditBudget
+    session: AsyncSession, audit: DocAudit, meter: _TokenMeter, budget: AuditBudget
 ) -> None:
     # 只累加本轮实际调用消耗；重试沿用历史 token_usage，避免重复计账或绕过成本上限。
-    audit.token_usage += _tokens(deps.llm, prompt_chars=prompt_chars)
+    audit.token_usage += meter.take()
     await session.commit()
     if audit.token_usage > budget.doc_token_budget:
         raise BudgetExceeded("审计 token 超出单文档预算")
@@ -67,6 +103,7 @@ def _build_report(
     audit: DocAudit,
     *,
     baseline_version: int,
+    doc_class: str,
     verdict: str,
     risk_score: int,
     summary: SummaryOut,
@@ -75,16 +112,17 @@ def _build_report(
     evidence,
     queries: list[str],
     facts,
+    stages: list[dict],
 ) -> dict:
     return {
         "audit_id": audit.id,
         "doc_name": audit.name,
         "scope": audit.scope,
-        "baseline_version": baseline_version,
         "verdict": verdict,
         "risk_score": risk_score,
         "summary": summary.summary,
-        "review_hint": summary.review_hint,
+        "baseline_version": baseline_version,
+        "doc_class": doc_class,
         "dimension_scores": summary.dimension_scores,
         "findings": [
             {
@@ -103,7 +141,9 @@ def _build_report(
         ],
         "queries": queries,
         "facts": [item.model_dump() for item in facts],
-        "tokens": {"total": audit.token_usage},
+        "review_hint": summary.review_hint,
+        "tokens": audit.token_usage,
+        "stages": stages,
         "review_log": [],
     }
 
@@ -141,38 +181,42 @@ async def run_audit(
 ) -> AuditOutcome:
     text = audit.content
     budget = await get_budget(session)
+    meter = _TokenMeter(deps.llm)
+    # 所有 Agent 都经由计数代理调用模型，多章节并发调用的用量同样被计入。
+    deps = SimpleNamespace(llm=meter, kb=deps.kb, settings=deps.settings)
+    clock = _StageClock()
 
-    await _enter(session, audit, job_id, "reading")
+    await _enter(session, audit, job_id, clock, "reading")
     sections, facts = await read_document(deps.llm, text)
-    await _charge(session, audit, deps, prompt_chars=len(text), budget=budget)
+    await _charge(session, audit, meter, budget)
 
-    await _enter(session, audit, job_id, "retrieving")
+    await _enter(session, audit, job_id, clock, "retrieving")
     queries, evidence = await retrieve(deps, sections=sections, facts=facts, scope=audit.scope)
-    await _charge(session, audit, deps, prompt_chars=len(text), budget=budget)
+    await _charge(session, audit, meter, budget)
 
-    await _enter(session, audit, job_id, "analyzing")
+    await _enter(session, audit, job_id, clock, "analyzing")
     analyst_findings = await analyze_sections(
         deps,
         sections=sections,
         evidence=evidence,
         concurrency=deps.settings.audit_concurrency,
     )
-    await _charge(session, audit, deps, prompt_chars=len(text), budget=budget)
+    await _charge(session, audit, meter, budget)
 
-    await _enter(session, audit, job_id, "verifying")
+    await _enter(session, audit, job_id, clock, "verifying")
     verified, conflict = await verify_findings(
         deps.llm, findings=analyst_findings, sections=sections, evidence=evidence
     )
-    await _charge(session, audit, deps, prompt_chars=len(text), budget=budget)
+    await _charge(session, audit, meter, budget)
 
-    await _enter(session, audit, job_id, "baseline")
+    await _enter(session, audit, job_id, clock, "baseline")
     doc_class, checks, baseline_findings = await run_baseline(
         deps.llm, text=text, sections=sections, baseline=baseline
     )
     all_findings = [*verified, *baseline_findings]
-    await _charge(session, audit, deps, prompt_chars=len(text), budget=budget)
+    await _charge(session, audit, meter, budget)
 
-    await _enter(session, audit, job_id, "summarizing")
+    await _enter(session, audit, job_id, clock, "summarizing")
     decision = decide(
         findings=all_findings, baseline_checks=checks, doc_class=doc_class, baseline=baseline
     )
@@ -185,11 +229,13 @@ async def run_audit(
         baseline_checks=checks,
         doc_class=doc_class,
     )
-    await _charge(session, audit, deps, prompt_chars=len(text), budget=budget)
+    await _charge(session, audit, meter, budget)
+    clock.close()
 
     report = _build_report(
         audit,
         baseline_version=baseline.version,
+        doc_class=doc_class,
         verdict=decision.verdict,
         risk_score=decision.risk_score,
         summary=summary,
@@ -198,6 +244,7 @@ async def run_audit(
         evidence=evidence,
         queries=queries,
         facts=facts,
+        stages=clock.as_list(),
     )
     await _persist_findings(session, audit, all_findings)
 

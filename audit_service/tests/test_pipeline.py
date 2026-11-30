@@ -105,6 +105,53 @@ async def test_budget_exceeded_goes_needs_review(session, monkeypatch, tmp_path)
     assert audit.finished_at is not None
 
 
+class GrowingLlm(ScriptedLlm):
+    """每次调用消耗不同额度，用于验证按调用累加而非每阶段只读一次。"""
+
+    def __init__(self):
+        super().__init__(_responses())
+
+    async def complete_json(self, *, system: str, user: str, schema, temperature: float = 0.0):
+        out = await super().complete_json(
+            system=system, user=user, schema=schema, temperature=temperature
+        )
+        self.last_usage = {"total_tokens": 100 * len(self.calls)}
+        return out
+
+
+async def test_token_usage_sums_every_model_call(session, monkeypatch, tmp_path):
+    monkeypatch.setattr(get_settings(), "audit_isolated_dir", str(tmp_path))
+    audit = await _new_audit(session)
+    llm = GrowingLlm()
+    await run_once(session, _deps(llm, FakeKb([])))
+
+    await session.refresh(audit)
+    calls = len(llm.calls)
+    # 多章节文档会逐章节并发调用模型，务必把每次调用的用量都记账。
+    assert calls > 6
+    assert audit.token_usage == sum(100 * index for index in range(1, calls + 1))
+    assert audit.token_usage > 100
+
+
+async def test_cumulative_usage_over_budget_stops_at_needs_review(session, monkeypatch, tmp_path):
+    monkeypatch.setattr(get_settings(), "audit_isolated_dir", str(tmp_path))
+    audit = await _new_audit(session)
+
+    async def budget_override(session_arg):
+        return AuditBudget(doc_token_budget=1_000, daily_token_budget=1_000_000)
+
+    monkeypatch.setattr("audit_service.pipeline.get_budget", budget_override)
+    llm = GrowingLlm()
+    await run_once(session, _deps(llm, FakeKb([])))
+
+    await session.refresh(audit)
+    assert audit.status == "needs_review"
+    assert audit.budget_exceeded is True
+    # 单次调用都不超预算，只有把同一阶段的多次调用累加才会触发。
+    assert audit.token_usage > 1_000
+    assert len(llm.calls) < 13
+
+
 async def test_retry_keeps_previous_usage_without_double_charging(session, monkeypatch, tmp_path):
     monkeypatch.setattr(get_settings(), "audit_isolated_dir", str(tmp_path))
     audit = await _new_audit(session)
@@ -112,10 +159,61 @@ async def test_retry_keeps_previous_usage_without_double_charging(session, monke
     audit.token_usage = 500
     await session.commit()
 
+    llm = ScriptedLlm(_responses())
+    await run_once(session, _deps(llm, FakeKb([])))
+
+    await session.refresh(audit)
+    assert audit.token_usage == 500 + 100 * len(llm.calls)
+
+
+async def test_report_json_matches_spec_contract(session, monkeypatch, tmp_path):
+    monkeypatch.setattr(get_settings(), "audit_isolated_dir", str(tmp_path))
+    audit = await _new_audit(session)
     await run_once(session, _deps(ScriptedLlm(_responses()), FakeKb([])))
 
     await session.refresh(audit)
-    assert audit.token_usage == 500 + 6 * 100
+    report = audit.report_json
+    for key in (
+        "verdict",
+        "risk_score",
+        "summary",
+        "baseline_version",
+        "doc_class",
+        "dimension_scores",
+        "findings",
+        "baseline_checks",
+        "evidence",
+        "review_hint",
+        "tokens",
+        "stages",
+    ):
+        assert key in report, key
+    assert report["doc_class"] == "请假管理"
+    assert report["verdict"] == "allowed"
+    assert isinstance(report["tokens"], int) and report["tokens"] > 0
+    stages = [item["stage"] for item in report["stages"]]
+    assert stages == ["reading", "retrieving", "analyzing", "verifying", "baseline", "summarizing"]
+    assert all(item["started_at"] and item["finished_at"] for item in report["stages"])
+
+
+async def test_unexpected_error_during_finalize_marks_failed(session, monkeypatch, tmp_path):
+    monkeypatch.setattr(get_settings(), "audit_isolated_dir", str(tmp_path))
+    audit = await _new_audit(session)
+    (job_id,) = await pending_job_ids(session, "doc_audit", limit=1)
+
+    class BrokenKb(FakeKb):
+        async def ingest(self, name, content, *, scope):
+            raise RuntimeError("向量库客户端内部错误")
+
+    await run_once(session, _deps(ScriptedLlm(_responses()), BrokenKb([])))
+
+    await session.refresh(audit)
+    assert audit.status == "failed"
+    assert audit.finished_at is not None
+    refreshed = await get_job(session, job_id)
+    assert refreshed.status == "failed"
+    assert refreshed.finished_at is not None
+    assert refreshed.error["code"] == "ssa_error"
 
 
 async def test_ingest_failure_marks_failed_and_retryable(session, monkeypatch, tmp_path):

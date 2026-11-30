@@ -5,7 +5,7 @@ import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from audit_service.pipeline import AuditConflict, BudgetExceeded, run_audit
+from audit_service.pipeline import BudgetExceeded, run_audit
 from common.audit_isolation import write_isolated
 from common.audit_settings import get_baseline
 from common.audit_status import progress_for
@@ -21,16 +21,31 @@ POLL_INTERVAL_S = 1.0
 WORKER_STATE = {"alive": False}
 
 
+async def _safe_rollback(session: AsyncSession) -> None:
+    try:
+        await session.rollback()
+    except Exception:
+        logger.exception("audit worker rollback failed")
+
+
 async def _fail(session: AsyncSession, audit_id: str, job_id: str, exc: SsaError) -> None:
-    await session.rollback()
-    audit = await session.get(DocAudit, audit_id)
-    if audit is not None:
-        audit.status = "failed"
-        audit.stage = "failed"
-        audit.finished_at = utcnow()
-        audit.report_json = {"error": exc.message}
-        await session.commit()
-    await fail_job(session, job_id, exc.code, exc.message, exc.details)
+    """尽力把终态落库：任一步失败只记日志，不向调用方抛二次异常。"""
+    await _safe_rollback(session)
+    try:
+        audit = await session.get(DocAudit, audit_id)
+        if audit is not None:
+            audit.status = "failed"
+            audit.stage = "failed"
+            audit.finished_at = utcnow()
+            audit.report_json = {"error": exc.message}
+            await session.commit()
+    except Exception:
+        logger.exception("mark audit %s failed error", audit_id)
+        await _safe_rollback(session)
+    try:
+        await fail_job(session, job_id, exc.code, exc.message, exc.details)
+    except Exception:
+        logger.exception("mark job %s failed error", job_id)
 
 
 async def _needs_review(
@@ -106,23 +121,25 @@ async def run_job(session: AsyncSession, job_id: str, deps) -> None:
         await finish_job(session, job_id, {"skipped": True})
         return
 
-    baseline = await get_baseline(session)
     try:
+        baseline = await get_baseline(session)
         outcome = await run_audit(session, audit, deps, job_id=job_id, baseline=baseline)
     except BudgetExceeded:
         await _needs_review(
             session, audit_id, job_id, "审计 token 超出预算，转人工复核", budget_exceeded=True
         )
         return
-    except AuditConflict as exc:
-        await _needs_review(session, audit_id, job_id, exc.message, budget_exceeded=False)
-        return
     except Exception:
         logger.exception("audit job %s crashed", job_id)
         await _fail(session, audit_id, job_id, SsaError("审计任务执行失败"))
         return
 
-    await _finalize(session, audit, job_id, outcome, deps)
+    # 收尾阶段同样兜底：意外异常不能让 Job 永久停在 running、audit 永久停在 ingesting。
+    try:
+        await _finalize(session, audit, job_id, outcome, deps)
+    except Exception:
+        logger.exception("audit job %s finalize crashed", job_id)
+        await _fail(session, audit_id, job_id, SsaError("审计任务收尾失败"))
 
 
 async def run_once(session: AsyncSession, deps) -> bool:

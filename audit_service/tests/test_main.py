@@ -20,6 +20,7 @@ async def test_healthz_requires_service_token(session, monkeypatch):
             resp = await client.get("/healthz", headers={"X-SSA-Service-Token": "tok"})
             assert resp.status_code == 200
             body = resp.json()
+            assert body["status"] == "ok"
             assert body["service"] == "audit"
             assert body["pending"] == 0
             assert body["worker"] == "stopped"
