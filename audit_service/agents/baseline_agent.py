@@ -16,6 +16,14 @@ def mask_value(value: str) -> str:
     return f"{value[:2]}{'*' * (len(value) - 6)}{value[-4:]}"
 
 
+def _mask_sensitive_text(text: str, baseline: AuditBaseline) -> str:
+    """把文本中命中基线敏感正则的值替换为脱敏形式，模型产出的敏感摘录也不得原文入库。"""
+    masked = text
+    for pattern in baseline.sensitive_patterns:
+        masked = re.sub(pattern.regex, lambda match: mask_value(match.group(0)), masked)
+    return masked
+
+
 def deterministic_checks(text: str, baseline: AuditBaseline) -> tuple[list[BaselineCheck], list[FindingRecord]]:
     checks: list[BaselineCheck] = []
     findings: list[FindingRecord] = []
@@ -90,16 +98,20 @@ async def run_baseline(
     out = await run_json(llm, system=SYSTEM_PREFIX + BASELINE_PROMPT, user=user, schema=BaselineOut)
     existing = {item.rule_id for item in checks}
     checks.extend(item for item in out.baseline_checks if item.rule_id not in existing)
-    findings.extend(
-        FindingRecord(
-            dimension=item.dimension,
-            severity=item.severity,
-            quote=item.quote[:1000],
-            reason=item.reason[:1000],
-            confidence=item.confidence,
-            agent="baseline",
-            verified_status="pending",
+    for item in out.findings:
+        quote, reason = item.quote[:1000], item.reason[:1000]
+        if item.dimension == "sensitive":
+            quote = _mask_sensitive_text(quote, baseline)
+            reason = _mask_sensitive_text(reason, baseline)
+        findings.append(
+            FindingRecord(
+                dimension=item.dimension,
+                severity=item.severity,
+                quote=quote,
+                reason=reason,
+                confidence=item.confidence,
+                agent="baseline",
+                verified_status="pending",
+            )
         )
-        for item in out.findings
-    )
     return out.doc_class.strip() or "其他", checks, findings

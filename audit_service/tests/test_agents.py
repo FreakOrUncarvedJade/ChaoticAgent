@@ -229,6 +229,33 @@ async def test_baseline_detects_blacklist_and_masks_sensitive():
     assert mask_value("110101199001011234") == sensitive[0].quote
 
 
+async def test_baseline_masks_sensitive_findings_from_model():
+    # 模型产出的 sensitive 摘录与理由不得携带未脱敏证件号；脱敏复用 mask_value。
+    baseline = AuditBaseline.model_validate(DEFAULT_BASELINE)
+    llm = ScriptedLlm(
+        {
+            "BaselineOut": {
+                "doc_class": "其他",
+                "findings": [
+                    {
+                        "dimension": "sensitive",
+                        "severity": "high",
+                        "quote": "身份证 110101199001011234",
+                        "reason": "证件号 110101199001011234 出现在正文",
+                        "confidence": 90,
+                    }
+                ],
+            }
+        }
+    )
+    _, _, findings = await run_baseline(llm, text="这是一份普通制度文本。", sections=[], baseline=baseline)
+    assert len(findings) == 1
+    assert "110101199001011234" not in findings[0].quote
+    assert "110101199001011234" not in findings[0].reason
+    assert mask_value("110101199001011234") in findings[0].quote
+    assert mask_value("110101199001011234") in findings[0].reason
+
+
 async def test_summarizer_rejects_empty_summary():
     llm = ScriptedLlm({"SummaryOut": {"summary": "", "dimension_scores": {}, "review_hint": ""}})
     with pytest.raises(LlmError):

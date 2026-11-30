@@ -24,12 +24,17 @@ def _risk_score(findings: list[FindingRecord], *, unrelated: bool) -> int:
     return min(high + medium + low + penalty, 100)
 
 
+def _required_passed(baseline_checks: list[BaselineCheck], baseline: AuditBaseline) -> int:
+    """只统计基线 required_elements 的确定性结论，模型新增的 required:* 不参与相关性判定。"""
+    expected = {f"required:{element}" for element in baseline.required_elements}
+    return sum(1 for item in baseline_checks if item.rule_id in expected and item.passed)
+
+
 def decide(
     *, findings: list[FindingRecord], baseline_checks: list[BaselineCheck], doc_class: str, baseline: AuditBaseline
 ) -> Decision:
     confirmed = [item for item in findings if item.verified_status == "confirmed"]
-    required_passed = sum(1 for item in baseline_checks if item.rule_id.startswith("required:") and item.passed)
-    relevant = doc_class in baseline.doc_classes and required_passed >= 1
+    relevant = doc_class in baseline.doc_classes and _required_passed(baseline_checks, baseline) >= 1
 
     severe = [
         item for item in confirmed if item.severity == "high" and item.dimension in ("malicious", "sensitive")

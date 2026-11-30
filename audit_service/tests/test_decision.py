@@ -61,3 +61,11 @@ def test_uncertain_high_risk_needs_review():
         baseline=_baseline(),
     )
     assert decision.needs_review_reason is not None
+
+
+def test_model_required_check_cannot_make_document_relevant():
+    # 模型可随意新增 required:* 检查；相关性判定只认基线 required_elements 的确定性结果。
+    llm_checks = [BaselineCheck(rule_id="required:职责分工", passed=True)]
+    decision = decide(findings=[], baseline_checks=llm_checks, doc_class="考勤管理", baseline=_baseline())
+    assert decision.verdict == "unrelated"
+    assert decision.risk_score == 20
