@@ -256,6 +256,32 @@ async def test_baseline_masks_sensitive_findings_from_model():
     assert mask_value("110101199001011234") in findings[0].reason
 
 
+async def test_baseline_masks_sensitive_findings_without_word_boundary():
+    # 中文紧邻数字时基线正则的 \b 不命中，脱敏入口需有与词边界无关的数字兜底。
+    baseline = AuditBaseline.model_validate(DEFAULT_BASELINE)
+    llm = ScriptedLlm(
+        {
+            "BaselineOut": {
+                "doc_class": "其他",
+                "findings": [
+                    {
+                        "dimension": "sensitive",
+                        "severity": "high",
+                        "quote": "证件号110101199001011234出现在正文",
+                        "reason": "正文含身份证号11010119900101123X的校验位形态",
+                        "confidence": 95,
+                    }
+                ],
+            }
+        }
+    )
+    _, _, findings = await run_baseline(llm, text="这是一份普通制度文本。", sections=[], baseline=baseline)
+    assert "110101199001011234" not in findings[0].quote
+    assert mask_value("110101199001011234") in findings[0].quote
+    assert "11010119900101123X" not in findings[0].reason
+    assert mask_value("11010119900101123X") in findings[0].reason
+
+
 async def test_summarizer_rejects_empty_summary():
     llm = ScriptedLlm({"SummaryOut": {"summary": "", "dimension_scores": {}, "review_hint": ""}})
     with pytest.raises(LlmError):

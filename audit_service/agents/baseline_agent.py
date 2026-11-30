@@ -16,12 +16,16 @@ def mask_value(value: str) -> str:
     return f"{value[:2]}{'*' * (len(value) - 6)}{value[-4:]}"
 
 
+# 与词边界无关的数字兜底：中文等非分隔字符紧邻时 \b 不命中，这里按形态长度直接脱敏。
+_DIGIT_FALLBACK = re.compile(r"(?<!\d)(?:\d{17}[Xx]|\d{11,19})(?!\d)")
+
+
 def _mask_sensitive_text(text: str, baseline: AuditBaseline) -> str:
     """把文本中命中基线敏感正则的值替换为脱敏形式，模型产出的敏感摘录也不得原文入库。"""
     masked = text
     for pattern in baseline.sensitive_patterns:
         masked = re.sub(pattern.regex, lambda match: mask_value(match.group(0)), masked)
-    return masked
+    return _DIGIT_FALLBACK.sub(lambda match: mask_value(match.group(0)), masked)
 
 
 def deterministic_checks(text: str, baseline: AuditBaseline) -> tuple[list[BaselineCheck], list[FindingRecord]]:
