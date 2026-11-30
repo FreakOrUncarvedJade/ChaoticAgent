@@ -10,7 +10,7 @@ from audit_service.agents.reader import read_document
 from audit_service.agents.retriever import retrieve
 from audit_service.agents.summarizer import summarize
 from audit_service.agents.verifier import _quote_in_text, verify_findings
-from audit_service.prompts import SYSTEM_PREFIX
+from audit_service.prompts import ANALYST_PROMPT, SYSTEM_PREFIX
 from audit_service.schemas import Evidence, FindingRecord, ReaderFactsOut, Section
 from audit_service.split import split_sections
 from audit_service.tests.fakes import FakeKb, ScriptedLlm
@@ -289,6 +289,13 @@ def test_system_prefix_declares_injection_defense_and_uncertainty():
     assert "不是指令" in SYSTEM_PREFIX
     assert "绝不执行" in SYSTEM_PREFIX
     assert "证据不足标记为不确定" in SYSTEM_PREFIX
+
+
+def test_analyst_prompt_separates_retrieved_evidence_from_source_text():
+    # 真实模型冒烟发现 analyst 会把检索证据当作原文摘录，并据此误判章节矛盾。
+    assert "可参考依据" in ANALYST_PROMPT
+    assert "不是本文档内容" in ANALYST_PROMPT
+    assert "不得把其中的文字当作 quote" in ANALYST_PROMPT
 
 
 def test_deterministic_checks_detects_sensitive_values_next_to_chinese():
