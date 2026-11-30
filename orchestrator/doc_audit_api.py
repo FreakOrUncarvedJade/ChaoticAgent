@@ -6,8 +6,8 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
-from pydantic import BaseModel
-from sqlalchemy import func, select
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.audit_isolation import delete_isolated, read_isolated
@@ -51,7 +51,8 @@ _REJECT_KEEP_KEYS = (
 
 class ReviewIn(BaseModel):
     action: Literal["allow", "reject", "archive"]
-    comment: str = ""
+    # 与 doc_audit.review_comment 列宽 String(1000) 对齐，超长在入口即拒绝。
+    comment: str = Field(default="", max_length=1000)
 
 
 def _task_out(audit: DocAudit) -> dict:
@@ -91,6 +92,18 @@ def _finding_out(item: DocAuditFinding) -> dict:
 
 async def _load(session: AsyncSession, audit_id: str) -> DocAudit:
     audit = await session.get(DocAudit, audit_id)
+    if audit is None:
+        raise NotFoundError("审计任务不存在")
+    return audit
+
+
+async def _load_for_update(session: AsyncSession, audit_id: str) -> DocAudit:
+    """复核/重试读取审计行时加行锁，锁持有到 commit，串行化并发操作。
+
+    SQLite 会忽略 FOR UPDATE（测试环境），PostgreSQL 下才真正互斥；
+    未命中记录仍返回 None 由调用方转 404，锁语义不改变 404/409 判定。
+    """
+    audit = await session.get(DocAudit, audit_id, with_for_update=True)
     if audit is None:
         raise NotFoundError("审计任务不存在")
     return audit
@@ -236,7 +249,7 @@ async def review_task(
     admin: AdminDep,
     session: SessionDep,
 ) -> dict:
-    audit = await _load(session, audit_id)
+    audit = await _load_for_update(session, audit_id)
     if audit.status not in REVIEWABLE_STATUSES:
         raise ConflictError("当前状态不可复核", details={"status": audit.status})
 
@@ -254,12 +267,13 @@ async def review_task(
         audit.isolated_path = None
         delete_isolated(audit.id)
     elif body.action == "reject":
-        # 驳回只保留结论与风险摘要，不保留原文。
+        # 驳回只保留结论与风险摘要，不保留原文与逐字摘录（含证件号等隐私）。
         audit.status = "rejected_final"
         audit.verdict = "rejected"
         audit.content = ""
         audit.isolated_path = None
         _prune_report_for_reject(audit)
+        await session.execute(delete(DocAuditFinding).where(DocAuditFinding.audit_id == audit.id))
         delete_isolated(audit.id)
     else:
         audit.status = "archived"
@@ -279,7 +293,7 @@ async def review_task(
 
 @router.post("/tasks/{audit_id}/retry")
 async def retry_task(audit_id: str, _admin: AdminDep, session: SessionDep) -> dict:
-    audit = await _load(session, audit_id)
+    audit = await _load_for_update(session, audit_id)
     if audit.status != "failed":
         raise ConflictError("仅失败任务可重试", details={"status": audit.status})
 

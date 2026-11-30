@@ -14,7 +14,7 @@ from common.audit_settings import BUDGET_KEY
 from common.config import get_settings
 from common.db import get_session as db_dep
 from common.ids import new_id
-from common.models import AppSetting, DocAudit, DocAuditFinding, Job, User
+from common.models import AppSetting, DocAudit, DocAuditFinding, Job, User, utcnow
 from common.security import hash_password
 from orchestrator import auth, kb_api
 from orchestrator.service import app
@@ -207,6 +207,180 @@ async def test_retry_only_for_failed(client, session):
 
     again = await client.post(f"/v1/audit/tasks/{audit.id}/retry")
     assert again.status_code == 409
+
+
+async def test_review_reject_deletes_findings(client, session, tmp_path, monkeypatch):
+    monkeypatch.setattr(get_settings(), "audit_isolated_dir", str(tmp_path))
+    pii = "110101199001011234"
+    report = {
+        "audit_id": "aud_pii",
+        "doc_name": "pii.md",
+        "scope": "admin",
+        "verdict": "rejected",
+        "risk_score": 95,
+        "summary": "含身份证号与注入指令",
+        "review_hint": "建议驳回",
+        "dimension_scores": {"malicious": 95},
+        "findings": [{"dimension": "malicious", "severity": "high", "quote": pii}],
+        "review_log": [],
+    }
+    audit = _audit(
+        id="aud_pii",
+        name="pii.md",
+        status="pending_review",
+        stage="summarizing",
+        verdict="rejected",
+        report_json=report,
+    )
+    session.add(audit)
+    session.add(
+        DocAuditFinding(
+            id=new_id("fnd_"),
+            audit_id=audit.id,
+            dimension="malicious",
+            severity="high",
+            quote=pii,
+            reason="身份证号泄漏",
+            verified_status="confirmed",
+        )
+    )
+    audit_isolation.write_isolated(audit.id, audit.content, report)
+    await session.commit()
+
+    resp = await client.post(
+        f"/v1/audit/tasks/{audit.id}/review", json={"action": "reject", "comment": "含隐私信息"}
+    )
+    assert resp.status_code == 200
+    assert (
+        await session.scalar(
+            select(func.count())
+            .select_from(DocAuditFinding)
+            .where(DocAuditFinding.audit_id == audit.id)
+        )
+        == 0
+    )
+
+    detail = await client.get(f"/v1/audit/tasks/{audit.id}")
+    assert detail.status_code == 200
+    assert detail.json()["findings"] == []
+    assert pii not in detail.text
+
+    report_resp = await client.get(f"/v1/audit/tasks/{audit.id}/report")
+    assert report_resp.status_code == 200
+    assert pii not in report_resp.text
+    stored = await session.get(DocAudit, audit.id)
+    assert stored.report_json["summary"] == "含身份证号与注入指令"
+    assert stored.report_json["review_log"][-1]["action"] == "reject"
+
+
+@respx.mock
+async def test_review_second_call_conflicts(client, session):
+    audit = await _reviewable(session)
+    respx.post("http://kb/internal/kb/documents").mock(return_value=httpx.Response(200, json={}))
+    first = await client.post(f"/v1/audit/tasks/{audit.id}/review", json={"action": "allow"})
+    assert first.status_code == 200
+    second = await client.post(f"/v1/audit/tasks/{audit.id}/review", json={"action": "archive"})
+    assert second.status_code == 409
+
+
+@respx.mock
+async def test_review_allow_deletes_isolation_copy(client, session, tmp_path, monkeypatch):
+    monkeypatch.setattr(get_settings(), "audit_isolated_dir", str(tmp_path))
+    audit = await _reviewable(session)
+    audit_isolation.write_isolated(audit.id, audit.content, {"verdict": "unrelated"})
+    respx.post("http://kb/internal/kb/documents").mock(
+        return_value=httpx.Response(200, json={"name": "sop.md", "chunks": 1, "corpus_version": "v4"})
+    )
+    resp = await client.post(f"/v1/audit/tasks/{audit.id}/review", json={"action": "allow"})
+    assert resp.status_code == 200
+    assert audit_isolation.read_isolated(audit.id) is None
+
+
+@respx.mock
+async def test_review_allow_appends_review_log(client, session):
+    report = {
+        "verdict": "unrelated",
+        "review_log": [
+            {"action": "archive", "comment": "旧记录", "by": "admin", "at": "2026-01-01T00:00:00+00:00"}
+        ],
+    }
+    audit = await _reviewable(session, report_json=report)
+    respx.post("http://kb/internal/kb/documents").mock(return_value=httpx.Response(200, json={}))
+    resp = await client.post(
+        f"/v1/audit/tasks/{audit.id}/review", json={"action": "allow", "comment": "确认入库"}
+    )
+    assert resp.status_code == 200
+    stored = await session.get(DocAudit, audit.id)
+    assert [item["action"] for item in stored.report_json["review_log"]] == ["archive", "allow"]
+
+
+async def test_review_archive_appends_review_log(client, session):
+    report = {
+        "verdict": "unrelated",
+        "review_log": [
+            {"action": "reject", "comment": "旧记录", "by": "admin", "at": "2026-01-01T00:00:00+00:00"}
+        ],
+    }
+    audit = await _reviewable(session, report_json=report)
+    resp = await client.post(
+        f"/v1/audit/tasks/{audit.id}/review", json={"action": "archive", "comment": "归档"}
+    )
+    assert resp.status_code == 200
+    stored = await session.get(DocAudit, audit.id)
+    assert [item["action"] for item in stored.report_json["review_log"]] == ["reject", "archive"]
+
+
+async def test_review_rejects_too_long_comment(client, session):
+    audit = await _reviewable(session)
+    resp = await client.post(
+        f"/v1/audit/tasks/{audit.id}/review",
+        json={"action": "archive", "comment": "长" * 1001},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "validation_error"
+
+
+async def test_review_and_retry_missing_audit_return_404(client):
+    review = await client.post("/v1/audit/tasks/aud_nope/review", json={"action": "allow"})
+    assert review.status_code == 404
+    assert review.json()["code"] == "not_found"
+    retry = await client.post("/v1/audit/tasks/aud_nope/retry")
+    assert retry.status_code == 404
+    assert retry.json()["code"] == "not_found"
+
+
+async def test_review_and_retry_require_admin(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "admin_username", "someone-else")
+    review = await client.post("/v1/audit/tasks/aud_any/review", json={"action": "allow"})
+    assert review.status_code == 403
+    retry = await client.post("/v1/audit/tasks/aud_any/retry")
+    assert retry.status_code == 403
+
+
+async def test_retry_resets_fields_and_creates_job(client, session):
+    audit = _audit(
+        status="failed",
+        stage="summarizing",
+        verdict="rejected",
+        risk_score=90,
+        budget_exceeded=True,
+        report_json={"verdict": "rejected", "review_log": []},
+        finished_at=utcnow(),
+        token_usage=700,
+    )
+    session.add(audit)
+    await session.commit()
+
+    resp = await client.post(f"/v1/audit/tasks/{audit.id}/retry")
+    assert resp.status_code == 200
+    stored = await session.get(DocAudit, audit.id)
+    assert stored.report_json is None
+    assert stored.verdict is None
+    assert stored.budget_exceeded is False
+    assert stored.finished_at is None
+    assert stored.token_usage == 700
+    job = await session.scalar(select(Job).where(Job.kind == "doc_audit"))
+    assert job.payload["audit_id"] == audit.id
 
 
 @respx.mock
