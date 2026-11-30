@@ -1,0 +1,80 @@
+"""六 Agent 与 pipeline 之间的结构化 IO。"""
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+Dimension = Literal["relevance", "malicious", "sensitive", "consistency"]
+Severity = Literal["high", "medium", "low"]
+Verification = Literal["confirmed", "rejected", "uncertain"]
+
+
+class Section(BaseModel):
+    order: int
+    heading: str = ""
+    text: str
+    kind: Literal["chapter", "article", "paragraph"] = "paragraph"
+
+
+class Fact(BaseModel):
+    name: str
+    value: str
+    section_order: int = 1
+
+
+class ReaderFactsOut(BaseModel):
+    facts: list[Fact] = []
+
+
+class Evidence(BaseModel):
+    source: str = ""
+    snippet: str
+    score: float = 0.0
+    query: str = ""
+
+
+class RetrieverOut(BaseModel):
+    queries: list[str] = []
+    evidence: list[Evidence] = []
+
+
+class Finding(BaseModel):
+    dimension: Dimension
+    severity: Severity
+    quote: str
+    reason: str
+    confidence: int = Field(default=0, ge=0, le=100)
+
+
+class AnalystOut(BaseModel):
+    findings: list[Finding] = []
+
+
+class VerifyResult(BaseModel):
+    finding_index: int = Field(ge=0)
+    verified_status: Verification
+    rationale: str = ""
+    evidence_refs: list[str] = []
+
+
+class VerifierOut(BaseModel):
+    results: list[VerifyResult] = []
+
+
+class BaselineCheck(BaseModel):
+    rule_id: str
+    passed: bool
+    detail: str = ""
+    quote: str = ""
+
+
+class BaselineOut(BaseModel):
+    doc_class: str = "其他"
+    baseline_checks: list[BaselineCheck] = []
+    findings: list[Finding] = []
+
+
+class SummaryOut(BaseModel):
+    summary: str
+    dimension_scores: dict[str, int] = {}
+    review_hint: str = ""
