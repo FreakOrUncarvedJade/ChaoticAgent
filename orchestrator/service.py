@@ -39,6 +39,7 @@ from orchestrator.autoschedule import autoschedule_loop
 from orchestrator.clients import HttpConstraintClient, HttpSolverClient
 from orchestrator.llm_runtime import DbLlm
 from orchestrator.pipeline import Deps
+from orchestrator.scorecard import build_scorecard
 from orchestrator.session_events import list_session_events, record_session_event
 from orchestrator.state import initial_state
 from orchestrator.worker import worker_loop
@@ -425,6 +426,29 @@ async def session_detail(session_id: str, session: SessionDep) -> dict:
         "fairness_history_source": period.source if period else None,
         "published_version": period.published_version if period else None,
     }
+
+
+@app.get("/v1/sessions/{session_id}/scorecard")
+async def session_scorecard(session_id: str, session: SessionDep) -> dict:
+    """结果质量评分卡：优先取待审核结果，发布后回落到最新审计版本。"""
+    record = await session.get(ScheduleSession, session_id)
+    if record is None:
+        raise NotFoundError("会话不存在", details={"session_id": session_id})
+    gate = record.pending_gate
+    solution = gate.get("solution") if gate and gate.get("gate") == "result" else None
+    if solution is None and record.latest_job_id:
+        job = await get_job(session, record.latest_job_id)
+        version = (job.result or {}).get("version") if job else None
+        if isinstance(version, int):
+            try:
+                payload = await AuditRepo(session).get_version(session_id, version)
+            except NotFoundError:
+                payload = None
+            if payload:
+                solution = payload.get("solution")
+    if not isinstance(solution, dict):
+        raise ConflictError("会话尚无可评分结果", details={"session_id": session_id})
+    return build_scorecard(solution)
 
 
 @app.post("/v1/sessions/{session_id}/reviews", status_code=202)

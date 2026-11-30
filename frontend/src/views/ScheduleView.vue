@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { publishSession } from "../api/client";
 import AiTemplatePanel from "../components/AiTemplatePanel.vue";
 import ReviewBar from "../components/ReviewBar.vue";
+import ScorecardPanel from "../components/ScorecardPanel.vue";
 import ScheduleGrid from "../components/ScheduleGrid.vue";
 import { useAssistantStore } from "../stores/assistant";
 import { useSessionStore } from "../stores/session";
@@ -203,6 +204,11 @@ onMounted(() => {
       :locked="store.locks"
       @toggle-lock="onToggleLock"
       @move="onMove"
+    />
+
+    <ScorecardPanel
+      v-if="store.sessionId && store.effectiveAssignments.length"
+      :session-id="store.sessionId"
     />
 
     <ReviewBar

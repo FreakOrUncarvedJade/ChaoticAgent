@@ -61,7 +61,9 @@ def compute_basic_metrics(problem: ScheduleProblem, assignments: list[Assignment
 
     night_counts = {eid: 0 for eid in employees}
     weekend_counts = {eid: 0 for eid in employees}
+    hours_by_employee = {eid: 0.0 for eid in employees}
     for a in assignments:
+        hours_by_employee[a.employee_id] += shift_hours(shifts[a.shift_id])
         if is_night_shift(shifts[a.shift_id]):
             night_counts[a.employee_id] += 1
         if a.date.weekday() >= 5:
@@ -73,6 +75,9 @@ def compute_basic_metrics(problem: ScheduleProblem, assignments: list[Assignment
         "weekend_variance": _variance(list(weekend_counts.values())),
         "night_counts": night_counts,
         "weekend_counts": weekend_counts,
+        "hours_by_employee": {
+            eid: round(hours, 2) for eid, hours in hours_by_employee.items()
+        },
     }
 
 

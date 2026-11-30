@@ -1,27 +1,10 @@
 from collections import Counter
 
-from constraints.dsl.models import ScheduleProblem, shift_hours
+from common.metrics import gini
+from constraints.dsl.models import ScheduleProblem
 from solver.model import Assignment, is_night_shift
 from solver.solve import compute_basic_metrics
 from solver.verify import verify_solution
-
-
-def gini(values: list[float]) -> float:
-    """基尼系数：0 表示完全均等，越接近 1 表示越集中。
-
-    空列表、全零或总和为 0 时返回 0.0（不除零）；出现负值直接报错，避免把脏数据算成公平。
-    """
-    if not values:
-        return 0.0
-    if any(value < 0 for value in values):
-        raise ValueError("gini 只接受非负数值")
-    total = sum(values)
-    if total <= 0:
-        return 0.0
-    ordered = sorted(values)
-    n = len(ordered)
-    weighted = sum((index + 1) * value for index, value in enumerate(ordered))
-    return round(2 * weighted / (n * total) - (n + 1) / n, 6)
 
 
 def constraint_prf(predicted: set[str], expected: set[str]) -> dict:
@@ -77,9 +60,7 @@ def compute_metrics(problem: ScheduleProblem, assignments: list[Assignment]) -> 
     night = sum(1 for a in scorable if is_night_shift(shifts[a.shift_id]))
     weekend = sum(1 for a in scorable if a.date.weekday() >= 5)
     # 公平性口径：每员工总工时与夜班数（含未排班的员工），空岗也计入不均等。
-    hours_by_employee = {employee_id: 0.0 for employee_id in employees}
-    for a in scorable:
-        hours_by_employee[a.employee_id] += shift_hours(shifts[a.shift_id])
+    hours_by_employee = base["hours_by_employee"]
     return {
         "hard_violations": len(violations),
         "coverage_shortfall": coverage_shortfall,

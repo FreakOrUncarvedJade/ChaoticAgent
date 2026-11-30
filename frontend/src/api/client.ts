@@ -78,6 +78,39 @@ export function getSession(id: string) {
   return request<SessionDetail>(`/v1/sessions/${id}`);
 }
 
+export interface ScorecardItem {
+  label: string;
+  score: number;
+  value: number;
+  detail: string;
+}
+
+export interface Scorecard {
+  status: string;
+  overall: number;
+  grade: string;
+  review_required: boolean;
+  items: {
+    coverage: ScorecardItem;
+    hard_constraints: ScorecardItem;
+    fairness: ScorecardItem;
+  };
+  metrics: {
+    cost: number;
+    total_hours: number;
+    coverage_shortfall: number;
+    hard_violations: number;
+    gini_hours: number;
+    gini_night: number;
+    night_shifts: number;
+    weekend_shifts: number;
+  };
+}
+
+export function getScorecard(id: string) {
+  return request<Scorecard>(`/v1/sessions/${id}/scorecard`);
+}
+
 export function submitReview(
   id: string,
   body: { review_id: string; gate: string; decision: "approve" | "reject"; comment?: string; locks?: Assignment[] },
