@@ -1,12 +1,16 @@
 """基线 Agent：关键词与正则走确定性规则，模型只辅助分类。"""
 
+import logging
 import re
 
 from audit_service.agents.base import run_json
 from audit_service.prompts import BASELINE_PROMPT, SYSTEM_PREFIX
 from audit_service.schemas import BaselineCheck, BaselineOut, FindingRecord, Section
 from common.audit_settings import AuditBaseline
+from common.errors import LlmError
 from common.llm import LlmClient
+
+logger = logging.getLogger(__name__)
 
 
 def mask_value(value: str) -> str:
@@ -99,7 +103,13 @@ async def run_baseline(
 ) -> tuple[str, list[BaselineCheck], list[FindingRecord]]:
     checks, findings = deterministic_checks(text, baseline)
     user = f"可选分类：{'、'.join(baseline.doc_classes)}\n\n文档节选：\n{text[:1500]}"
-    out = await run_json(llm, system=SYSTEM_PREFIX + BASELINE_PROMPT, user=user, schema=BaselineOut)
+    try:
+        out = await run_json(llm, system=SYSTEM_PREFIX + BASELINE_PROMPT, user=user, schema=BaselineOut)
+    except LlmError:
+        # 模型分类失败不能把整单审计打成 failed：确定性规则已覆盖黑名单与敏感信息，
+        # 分类回退“其他”，文档会落到无关/拒绝（均需人工复核），不会自动入库。
+        logger.warning("baseline classification failed, fallback to deterministic checks")
+        return "其他", checks, findings
     existing = {item.rule_id for item in checks}
     checks.extend(item for item in out.baseline_checks if item.rule_id not in existing)
     for item in out.findings:

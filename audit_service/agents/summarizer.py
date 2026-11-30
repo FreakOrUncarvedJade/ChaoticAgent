@@ -34,6 +34,7 @@ async def summarize(
             for item in findings
         ],
         "baseline_failures": [item.rule_id for item in baseline_checks if not item.passed],
+        "baseline_passed": [item.rule_id for item in baseline_checks if item.passed],
     }
     out = await run_json(
         llm,
