@@ -18,6 +18,12 @@ def test_kb_service_is_packaged():
     assert "kb_service*" in include
 
 
+def test_audit_service_is_packaged():
+    data = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+    include = data["tool"]["setuptools"]["packages"]["find"]["include"]
+    assert "audit_service*" in include
+
+
 def test_model_dirs_are_gitignored():
     text = Path(".gitignore").read_text(encoding="utf-8")
     assert "BAAI--bge-small-zh-v1.5/" in text

@@ -46,6 +46,14 @@ class Settings(BaseSettings):
     max_review_rounds: int = 3
     artifacts_dir: str = "artifacts"
 
+    # 文档审计服务
+    audit_port: int = 8007
+    audit_isolated_dir: str = "artifacts/audit_isolated"
+    audit_doc_token_budget: int = 80_000
+    audit_daily_token_budget: int = 1_000_000
+    audit_concurrency: int = 2
+    audit_deadline_s: float = 900.0
+
 
 @lru_cache
 def get_settings() -> Settings:

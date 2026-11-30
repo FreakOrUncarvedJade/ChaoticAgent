@@ -1,6 +1,6 @@
 from datetime import UTC, date, datetime
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Index, Integer, String, UniqueConstraint, func
+from sqlalchemy import JSON, Boolean, Date, DateTime, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from common.db import Base
@@ -181,6 +181,51 @@ class AppSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class DocAudit(Base):
+    """待入库文档的审计任务；与 Job(kind='doc_audit') 通过 payload.audit_id 关联。"""
+
+    __tablename__ = "doc_audit"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    scope: Mapped[str] = mapped_column(String(16))
+    name: Mapped[str] = mapped_column(String(120))
+    content_hash: Mapped[str] = mapped_column(String(64))
+    content: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(24), default="pending")
+    stage: Mapped[str] = mapped_column(String(24), default="pending")
+    verdict: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    risk_score: Mapped[int] = mapped_column(Integer, default=0)
+    token_usage: Mapped[int] = mapped_column(Integer, default=0)
+    budget_exceeded: Mapped[bool] = mapped_column(Boolean, default=False)
+    report_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    isolated_path: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_by: Mapped[str] = mapped_column(String(64), default="admin")
+    reviewed_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    review_action: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    review_comment: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DocAuditFinding(Base):
+    """审计风险明细；确定性命中与 LLM 命中共用同一张表。"""
+
+    __tablename__ = "doc_audit_finding"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    audit_id: Mapped[str] = mapped_column(String(40), index=True)
+    dimension: Mapped[str] = mapped_column(String(24))
+    severity: Mapped[str] = mapped_column(String(16))
+    quote: Mapped[str] = mapped_column(String(1000))
+    reason: Mapped[str] = mapped_column(String(1000))
+    confidence: Mapped[int] = mapped_column(Integer, default=0)
+    agent: Mapped[str] = mapped_column(String(16), default="analyst")
+    verified_status: Mapped[str] = mapped_column(String(16), default="pending")
+    rationale: Mapped[str] = mapped_column(String(1000), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class EmployeeRagQuota(Base):
     """员工制度问答的每日 token 额度覆盖；未设置时使用全局默认额度。"""
 
@@ -230,3 +275,5 @@ class ScheduleTemplate(Base):
 
 Index("ux_schedule_templates_name_lower", func.lower(ScheduleTemplate.name), unique=True)
 Index("ix_session_events_session_id_id", SessionEvent.session_id, SessionEvent.id)
+Index("ix_doc_audit_scope_status_created", DocAudit.scope, DocAudit.status, DocAudit.created_at)
+Index("ix_doc_audit_finding_audit_dim", DocAuditFinding.audit_id, DocAuditFinding.dimension)
