@@ -1,11 +1,14 @@
+import asyncio
 from types import SimpleNamespace
 
+from audit_service.pipeline import _TokenMeter
+from audit_service.schemas import ReaderFactsOut
 from audit_service.tests.fakes import FakeKb, ScriptedLlm
-from audit_service.worker import run_once
+from audit_service.worker import reclaim_stale, run_once
 from common.audit_settings import AuditBudget
 from common.config import get_settings
 from common.errors import KbUpstreamError
-from common.jobs import create_job, get_job, pending_job_ids
+from common.jobs import claim_job, create_job, get_job, pending_job_ids
 from common.models import DocAudit
 
 ALLOWED_TEXT = (
@@ -236,3 +239,51 @@ async def test_ingest_failure_marks_failed_and_retryable(session, monkeypatch, t
     assert refreshed.status == "failed"
     assert refreshed.error["code"] == "kb_upstream_error"
     assert (await get_job(session, extra_job.id)).status == "pending"
+
+
+async def test_token_meter_serializes_calls_and_sums_usage():
+    class SlowLlm:
+        def __init__(self):
+            self.last_usage = None
+            self.active = 0
+            self.peak = 0
+
+        async def complete_json(self, *, system, user, schema, temperature=0.0):
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+            await asyncio.sleep(0)
+            self.last_usage = {"total_tokens": 10}
+            self.active -= 1
+            return schema.model_validate({"facts": []})
+
+    llm = SlowLlm()
+    meter = _TokenMeter(llm)
+    await asyncio.gather(
+        *(meter.complete_json(system="系统", user=f"章节{i}", schema=ReaderFactsOut) for i in range(4))
+    )
+    # last_usage 是共享状态，并发调用必须串行，否则用量会互相覆盖。
+    assert llm.peak == 1
+    assert meter.take() == 40
+
+
+async def test_reclaim_stale_resets_crashed_audit_and_requeues_job(session):
+    audit = await _new_audit(session)
+    (job_id,) = await pending_job_ids(session, "doc_audit", limit=1)
+    assert await claim_job(session, job_id) is not None
+    audit.status = "analyzing"
+    audit.stage = "analyzing"
+    audit.token_usage = 321
+    audit.report_json = {"partial": True}
+    await session.commit()
+
+    assert await reclaim_stale(session) == 1
+
+    await session.refresh(audit)
+    assert audit.status == "pending"
+    assert audit.stage == "pending"
+    assert audit.verdict is None
+    assert audit.report_json is None
+    assert audit.token_usage == 321
+    job = await get_job(session, job_id)
+    assert job.status == "pending"
+    assert job.progress == 0

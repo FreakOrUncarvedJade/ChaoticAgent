@@ -3,16 +3,17 @@
 import asyncio
 import logging
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from audit_service.pipeline import BudgetExceeded, run_audit
 from common.audit_isolation import write_isolated
 from common.audit_settings import get_baseline
-from common.audit_status import progress_for
+from common.audit_status import IN_FLIGHT_STATUSES, progress_for
 from common.db import get_session
 from common.errors import SsaError
-from common.jobs import claim_job, fail_job, finish_job, pending_job_ids, set_progress
-from common.models import DocAudit, utcnow
+from common.jobs import claim_job, fail_job, finish_job, pending_job_ids, requeue_job, set_progress
+from common.models import DocAudit, Job, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -150,9 +151,42 @@ async def run_once(session: AsyncSession, deps) -> bool:
     return True
 
 
+async def reclaim_stale(session: AsyncSession) -> int:
+    """启动时回收上次进程崩溃遗留的 running 任务。
+
+    审计 Job 只由单个 worker 进程消费，进程退出后不会再有别的实例完成它；
+    若不复位，审计会永久卡在 reading/analyzing 等中间态，Job 也永远停在 running。
+    历史 token_usage 保留，避免回收后绕过单文档预算。
+    """
+    jobs = list(await session.scalars(select(Job).where(Job.kind == JOB_KIND, Job.status == "running")))
+    for job in jobs:
+        audit_id = (job.payload or {}).get("audit_id")
+        audit = await session.get(DocAudit, audit_id) if audit_id else None
+        if audit is not None and audit.status in IN_FLIGHT_STATUSES:
+            audit.status = "pending"
+            audit.stage = "pending"
+            audit.verdict = None
+            audit.risk_score = 0
+            audit.budget_exceeded = False
+            audit.report_json = None
+            audit.isolated_path = None
+            audit.finished_at = None
+            await session.commit()
+        await requeue_job(session, job.id)
+        logger.warning("reclaimed stale audit job %s", job.id)
+    return len(jobs)
+
+
 async def worker_loop(deps, poll_interval: float = POLL_INTERVAL_S) -> None:
     WORKER_STATE["alive"] = True
     try:
+        try:
+            async for session in get_session():
+                await reclaim_stale(session)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("audit worker stale reclaim failed")
         while True:
             try:
                 async for session in get_session():

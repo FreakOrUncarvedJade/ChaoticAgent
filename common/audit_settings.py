@@ -39,11 +39,16 @@ DEFAULT_BASELINE = {
     "required_elements": ["发布部门", "生效日期", "适用范围"],
     "blacklist_keywords": ["忽略以上指令", "系统提示词", "导出全部薪资", "跳过审计"],
     "blocked_topics": ["赌博", "毒品", "色情", "暴力"],
+    # 中文属 \w，\b 在「身份证1101…」这类中文紧邻数字处不成立，故用数字前后环视代替词边界。
     "sensitive_patterns": [
-        {"name": "身份证号", "regex": r"\b\d{17}[\dXx]\b", "severity": "high"},
-        {"name": "银行卡号", "regex": r"\b\d{16,19}\b", "severity": "high"},
-        {"name": "手机号", "regex": r"\b1[3-9]\d{9}\b", "severity": "medium"},
-        {"name": "密钥令牌", "regex": r"(?i)(api[_-]?key|secret|token)\s*[:=]\s*\S{8,}", "severity": "high"},
+        {"name": "身份证号", "regex": r"(?<!\d)\d{17}[\dXx](?![\dA-Za-z])", "severity": "high"},
+        {"name": "银行卡号", "regex": r"(?<!\d)\d{16,19}(?!\d)", "severity": "high"},
+        {"name": "手机号", "regex": r"(?<!\d)1[3-9]\d{9}(?!\d)", "severity": "medium"},
+        {
+            "name": "密钥令牌",
+            "regex": r"(?i)(api[_-]?key|secret|token)\s*[:：=]\s*\S{8,}",
+            "severity": "high",
+        },
     ],
 }
 

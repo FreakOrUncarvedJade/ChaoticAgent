@@ -1,5 +1,6 @@
 """六阶段审计编排：读取 → 检索 → 分析 → 校验 → 基线 → 汇总。"""
 
+import asyncio
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
@@ -40,13 +41,17 @@ class _TokenMeter:
 
     llm: object
     stage_tokens: int = 0
+    # 模型客户端的 last_usage 是共享状态，并发调用会互相覆盖用量；
+    # 因此在锁内串行完成「调用 + 读用量 + 记账」，保证 token 统计与预算判定准确。
+    _lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
 
     async def complete_json(self, *, system: str, user: str, schema, temperature: float = 0.0):
-        out = await self.llm.complete_json(
-            system=system, user=user, schema=schema, temperature=temperature
-        )
-        self.stage_tokens += self._usage(user)
-        return out
+        async with self._lock:
+            out = await self.llm.complete_json(
+                system=system, user=user, schema=schema, temperature=temperature
+            )
+            self.stage_tokens += self._usage(user)
+            return out
 
     def _usage(self, prompt: str) -> int:
         usage = getattr(self.llm, "last_usage", None)
