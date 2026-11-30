@@ -8,6 +8,7 @@ from common.errors import AssistantDraftError, AssistantUpstreamError, LlmError,
 from common.llm import LlmClient
 from common.prompts import load_prompt
 from constraints.dsl.models import ScheduleProblem
+from constraints.dsl.registry import PARAM_MODELS
 from constraints.dsl.templates import TEMPLATE_NAMES, load_template
 from constraints.validators.semantics import validate_problem
 
@@ -132,6 +133,43 @@ def _draft_report(draft: dict | None) -> tuple[dict | None, ScheduleProblem | No
     return report, problem
 
 
+def _normalize_draft(draft: dict | None) -> dict | None:
+    """收敛 LLM 输出中语义无歧义的写法，猜测性修复仍交给校验与 repair 提示。"""
+    if not isinstance(draft, dict):
+        return draft
+    normalized = json.loads(json.dumps(draft))
+    for key in ("shifts", "demand_intervals"):
+        items = normalized.get(key)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            for field in ("start", "end"):
+                value = item.get(field)
+                if isinstance(value, str):
+                    value = value.strip()
+                    # ScheduleProblem 不接受 24:00；结束时间写 24:00 语义等于次日 00:00。
+                    if field == "end" and value == "24:00":
+                        value = "00:00"
+                    item[field] = value
+    return normalized
+
+
+def _repair_hint() -> str:
+    return (
+        "修复要求（必须逐条满足）：\n"
+        "- 时间用 HH:MM 且对齐 30 分钟网格（:00/:30）；跨天请把结束时间写 00:00；start 不能等于 end。\n"
+        "- 班次字段只允许 id、start、end、demand、required_skills、requirements、demand_by_weekday；"
+        "不要保留 required_staff 等多余字段（每班人数请写入 demand）。\n"
+        f"- 约束对象只允许 type、level、weight、params 四个键；类型参数必须放进 params，"
+        '例如 max_weekly_hours → {"hours": 40}、rest_between_shifts → {"min_hours": 11}、'
+        'max_consecutive_days → {"max_days": 6}、required_day_off → {"days": [5, 6]}。\n'
+        f"- 约束 type 只能取：{'、'.join(PARAM_MODELS)}。\n"
+        "- 只修复校验错误，不要删除用户已明确提供的信息。"
+    )
+
+
 def _base_payload(request: AssistantRequest) -> dict | None:
     if request.base_template in TEMPLATE_NAMES:
         return load_template(request.base_template).model_dump(mode="json")
@@ -220,19 +258,20 @@ async def run_assistant(request: AssistantRequest, llm: LlmClient) -> AssistantR
     gaps = detect_gaps(problem, report)
     user = _prompt(request, gaps, report)
     turn = await _complete_turn(llm, user, 0.2)
-    turn_draft = turn.draft
+    turn_draft = _normalize_draft(turn.draft)
     draft = turn_draft if turn_draft is not None else request.draft
     report, problem = _draft_report(draft)
-    if turn_draft is not None and report is not None and not report["ok"]:
+    if turn_draft is not None and problem is None and report is not None:
         repair = (
             f"{user}\n\n你上一次的草稿：{json.dumps(turn_draft, ensure_ascii=False)}\n"
             f"你上一次的输出未通过校验，请修复后重新输出完整 JSON。\n"
+            f"{_repair_hint()}\n"
             f"校验错误：{json.dumps(report, ensure_ascii=False)}"
         )
         turn = await _complete_turn(llm, repair, 0)
-        draft = turn.draft if turn.draft is not None else draft
+        draft = _normalize_draft(turn.draft) if turn.draft is not None else draft
         report, problem = _draft_report(draft)
-        if draft is None or report is None or not report["ok"]:
+        if draft is None or problem is None or report is None:
             raise AssistantDraftError("AI 生成的模板仍不合法，请改为手动编辑", details=report)
     gaps = detect_gaps(problem, report)
     ready = (

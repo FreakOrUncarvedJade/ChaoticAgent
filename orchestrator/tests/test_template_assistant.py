@@ -138,6 +138,44 @@ def test_repair_prompt_includes_previous_bad_draft():
     assert "oops" in llm.calls[1][1]
 
 
+def test_repair_prompt_lists_schema_and_constraint_rules():
+    broken = _broken_draft("grid")
+    good = load_template("call_center").model_dump(mode="json")
+    llm = MockLlm(
+        [
+            _turn([], reply="先给草稿", draft=broken),
+            _turn([], reply="已修复", draft=good),
+        ]
+    )
+    _run(llm)
+    assert "30 分钟网格" in llm.calls[1][1]
+    assert "required_skills" in llm.calls[1][1]
+    assert "rest_between_shifts" in llm.calls[1][1]
+
+
+def test_midnight_end_time_is_normalized_without_repair():
+    draft = load_template("call_center").model_dump(mode="json")
+    draft["shifts"][0]["start"] = "16:00"
+    draft["shifts"][0]["end"] = " 24:00 "
+    llm = MockLlm(_turn([], reply="已完成", draft=draft))
+    response = _run(llm)
+    assert len(llm.calls) == 1
+    assert response.draft is not None
+    assert response.draft["shifts"][0]["end"] == "00:00"
+    assert response.validation is not None and response.validation["ok"] is True
+
+
+def test_capacity_overflow_draft_is_returned_with_gap_not_error():
+    draft = load_template("chain_store").model_dump(mode="json")
+    draft["employees"] = draft["employees"][:1]
+    llm = MockLlm(_turn([], reply="人数不足", draft=draft))
+    response = _run(llm)
+    assert len(llm.calls) == 1
+    assert response.ready is False
+    assert any(gap.field == "capacity" and not gap.blocking for gap in response.gaps)
+    assert "DEMAND_EXCEEDS_CAPACITY" in json.dumps(response.validation, ensure_ascii=False)
+
+
 def test_detect_gaps_uses_report_stats_for_capacity():
     problem = load_template("chain_store")
     report = {"ok": True, "stats": {"total_demand_hours": 9999, "total_capacity_hours": 1}}
