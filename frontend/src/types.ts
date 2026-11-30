@@ -126,6 +126,33 @@ export interface PendingGate {
   locks?: Assignment[];
 }
 
+export interface ScheduleEditChange {
+  op: "move" | "swap" | "remove";
+  employee_id: string;
+  date: string;
+  from_shift_id: string;
+  to_employee_id?: string | null;
+  to_date?: string | null;
+  to_shift_id?: string | null;
+}
+
+export interface ScheduleEditViolation {
+  constraint_index: number;
+  constraint_type: string;
+  message: string;
+  details: Record<string, unknown>;
+}
+
+export interface ScheduleEditProposal {
+  draft_id: string;
+  reply: string;
+  ops: unknown[];
+  changes: ScheduleEditChange[];
+  violations: ScheduleEditViolation[];
+  errors: Array<{ op: string; message: string }>;
+  preview: Assignment[];
+}
+
 export interface AssistantMessage {
   role: "user" | "assistant";
   content: string;

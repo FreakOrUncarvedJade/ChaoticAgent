@@ -128,6 +128,7 @@ app.include_router(internal_api.router)
 app.include_router(llm_gateway.api.router)
 app.include_router(settings_api.router)
 app.include_router(assistant_api.router)
+app.include_router(assistant_api.session_router)
 app.include_router(template_api.router)
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
@@ -458,6 +459,9 @@ async def submit_session_review(session_id: str, body: ReviewIn, session: Sessio
     record = await session.get(ScheduleSession, session_id)
     if record is None:
         raise NotFoundError("会话不存在", details={"session_id": session_id})
+    edited_solution = None
+    if body.gate == "result" and body.decision == "approve" and record.edited_solution:
+        edited_solution = record.edited_solution.get("solution")
     job_id, created = await reviews.submit_review(
         session,
         session_id=session_id,
@@ -466,6 +470,7 @@ async def submit_session_review(session_id: str, body: ReviewIn, session: Sessio
         decision=body.decision,
         comment=body.comment,
         edited_problem=body.edited_problem,
+        edited_solution=edited_solution,
         locks=body.locks,
     )
     if not created:
@@ -474,6 +479,7 @@ async def submit_session_review(session_id: str, body: ReviewIn, session: Sessio
     record.latest_job_id = job_id
     # gate 已被受理，清空等待态，避免详情继续回放旧审核内容。
     record.pending_gate = None
+    record.edited_solution = None
     await session.commit()
     await record_session_event(session, session_id)
     return {"job_id": job_id, "duplicate": False}

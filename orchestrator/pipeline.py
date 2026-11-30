@@ -166,18 +166,28 @@ async def gate_result_node(state: ScheduleState, *, deps: Deps) -> dict:
             "gate": "result",
             "solution": state["solution"],
             "explanation": state["explanation"],
+            # 结果 gate 同时带上问题定义，供“自然语言改班”在本地复核改动是否满足硬约束。
+            "problem": state["problem"],
             "locks": state.get("locks", []),
             "revision_round": state.get("revision_round", 0),
         }
     )
     approved = decision.get("decision") == "approve"
-    return {
+    update = {
         "review": decision,
         "review_comment": decision.get("comment", ""),
         "locks": decision.get("locks", state.get("locks", [])),
         "revision_round": state.get("revision_round", 0) + (0 if approved else 1),
         "stage": "result_reviewed",
     }
+    edited = decision.get("edited_solution")
+    if approved and edited:
+        from solver.solve import SolveResult
+
+        result = SolveResult.model_validate(edited)
+        update["solution"] = result.model_dump(mode="json")
+        update["explanation"] = explain(_problem(state), result).model_dump(mode="json")
+    return update
 
 
 async def confirmed_rejection_node(state: ScheduleState, *, deps: Deps) -> dict:

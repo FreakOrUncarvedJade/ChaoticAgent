@@ -1,6 +1,7 @@
 import type {
   Assignment,
   AssistantResponse,
+  ScheduleEditProposal,
   ScheduleProblemPayload,
   SessionDetail,
   TemplateDetail,
@@ -109,6 +110,25 @@ export interface Scorecard {
 
 export function getScorecard(id: string) {
   return request<Scorecard>(`/v1/sessions/${id}/scorecard`);
+}
+
+export function proposeScheduleEdit(id: string, instruction: string) {
+  return request<ScheduleEditProposal>(`/v1/sessions/${id}/edits`, {
+    method: "POST",
+    body: JSON.stringify({ instruction }),
+  });
+}
+
+export function confirmScheduleEdit(id: string, draftId: string) {
+  return request<{ status: string }>(`/v1/sessions/${id}/edits/${draftId}/confirm`, {
+    method: "POST",
+  });
+}
+
+export function discardScheduleEdit(id: string, draftId: string) {
+  return request<{ status: string }>(`/v1/sessions/${id}/edits/${draftId}/discard`, {
+    method: "POST",
+  });
 }
 
 export function submitReview(

@@ -16,6 +16,7 @@ async def submit_review(
     decision: str,
     comment: str | None = None,
     edited_problem: dict | None = None,
+    edited_solution: dict | None = None,
     locks: list[dict] | None = None,
     actor: str = "admin",
 ) -> tuple[str, bool]:
@@ -34,6 +35,9 @@ async def submit_review(
     }
     if edited_problem is not None:
         resume["edited_problem"] = edited_problem
+    if gate == "result" and decision == "approve" and edited_solution is not None:
+        # 只在结果 gate 通过时携带人工改班结果；驳回或约束 gate 不消费它。
+        resume["edited_solution"] = edited_solution
     if gate == "result" and decision == "reject" and not locks:
         resume["locks"] = []
     if locks is not None:

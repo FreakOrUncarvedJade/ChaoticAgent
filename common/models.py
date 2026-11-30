@@ -67,7 +67,27 @@ class ScheduleSession(Base):
     stage: Mapped[str] = mapped_column(String(40), default="created")
     latest_job_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     pending_gate: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # 自然语言改班在结果 gate 上确认后的排班；审核提交时带入 resume，发布/驳回后清空。
+    edited_solution: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AssistantEditDraft(Base):
+    """自然语言改班草稿：确认前仅记录，可放弃；确认后写入会话的 edited_solution。"""
+
+    __tablename__ = "assistant_edit_drafts"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(40), index=True)
+    instruction: Mapped[str] = mapped_column(String(500))
+    ops: Mapped[list] = mapped_column(JSON, default=list)
+    changes: Mapped[list] = mapped_column(JSON, default=list)
+    solution: Mapped[list] = mapped_column(JSON, default=list)
+    violations: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(24), default="proposed")
+    created_by: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class SessionEvent(Base):

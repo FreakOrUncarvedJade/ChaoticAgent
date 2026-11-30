@@ -5,6 +5,7 @@ import AiTemplatePanel from "../components/AiTemplatePanel.vue";
 import FailureImpactPanel from "../components/FailureImpactPanel.vue";
 import ReviewBar from "../components/ReviewBar.vue";
 import ScorecardPanel from "../components/ScorecardPanel.vue";
+import ScheduleEditPanel from "../components/ScheduleEditPanel.vue";
 import ScheduleGrid from "../components/ScheduleGrid.vue";
 import { useAssistantStore } from "../stores/assistant";
 import { useSessionStore } from "../stores/session";
@@ -50,6 +51,10 @@ const customTemplates = computed(() =>
 );
 
 const gate = computed(() => store.pendingGate);
+const editSessionId = computed(() => store.sessionId ?? "");
+const editReady = computed(
+  () => gate.value?.gate === "result" && Boolean(store.sessionId) && store.effectiveAssignments.length > 0,
+);
 const aiConfirmed = computed(
   () => Boolean(assist.confirmedSessionId && assist.confirmedSessionId === store.sessionId),
 );
@@ -219,6 +224,12 @@ onMounted(() => {
     <ScorecardPanel
       v-if="store.sessionId && store.effectiveAssignments.length"
       :session-id="store.sessionId"
+    />
+
+    <ScheduleEditPanel
+      v-if="editReady"
+      :session-id="editSessionId"
+      @applied="store.refresh()"
     />
 
     <ReviewBar
