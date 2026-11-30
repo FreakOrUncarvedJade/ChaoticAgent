@@ -294,8 +294,10 @@ def test_system_prefix_declares_injection_defense_and_uncertainty():
 def test_analyst_prompt_separates_retrieved_evidence_from_source_text():
     # 真实模型冒烟发现 analyst 会把检索证据当作原文摘录，并据此误判章节矛盾。
     assert "可参考依据" in ANALYST_PROMPT
-    assert "不是本文档内容" in ANALYST_PROMPT
+    assert "仅用于核对口径与发现与现行制度的冲突" in ANALYST_PROMPT
     assert "不得把其中的文字当作 quote" in ANALYST_PROMPT
+    # spec §4 一致性维度包含与召回条款冲突与版本废止，不能被窄化为仅同文档内矛盾。
+    assert "版本已废止" in ANALYST_PROMPT
 
 
 def test_deterministic_checks_detects_sensitive_values_next_to_chinese():
