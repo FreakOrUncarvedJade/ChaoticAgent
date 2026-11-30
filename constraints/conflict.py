@@ -99,6 +99,7 @@ def localize(
             "indices": [],
             "messages": verdict.reasons,
             "precheck_codes": verdict.precheck_codes,
+            "impacts": [],
             "note": "预检即判定不可行，未进入求解",
         }
 
@@ -109,6 +110,7 @@ def localize(
             "indices": [],
             "messages": [],
             "precheck_codes": [],
+            "impacts": [],
             "note": result.note,
         }
     return {
@@ -116,6 +118,7 @@ def localize(
         "indices": result.indices,
         "messages": result.messages,
         "precheck_codes": [],
+        "impacts": describe_conflict_impacts(problem, result.indices),
         "note": result.note,
     }
 
@@ -131,7 +134,114 @@ _LABELS = {
     "fairness": "公平性偏好",
     "preference_satisfaction": "员工偏好",
     "required_day_off": "指定休息日",
+    "cost_budget": "人力成本预算",
 }
+
+_SUGGESTIONS = {
+    "coverage": "增加可排班员工，或下调相关班次的最低人数 / 放宽技能要求",
+    "rest_between_shifts": "放宽班间最小休息时间，或调整相邻班次的开始时间",
+    "max_weekly_hours": "提高相关员工的周工时上限，或增加兼职/临时人员",
+    "min_weekly_hours": "下调最低周工时，或给相关员工补充更多班次",
+    "max_consecutive_days": "放宽最大连续工作天数，或增加轮换人员",
+    "max_one_shift_per_day": "放宽每日单班限制，或将需求拆到其他日期",
+    "skill_match": "放宽岗位技能要求，或增补具备所需技能的员工",
+    "fairness": "放宽公平性要求，或接受更大的工时差异",
+    "preference_satisfaction": "把员工偏好改为软约束，或与员工协商调整",
+    "required_day_off": "调整指定休息日，或由其他员工覆盖该日期",
+    "cost_budget": "提高预算上限，或减少高成本员工的班次",
+}
+
+_MAX_IMPACTED_EMPLOYEES = 20
+_MAX_IMPACTED_DATES = 14
+
+
+def _cap(items: list, limit: int) -> list:
+    return items[:limit]
+
+
+def _as_list(value) -> list:
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple, set)):
+        return list(value)
+    return [value]
+
+
+def _coverage_dates(problem: ScheduleProblem) -> list:
+    dates = [day for day in problem.dates() if any(problem.demand_for(s, day) > 0 for s in problem.shifts)]
+    return _cap(dates, _MAX_IMPACTED_DATES)
+
+
+def _coverage_candidates(problem: ScheduleProblem) -> list[str]:
+    needed = {
+        skill
+        for shift in problem.shifts
+        if shift.demand > 0 or shift.demand_by_weekday
+        for skill in shift.required_skills
+    }
+    if not needed:
+        return _cap([e.id for e in problem.employees], _MAX_IMPACTED_EMPLOYEES)
+    matched = [
+        e.id for e in problem.employees if needed.issubset(set(e.skills))
+    ] or [e.id for e in problem.employees if set(e.skills) & needed]
+    return _cap(matched, _MAX_IMPACTED_EMPLOYEES)
+
+
+def _impacted_employees(problem: ScheduleProblem, constraint, dates: list) -> list[str]:
+    if constraint.type == "coverage":
+        return _coverage_candidates(problem)
+    if constraint.type == "cost_budget":
+        ordered = sorted(problem.employees, key=lambda e: -e.hourly_cost)
+        return _cap([e.id for e in ordered], 3)
+    if constraint.type == "min_weekly_hours":
+        return _cap(
+            [e.id for e in problem.employees if e.min_weekly_hours > 0],
+            _MAX_IMPACTED_EMPLOYEES,
+        )
+    if constraint.type == "max_weekly_hours":
+        ordered = sorted(problem.employees, key=lambda e: e.max_weekly_hours)
+        return _cap([e.id for e in ordered if e.max_weekly_hours < 40] or [e.id for e in ordered],
+                    _MAX_IMPACTED_EMPLOYEES)
+    if constraint.type == "required_day_off":
+        listed = [str(item) for item in _as_list(constraint.params.get("employee_ids"))]
+        listed += [str(item) for item in _as_list(constraint.params.get("employee_id"))]
+        if listed:
+            return _cap(listed, _MAX_IMPACTED_EMPLOYEES)
+    return _cap([e.id for e in problem.employees], _MAX_IMPACTED_EMPLOYEES)
+
+
+def describe_conflict_impacts(problem: ScheduleProblem, indices: list[int]) -> list[dict]:
+    """把冲突约束映射为受影响的员工/日期与可执行建议。
+
+    员工与日期是“可能相关”的范围提示，不声称精确责任；列表都做了截断，避免
+    大团队/长周期把响应体撑大。索引越界与 :func:`describe_conflict` 保持同样契约。
+    """
+    all_dates = _cap(problem.dates(), _MAX_IMPACTED_DATES)
+    impacts: list[dict] = []
+    for idx in indices:
+        if not 0 <= idx < len(problem.constraints):
+            raise ValueError(f"约束索引越界: {idx}")
+        constraint = problem.constraints[idx]
+        if constraint.type == "coverage":
+            dates = _coverage_dates(problem)
+        elif constraint.type == "required_day_off":
+            listed = [str(item) for item in _as_list(constraint.params.get("dates"))]
+            listed += [str(item) for item in _as_list(constraint.params.get("date"))]
+            dates = _cap(listed, _MAX_IMPACTED_DATES) if listed else all_dates
+        else:
+            dates = all_dates
+        impacts.append(
+            {
+                "index": idx,
+                "type": constraint.type,
+                "label": _LABELS.get(constraint.type, constraint.type),
+                "level": constraint.level,
+                "employee_ids": _impacted_employees(problem, constraint, dates),
+                "dates": dates,
+                "suggestion": _SUGGESTIONS.get(constraint.type, "放宽该约束或补充可用人力"),
+            }
+        )
+    return impacts
 
 
 def describe_conflict(problem: ScheduleProblem, indices: list[int]) -> list[str]:

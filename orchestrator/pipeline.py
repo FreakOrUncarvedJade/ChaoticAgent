@@ -141,6 +141,7 @@ async def solve_node(state: ScheduleState, *, deps: Deps) -> dict:
                 "conflict_indices": localized.get("indices", []),
                 "messages": localized.get("messages", []),
                 "precheck_codes": localized.get("precheck_codes", []),
+                "impacts": localized.get("impacts", []),
             },
         )
     if payload["status"] == "timeout":

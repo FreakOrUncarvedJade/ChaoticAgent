@@ -1,6 +1,13 @@
 import pytest
 
-from constraints.conflict import describe_conflict, minimize_conflict, precheck
+from constraints.conflict import (
+    describe_conflict,
+    describe_conflict_impacts,
+    localize,
+    minimize_conflict,
+    precheck,
+)
+from constraints.dsl.models import Constraint
 from constraints.dsl.templates import load_template
 
 
@@ -46,6 +53,75 @@ def test_describe_conflict_is_chinese_and_mentions_types():
     assert len(lines) == 2
     assert all(isinstance(x, str) for x in lines)
     assert any("覆盖" in x for x in lines)
+
+
+def test_describe_conflict_impacts_maps_coverage_to_people_and_dates():
+    p = load_template("call_center")
+    impacts = describe_conflict_impacts(p, [0])
+
+    assert len(impacts) == 1
+    impact = impacts[0]
+    assert impact["index"] == 0
+    assert impact["type"] == "coverage"
+    assert "覆盖" in impact["label"]
+    assert impact["employee_ids"]
+    assert impact["dates"]
+    assert len(impact["dates"]) <= 14
+    assert "增加" in impact["suggestion"]
+
+
+def test_describe_conflict_impacts_suggests_rest_relaxation():
+    p = load_template("call_center")
+    indices = [i for i, c in enumerate(p.constraints) if c.type == "rest_between_shifts"]
+    impact = describe_conflict_impacts(p, indices)[0]
+
+    assert "休息" in impact["suggestion"]
+    assert len(impact["employee_ids"]) == len(p.employees)
+
+
+def test_describe_conflict_impacts_cost_budget_lists_top_cost_earners():
+    p = load_template("call_center").model_copy(deep=True)
+    p.constraints = [Constraint(type="cost_budget", level="hard", params={"max_cost": 100})]
+    impact = describe_conflict_impacts(p, [0])[0]
+
+    assert "成本" in impact["label"]
+    assert "预算" in impact["suggestion"]
+    expected = [
+        e.id
+        for e in sorted(p.employees, key=lambda e: -e.hourly_cost)[: len(impact["employee_ids"])]
+    ]
+    assert impact["employee_ids"] == expected
+
+
+def test_describe_conflict_impacts_unknown_type_is_generic():
+    p = load_template("call_center").model_copy(deep=True)
+    p.constraints = [
+        Constraint.model_construct(type="mystery_rule", level="hard", weight=1, params={"x": 1})
+    ]
+    impact = describe_conflict_impacts(p, [0])[0]
+
+    assert impact["type"] == "mystery_rule"
+    assert impact["suggestion"]
+
+
+def test_describe_conflict_impacts_rejects_out_of_range():
+    p = load_template("call_center")
+    with pytest.raises(ValueError):
+        describe_conflict_impacts(p, [999])
+
+
+def test_localize_includes_impacts_when_conflict_found():
+    p = load_template("call_center").model_copy(deep=True)
+    p.constraints = [c for c in p.constraints if c.type in {"coverage", "rest_between_shifts"}]
+    p.constraints[1].params["min_hours"] = 12
+
+    def fake_solve(candidate) -> bool:
+        types = {c.type for c in candidate.constraints}
+        return not {"coverage", "rest_between_shifts"} <= types
+
+    result = localize(p, fake_solve)
+    assert result["feasible"] is False
+    assert len(result["impacts"]) == len(result["indices"])
 
 
 def test_minimize_conflict_drops_irrelevant_constraint():

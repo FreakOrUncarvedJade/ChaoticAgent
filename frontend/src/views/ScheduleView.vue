@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { publishSession } from "../api/client";
 import AiTemplatePanel from "../components/AiTemplatePanel.vue";
+import FailureImpactPanel from "../components/FailureImpactPanel.vue";
 import ReviewBar from "../components/ReviewBar.vue";
 import ScorecardPanel from "../components/ScorecardPanel.vue";
 import ScheduleGrid from "../components/ScheduleGrid.vue";
@@ -10,7 +11,7 @@ import { useSessionStore } from "../stores/session";
 import { useTemplatesStore } from "../stores/templates";
 import { useToastStore } from "../stores/toast";
 import { useWorkforceStore } from "../stores/workforce";
-import type { Assignment } from "../types";
+import type { Assignment, FailureImpact } from "../types";
 
 const store = useSessionStore();
 const templates = useTemplatesStore();
@@ -36,6 +37,14 @@ watch(selected, () => {
 
 const employees = computed(() => store.employeeIds);
 const dates = computed(() => store.dates);
+const failureImpacts = computed<FailureImpact[]>(() => {
+  const raw = store.jobError?.details?.impacts;
+  return Array.isArray(raw) ? (raw as FailureImpact[]) : [];
+});
+const failureMessages = computed<string[]>(() => {
+  const raw = store.jobError?.details?.messages;
+  return Array.isArray(raw) ? raw.map((item) => String(item)) : [];
+});
 const customTemplates = computed(() =>
   templates.items.filter((item) => item.source === "custom" && !item.invalid),
 );
@@ -182,6 +191,7 @@ onMounted(() => {
     <p v-if="store.jobError" class="error">
       任务失败（{{ store.jobError.code }}）：{{ store.jobError.message }}
     </p>
+    <FailureImpactPanel :impacts="failureImpacts" :messages="failureMessages" />
 
     <div v-if="store.sessionId" class="status">
       <span>会话：{{ store.sessionId }}</span>

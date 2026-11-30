@@ -155,6 +155,16 @@ export interface AssistantResponse {
   assistant_version: string;
 }
 
+export interface FailureImpact {
+  index: number;
+  type: string;
+  label: string;
+  level: string;
+  employee_ids: string[];
+  dates: string[];
+  suggestion: string;
+}
+
 export interface SessionDetail {
   session_id: string;
   team_id: string | null;
