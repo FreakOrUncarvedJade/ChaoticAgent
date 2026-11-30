@@ -127,7 +127,8 @@ async def get_report(
     audit_id: str,
     _admin: AdminDep,
     session: SessionDep,
-    fmt: Literal["md", "json"] = "json",
+    # 对外参数名固定为 format（spec §10.1），内部变量避免遮蔽内建 format。
+    fmt: Literal["md", "json"] = Query("json", alias="format"),
 ):
     audit = await _load(session, audit_id)
     if not audit.report_json:

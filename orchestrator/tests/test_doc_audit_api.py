@@ -249,13 +249,50 @@ async def test_task_list_and_detail_expose_report(client, session):
     assert payload["findings"][0]["verified_status"] == "confirmed"
     assert payload["baseline_checks"][0]["rule_id"] == "required:适用范围"
 
-    md = await client.get("/v1/audit/tasks/aud_seed/report?fmt=md")
+    md = await client.get("/v1/audit/tasks/aud_seed/report?format=md")
     assert md.status_code == 200
     assert md.headers["content-type"].startswith("text/markdown")
     assert "文档审计报告" in md.text
 
     js = await client.get("/v1/audit/tasks/aud_seed/report")
     assert js.json()["verdict"] == "unrelated"
+
+
+async def test_report_format_query_keeps_public_alias(client, session):
+    report = {
+        "audit_id": "aud_fmt",
+        "doc_name": "制度.md",
+        "scope": "admin",
+        "baseline_version": 1,
+        "verdict": "pass",
+        "risk_score": 0,
+        "summary": "合规",
+        "review_hint": "",
+        "dimension_scores": {},
+        "findings": [],
+        "baseline_checks": [],
+        "evidence": [],
+        "queries": [],
+        "facts": [],
+        "tokens": 10,
+        "review_log": [],
+    }
+    session.add(_audit(id="aud_fmt", name="制度.md", status="pending_review", report_json=report))
+    await session.commit()
+
+    md = await client.get("/v1/audit/tasks/aud_fmt/report?format=md")
+    assert md.status_code == 200
+    assert md.headers["content-type"].startswith("text/markdown")
+    assert "文档审计报告" in md.text
+
+    js = await client.get("/v1/audit/tasks/aud_fmt/report?format=json")
+    assert js.status_code == 200
+    assert js.headers["content-type"].startswith("application/json")
+    assert js.json()["verdict"] == "pass"
+
+    default = await client.get("/v1/audit/tasks/aud_fmt/report")
+    assert default.headers["content-type"].startswith("application/json")
+    assert default.json()["verdict"] == "pass"
 
 
 async def test_audit_api_requires_login(session):
@@ -330,6 +367,18 @@ async def test_source_falls_back_to_isolated_copy(client, session, monkeypatch, 
 async def test_source_rejects_path_traversal(client):
     resp = await client.get("/v1/audit/tasks/..%2F..%2Fx/source")
     assert 400 <= resp.status_code < 500
+
+
+async def test_source_rejects_unsafe_audit_id_after_load(client, session, monkeypatch, tmp_path):
+    # 路由能匹配的单段非法 id 会先命中记录，再由 read_isolated 的白名单拦下。
+    monkeypatch.setattr(get_settings(), "audit_isolated_dir", str(tmp_path))
+    session.add(_audit(id="..evil", content=""))
+    await session.commit()
+
+    resp = await client.get("/v1/audit/tasks/..evil/source")
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "validation_error"
+    assert not (tmp_path.parent / "evil").exists()
 
 
 async def test_baseline_and_budget_roundtrip(client, session):
