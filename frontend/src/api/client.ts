@@ -232,6 +232,50 @@ export function testLlmSettings() {
   return request<LlmTestResult>("/v1/settings/llm/test", { method: "POST" });
 }
 
+export interface KbDocument {
+  name: string;
+  size_bytes: number;
+  modified_at: string;
+  chunks: number;
+  indexed: boolean;
+}
+
+export interface KbStatus {
+  corpus_version: string;
+  semantic_available: boolean;
+  rerank_available: boolean;
+  chunks: number;
+}
+
+export interface KbDocumentList extends KbStatus {
+  documents: KbDocument[];
+}
+
+export interface KbRebuildResult extends KbStatus {
+  name?: string;
+}
+
+export function listKbDocuments() {
+  return request<KbDocumentList>("/v1/kb/documents");
+}
+
+export function uploadKbDocument(body: { name: string; content: string }) {
+  return request<KbRebuildResult>("/v1/kb/documents", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function deleteKbDocument(name: string) {
+  return request<KbRebuildResult>(`/v1/kb/documents/${encodeURIComponent(name)}`, {
+    method: "DELETE",
+  });
+}
+
+export function reindexKb() {
+  return request<KbRebuildResult>("/v1/kb/reindex", { method: "POST" });
+}
+
 export function listTemplates() {
   return request<{ items: TemplateItem[] }>("/v1/templates");
 }

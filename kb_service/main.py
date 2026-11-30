@@ -1,5 +1,6 @@
 import hmac
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -8,7 +9,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from common.errors import SsaError
+from common.errors import NotFoundError, SsaError, ValidationError
 from kb_service.config import get_kb_settings
 from kb_service.index import build_index, load_corpus, load_index, save_index
 from kb_service.retrieval import Retriever
@@ -27,6 +28,51 @@ class SearchIn(BaseModel):
     queries: list[str] = Field(min_length=1, max_length=3)
     original_query: str = ""
     top_k: int | None = Field(default=None, ge=1, le=10)
+
+
+class DocumentIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    content: str = Field(min_length=1, max_length=200_000)
+
+
+def _corpus_dir() -> Path:
+    return Path(get_kb_settings().kb_corpus_dir)
+
+
+def _document_path(name: str) -> Path:
+    # 只允许语料根目录下的 .md 文件，阻断路径穿越与子目录写入。
+    if (
+        not name.endswith(".md")
+        or name.startswith(".")
+        or "/" in name
+        or "\\" in name
+        or Path(name).name != name
+    ):
+        raise ValidationError("文档名必须是不含路径的 .md 文件名")
+    return _corpus_dir() / name
+
+
+def _documents(retriever: Retriever) -> list[dict]:
+    dir_path = _corpus_dir()
+    if not dir_path.is_dir():
+        return []
+    counts: dict[str, int] = {}
+    for chunk in retriever.index.chunks:
+        counts[chunk.source] = counts.get(chunk.source, 0) + 1
+    documents = []
+    for path in sorted(dir_path.rglob("*.md")):
+        name = path.relative_to(dir_path).as_posix()
+        stat = path.stat()
+        documents.append(
+            {
+                "name": name,
+                "size_bytes": stat.st_size,
+                "modified_at": datetime.fromtimestamp(stat.st_mtime, UTC).isoformat(),
+                "chunks": counts.get(name, 0),
+                "indexed": name in counts,
+            }
+        )
+    return documents
 
 
 async def require_token(
@@ -125,6 +171,35 @@ def create_app() -> FastAPI:
     @app.post("/internal/kb/reindex", dependencies=[Depends(require_token)])
     async def reindex(request: Request) -> dict:
         return _rebuild(request.app)
+
+    @app.get("/internal/kb/documents", dependencies=[Depends(require_token)])
+    async def list_documents(request: Request) -> dict:
+        retriever: Retriever = request.app.state.retriever
+        return {
+            "documents": _documents(retriever),
+            "corpus_version": retriever.index.corpus_version,
+            "semantic_available": retriever.index.semantic_available,
+            "rerank_available": _rerank_available(retriever),
+            "chunks": len(retriever.index.chunks),
+        }
+
+    @app.post("/internal/kb/documents", dependencies=[Depends(require_token)])
+    async def upload_document(body: DocumentIn, request: Request) -> dict:
+        path = _document_path(body.name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # 先写临时文件再原子替换，避免重建索引时读到半截内容。
+        tmp = path.with_name(f".{path.name}.tmp")
+        tmp.write_text(body.content, encoding="utf-8")
+        tmp.replace(path)
+        return {"name": body.name, **_rebuild(request.app)}
+
+    @app.delete("/internal/kb/documents/{name}", dependencies=[Depends(require_token)])
+    async def delete_document(name: str, request: Request) -> dict:
+        path = _document_path(name)
+        if not path.is_file():
+            raise NotFoundError("文档不存在", details={"name": name})
+        path.unlink()
+        return {"name": name, **_rebuild(request.app)}
 
     return app
 

@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     eval_url: str = "http://localhost:8004"
     # 必须由环境变量显式提供；缺失时团队排班/发布返回 503 workforce_not_configured。
     workforce_url: str = ""
+    # 知识库管理代理目标；缺失时 /v1/kb/* 返回 503 kb_not_configured。
+    kb_url: str = ""
     service_token: str = ""
 
     llm_provider: Literal["mock", "dashscope", "openai"] = "mock"

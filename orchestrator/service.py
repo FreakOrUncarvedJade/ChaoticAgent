@@ -28,6 +28,7 @@ from orchestrator import (
     assistant_api,
     auth,
     internal_api,
+    kb_api,
     llm_gateway,
     periods,
     reviews,
@@ -127,6 +128,7 @@ app.include_router(auth.router)
 app.include_router(internal_api.router)
 app.include_router(llm_gateway.api.router)
 app.include_router(settings_api.router)
+app.include_router(kb_api.router)
 app.include_router(assistant_api.router)
 app.include_router(assistant_api.session_router)
 app.include_router(template_api.router)

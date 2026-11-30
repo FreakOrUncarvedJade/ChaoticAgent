@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from "vue-router";
 import AuthLayout from "./layouts/AuthLayout.vue";
 import MainLayout from "./layouts/MainLayout.vue";
 import EmployeePortalPage from "./views/EmployeePortalPage.vue";
+import KbPage from "./views/KbPage.vue";
 import LlmSettingsPage from "./views/LlmSettingsPage.vue";
 import LoginPage from "./views/LoginPage.vue";
 import ProfilePage from "./views/ProfilePage.vue";
@@ -34,6 +35,7 @@ export const router = createRouter({
         { path: "workforce/assistant", name: "workforce-assistant", component: SupervisorAssistantPage },
         { path: "me", name: "me", component: EmployeePortalPage },
         { path: "settings/api", name: "settings-api", component: LlmSettingsPage },
+        { path: "settings/kb", name: "settings-kb", component: KbPage },
         { path: "settings/profile", name: "settings-profile", component: ProfilePage },
       ],
     },
@@ -66,6 +68,7 @@ router.beforeEach(async (to) => {
     if (to.name === "workforce-todos" && wf.role === "employee") return { name: "me" };
     if (to.name === "workforce-assistant" && wf.role === "employee") return { name: "me" };
   }
+  if (to.name === "settings-kb" && !user.is_admin) return { name: "workspace" };
   if (user.must_change_password && to.name !== "settings-profile") {
     return { name: "settings-profile", query: { force: "1" } };
   }

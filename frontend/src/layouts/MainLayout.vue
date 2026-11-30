@@ -76,6 +76,15 @@ async function onLogout(): Promise<void> {
           API 配置
         </router-link>
         <router-link
+          v-if="auth.user?.is_admin"
+          to="/settings/kb"
+          class="nav-item"
+          :class="{ active: route.name === 'settings-kb' }"
+          :aria-current="route.name === 'settings-kb' ? 'page' : undefined"
+        >
+          知识库
+        </router-link>
+        <router-link
           to="/settings/profile"
           class="nav-item"
           :class="{ active: route.name === 'settings-profile' }"
