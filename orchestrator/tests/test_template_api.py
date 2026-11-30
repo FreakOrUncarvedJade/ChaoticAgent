@@ -213,3 +213,29 @@ async def test_start_session_rejects_ambiguous_template_sources(client):
     )
     assert missing.status_code == 404
 
+
+async def test_employee_can_read_but_not_write_templates(session):
+    session.add(User(id=new_id("usr_"), username="admin", password_hash=hash_password(PASSWORD)))
+    session.add(User(id=new_id("usr_"), username="E1001", password_hash=hash_password(PASSWORD)))
+    await session.commit()
+
+    async def dep():
+        yield session
+
+    app.dependency_overrides[db_dep] = dep
+    auth.reset_login_rate_limit()
+    async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        login = await c.post("/v1/auth/login", json={"username": "E1001", "password": PASSWORD})
+        assert login.status_code == 204
+        payload = (await c.get("/v1/templates/call_center")).json()["payload"]
+        assert (await c.get("/v1/templates")).status_code == 200
+        assert (
+            await c.post("/v1/templates", json={"name": "X", "payload": payload})
+        ).status_code == 403
+        assert (
+            await c.put("/v1/templates/tpl_missing", json={"name": "X"})
+        ).status_code == 403
+        assert (await c.delete("/v1/templates/tpl_missing")).status_code == 403
+    app.dependency_overrides.clear()
+    auth.reset_login_rate_limit()
+

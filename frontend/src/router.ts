@@ -29,15 +29,25 @@ export const router = createRouter({
       path: "/",
       component: MainLayout,
       children: [
-        { path: "", name: "workspace", component: WorkspaceView },
-        { path: "templates", name: "templates", component: TemplatesPage },
-        { path: "workforce", name: "workforce", component: WorkforcePage },
-        { path: "workforce/todos", name: "workforce-todos", component: OperationsPage },
-        { path: "workforce/assistant", name: "workforce-assistant", component: SupervisorAssistantPage },
-        { path: "me", name: "me", component: EmployeePortalPage },
-        { path: "settings/api", name: "settings-api", component: LlmSettingsPage },
-        { path: "settings/kb", name: "settings-kb", component: KbPage },
-        { path: "audit", name: "audit-dashboard", component: AuditDashboardPage },
+        { path: "", name: "workspace", component: WorkspaceView, meta: { admin: true } },
+        { path: "templates", name: "templates", component: TemplatesPage, meta: { admin: true } },
+        { path: "workforce", name: "workforce", component: WorkforcePage, meta: { staff: true } },
+        {
+          path: "workforce/todos",
+          name: "workforce-todos",
+          component: OperationsPage,
+          meta: { staff: true },
+        },
+        {
+          path: "workforce/assistant",
+          name: "workforce-assistant",
+          component: SupervisorAssistantPage,
+          meta: { staff: true },
+        },
+        { path: "me", name: "me", component: EmployeePortalPage, meta: { employee: true } },
+        { path: "settings/api", name: "settings-api", component: LlmSettingsPage, meta: { admin: true } },
+        { path: "settings/kb", name: "settings-kb", component: KbPage, meta: { admin: true } },
+        { path: "audit", name: "audit-dashboard", component: AuditDashboardPage, meta: { admin: true } },
         { path: "settings/profile", name: "settings-profile", component: ProfilePage },
       ],
     },
@@ -65,13 +75,14 @@ router.beforeEach(async (to) => {
   // The profile call may have hit a 401 and cleared the session.
   if (!auth.user) return { name: "login" };
   if (wf.loaded) {
-    if (to.name === "me" && wf.role !== "employee") return { name: "workforce" };
-    if (to.name === "workforce" && wf.role === "employee") return { name: "me" };
-    if (to.name === "workforce-todos" && wf.role === "employee") return { name: "me" };
-    if (to.name === "workforce-assistant" && wf.role === "employee") return { name: "me" };
+    const isEmployee = wf.role === "employee";
+    // 员工端与管理端互斥：员工只能看「我的班表」与个人中心。
+    if (to.meta.employee && !isEmployee) return { name: "workforce" };
+    if (to.meta.staff && isEmployee) return { name: "me" };
   }
-  if (to.name === "settings-kb" && !user.is_admin) return { name: "workspace" };
-  if (to.name === "audit-dashboard" && !user.is_admin) return { name: "workspace" };
+  if (to.meta.admin && !user.is_admin) {
+    return { name: wf.loaded && wf.role === "employee" ? "me" : "workforce" };
+  }
   if (user.must_change_password && to.name !== "settings-profile") {
     return { name: "settings-profile", query: { force: "1" } };
   }

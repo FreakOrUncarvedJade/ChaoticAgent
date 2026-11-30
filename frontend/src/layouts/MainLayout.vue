@@ -22,7 +22,12 @@ async function onLogout(): Promise<void> {
     <header class="topbar">
       <router-link class="brand" to="/">智能排班</router-link>
       <nav class="nav">
-        <router-link to="/" class="nav-item" :class="{ active: route.name === 'workspace' }">
+        <router-link
+          v-if="auth.user?.is_admin"
+          to="/"
+          class="nav-item"
+          :class="{ active: route.name === 'workspace' }"
+        >
           工作台
         </router-link>
         <router-link
@@ -62,6 +67,7 @@ async function onLogout(): Promise<void> {
           我的班表
         </router-link>
         <router-link
+          v-if="auth.user?.is_admin"
           to="/templates"
           class="nav-item"
           :class="{ active: route.name === 'templates' }"
@@ -69,6 +75,7 @@ async function onLogout(): Promise<void> {
           排班模板
         </router-link>
         <router-link
+          v-if="auth.user?.is_admin"
           to="/settings/api"
           class="nav-item"
           :class="{ active: route.name === 'settings-api' }"

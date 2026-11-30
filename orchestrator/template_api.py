@@ -14,12 +14,13 @@ from common.models import ScheduleTemplate, User
 from constraints.dsl.models import ScheduleProblem
 from constraints.dsl.templates import TEMPLATE_NAMES, load_template
 from constraints.validators.semantics import validate_problem
-from orchestrator.auth import current_user
+from orchestrator.auth import current_user, require_admin
 
 router = APIRouter(prefix="/v1/templates", tags=["templates"])
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 UserDep = Annotated[User, Depends(current_user)]
+AdminDep = Annotated[User, Depends(require_admin)]
 
 BUILTIN_NAMES = frozenset(TEMPLATE_NAMES)
 
@@ -180,7 +181,7 @@ async def get_template(template_id: str, session: SessionDep, _user: UserDep) ->
 
 
 @router.post("", status_code=201)
-async def create_template(body: TemplateIn, session: SessionDep, user: UserDep) -> dict:
+async def create_template(body: TemplateIn, session: SessionDep, user: AdminDep) -> dict:
     name = body.name.strip()
     if not name:
         raise ValidationError("模板名称不能为空")
@@ -204,7 +205,7 @@ async def create_template(body: TemplateIn, session: SessionDep, user: UserDep) 
 
 @router.put("/{template_id}")
 async def update_template(
-    template_id: str, body: TemplateUpdateIn, session: SessionDep, _user: UserDep
+    template_id: str, body: TemplateUpdateIn, session: SessionDep, _user: AdminDep
 ) -> dict:
     if template_id in BUILTIN_NAMES:
         raise ConflictError("内置模板不可修改", details={"template_id": template_id})
@@ -228,7 +229,7 @@ async def update_template(
 
 
 @router.delete("/{template_id}", status_code=204)
-async def delete_template(template_id: str, session: SessionDep, _user: UserDep) -> Response:
+async def delete_template(template_id: str, session: SessionDep, _user: AdminDep) -> Response:
     if template_id in BUILTIN_NAMES:
         raise ConflictError("内置模板不可删除", details={"template_id": template_id})
     row = await _get_custom(session, template_id)
