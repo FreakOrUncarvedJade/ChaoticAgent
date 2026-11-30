@@ -318,6 +318,21 @@ export interface PublicationAnalytics {
       max_weekly_hours: number;
     }[];
   };
+  fairness: {
+    total_hours: number;
+    gini_hours: number;
+    gini_night: number;
+    gini_weekend: number;
+    by_employee: {
+      employee_id: string;
+      employee_no: string;
+      employee_name: string;
+      hours: number;
+      shifts: number;
+      night_shifts: number;
+      weekend_shifts: number;
+    }[];
+  };
   previous: {
     publication_id: string;
     version: number;

@@ -13,6 +13,7 @@ from datetime import date, timedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from common.metrics import gini
 from workforce.models import Assignment, Employee, Publication
 
 logger = logging.getLogger(__name__)
@@ -65,6 +66,54 @@ async def employees_by_id(
         await session.scalars(select(Employee).where(Employee.id.in_(employee_ids)))
     ).all()
     return {row.id: row for row in rows}
+
+
+def fairness_summary(
+    assignments: Iterable[Assignment], employees: dict[str, Employee]
+) -> dict:
+    """Team-wide workload fairness for a published schedule.
+
+    Every employee in the team is included, so unassigned staff count as zero
+    hours and pull the gini up instead of disappearing from the sample.
+    """
+    rows: dict[str, dict] = {
+        employee_id: {
+            **_employee_row(employee, employee_id),
+            "hours": 0.0,
+            "shifts": 0,
+            "night_shifts": 0,
+            "weekend_shifts": 0,
+        }
+        for employee_id, employee in employees.items()
+    }
+    for item in assignments:
+        row = rows.get(item.employee_id)
+        if row is None:
+            row = rows[item.employee_id] = {
+                **_employee_row(None, item.employee_id),
+                "hours": 0.0,
+                "shifts": 0,
+                "night_shifts": 0,
+                "weekend_shifts": 0,
+            }
+        row["hours"] = round(row["hours"] + shift_hours(item.start_time, item.end_time), 2)
+        row["shifts"] += 1
+        start = _minutes(item.start_time)
+        if start >= 20 * 60 or start < 6 * 60:
+            row["night_shifts"] += 1
+        if item.date.weekday() >= 5:
+            row["weekend_shifts"] += 1
+
+    by_employee = sorted(
+        rows.values(), key=lambda row: (-row["hours"], row["employee_no"], row["employee_id"])
+    )
+    return {
+        "total_hours": round(sum(row["hours"] for row in by_employee), 2),
+        "gini_hours": gini([row["hours"] for row in by_employee]),
+        "gini_night": gini([float(row["night_shifts"]) for row in by_employee]),
+        "gini_weekend": gini([float(row["weekend_shifts"]) for row in by_employee]),
+        "by_employee": by_employee,
+    }
 
 
 def cost_summary(

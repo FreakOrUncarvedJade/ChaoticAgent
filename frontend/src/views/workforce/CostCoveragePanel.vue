@@ -17,6 +17,7 @@ const hints = computed(() =>
 );
 // 与后端一致：未配置时薪的员工也列在成本表里（工时并列），但成本不计入合计。
 const costRows = computed(() => analyticsData.value?.cost.by_employee ?? []);
+const fairnessRows = computed(() => analyticsData.value?.fairness.by_employee ?? []);
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : "加载失败";
@@ -76,6 +77,11 @@ watch(
           <span class="label">覆盖缺口</span>
           <strong>{{ gapText(analyticsData.coverage.items) }}</strong>
         </div>
+        <div>
+          <span class="label">工时基尼</span>
+          <strong>{{ analyticsData.fairness.gini_hours.toFixed(3) }}</strong>
+          <span class="sub">夜班 {{ analyticsData.fairness.gini_night.toFixed(3) }}</span>
+        </div>
       </div>
 
       <ul v-if="hints.length" class="hints">
@@ -134,6 +140,32 @@ watch(
           </tbody>
         </table>
       </div>
+
+      <div v-if="fairnessRows.length" class="fairness">
+        <h4>工时公平性（含未排班员工）</h4>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>员工</th>
+                <th>总工时</th>
+                <th>班次数</th>
+                <th>夜班</th>
+                <th>周末班</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in fairnessRows" :key="row.employee_id">
+                <td>{{ row.employee_name || row.employee_no || row.employee_id }}</td>
+                <td>{{ row.hours }}h</td>
+                <td>{{ row.shifts }}</td>
+                <td>{{ row.night_shifts }}</td>
+                <td>{{ row.weekend_shifts }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </template>
 
     <p v-else-if="!loading" class="hint">暂无成本数据。</p>
@@ -156,6 +188,8 @@ th { color: var(--muted); font-weight: 600; }
 .gap-short { color: #b91c1c; }
 .gap-over { color: var(--muted); }
 .unconfigured { color: var(--muted); }
+.fairness { display: flex; flex-direction: column; gap: 6px; }
+.fairness h4 { margin: 0; font-size: 13px; }
 @media print {
   .cost-coverage { display: none !important; }
 }

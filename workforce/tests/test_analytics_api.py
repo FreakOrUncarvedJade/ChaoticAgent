@@ -432,6 +432,40 @@ async def test_invalid_shift_time_is_500(client, session):
     assert resp.json()["detail"] == "invalid_shift_time"
 
 
+async def test_fairness_summary_includes_unassigned_employees(client, session):
+    await _seed(session)
+    session.add(_assignment("f1"))
+    session.add(_assignment("f2", day_offset=1, shift_id="night", start="22:00", end="06:00"))
+    await session.commit()
+
+    body = (await client.get("/workforce/api/publications/pub_v2/analytics")).json()
+    fairness = body["fairness"]
+    rows = {row["employee_id"]: row for row in fairness["by_employee"]}
+
+    assert rows["e1"]["hours"] == 16.0
+    assert rows["e1"]["night_shifts"] == 1
+    assert rows["e1"]["weekend_shifts"] == 0
+    assert rows["e2"]["hours"] == 0.0
+    assert fairness["total_hours"] == 16.0
+    assert fairness["gini_hours"] == 0.5
+    assert fairness["gini_night"] == 0.5
+    assert fairness["gini_weekend"] == 0.0
+
+
+async def test_fairness_reports_zero_for_empty_schedule(client, session):
+    await _seed(session)
+
+    body = (await client.get("/workforce/api/publications/pub_v2/analytics")).json()
+    fairness = body["fairness"]
+
+    assert fairness["total_hours"] == 0
+    assert fairness["gini_hours"] == 0.0
+    assert {(row["employee_id"], row["hours"]) for row in fairness["by_employee"]} == {
+        ("e1", 0.0),
+        ("e2", 0.0),
+    }
+
+
 async def test_analytics_is_read_only(client, session):
     await _seed(session)
     session.add(_assignment("a1"))

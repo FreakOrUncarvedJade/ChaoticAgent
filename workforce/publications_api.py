@@ -463,13 +463,15 @@ async def _analytics_metrics(
             select(Assignment).where(Assignment.publication_id == publication.id)
         )
     ).all()
-    employees = await analytics.employees_by_id(
-        session, {item.employee_id for item in assignments}
-    )
+    all_employees = (
+        await session.scalars(select(Employee).where(Employee.team_id == publication.team_id))
+    ).all()
+    employees = {row.id: row for row in all_employees}
     try:
         return {
             "cost": analytics.cost_summary(assignments, employees),
             "coverage": analytics.coverage_summary(publication, assignments, employees),
+            "fairness": analytics.fairness_summary(assignments, employees),
         }
     except analytics.InvalidShiftTime as exc:
         logger.error(
