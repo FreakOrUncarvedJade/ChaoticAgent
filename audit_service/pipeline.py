@@ -233,6 +233,7 @@ async def run_audit(
         findings=all_findings,
         baseline_checks=checks,
         doc_class=doc_class,
+        needs_review=bool(conflict or decision.needs_review_reason),
     )
     await _charge(session, audit, meter, budget)
     clock.close()

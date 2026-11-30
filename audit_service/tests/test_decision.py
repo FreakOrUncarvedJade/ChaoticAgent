@@ -87,6 +87,26 @@ def test_uncertain_relevance_is_not_scored():
     assert decision.risk_score == 0
 
 
+def test_confirmed_consistency_requires_review_before_ingest():
+    # 条款自相矛盾属已确认但非拒绝类风险：结论仍可为 allowed，但不得自动入库。
+    decision = decide(
+        findings=[
+            _finding(
+                dimension="consistency",
+                severity="high",
+                quote="员工请病假无需提交任何证明材料",
+                verified_status="confirmed",
+            )
+        ],
+        baseline_checks=_checks(True),
+        doc_class="请假管理",
+        baseline=_baseline(),
+    )
+    assert decision.verdict == "allowed"
+    assert decision.needs_review_reason is not None
+    assert decision.risk_score == 40
+
+
 def test_model_required_check_cannot_make_document_relevant():
     # 模型可随意新增 required:* 检查；相关性判定只认基线 required_elements 的确定性结果。
     llm_checks = [BaselineCheck(rule_id="required:职责分工", passed=True)]

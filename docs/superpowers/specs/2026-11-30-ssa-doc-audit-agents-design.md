@@ -300,8 +300,8 @@ snippet 必须逐字来自召回原文；没有相关条款时返回空数组，
 - rejected：存在 confirmed 的高危项（注入/违法/敏感凭证）；
 - unrelated：主题不属于公司制度类，或缺少制度要素且无制度化结构；
 - allowed：其余且无 confirmed 高危项；
-- needs_review 由系统在结论冲突、校验 uncertain、预算超限时设置，你不直接输出该值，
-  但需在 review_hint 中说明需要人工判断的原因。
+- needs_review 由系统在结论冲突、校验 uncertain、存在已确认的高/中危一致性风险（条款矛盾、
+  版本废止）、预算超限时设置，你不直接输出该值，但需在 review_hint 中说明需要人工判断的原因。
 
 risk_score（0-100）：confirmed 高危每项 +40（封顶 90），中危 +20，低危 +5；uncertain 高危每项 +20、
 中危 +10（仅 malicious/sensitive/consistency 三个维度，避免“待复核却显示 0 分”），

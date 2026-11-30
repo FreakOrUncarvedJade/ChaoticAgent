@@ -126,6 +126,49 @@ async def test_analyst_maps_findings_to_section_order():
     assert records[0].agent == "analyst"
     assert records[0].verified_status == "pending"
     assert "今日头条" in llm.calls[0]["user"]
+    assert "全文概览" in llm.calls[0]["user"]
+
+
+async def test_analyst_outline_exposes_other_sections_for_cross_clause_conflicts():
+    # 分析 Agent 逐章节送模型，跨章节矛盾只能靠全文概览发现。
+    llm = ScriptedLlm({"AnalystOut": {"findings": []}})
+    deps = SimpleNamespace(llm=llm, kb=FakeKb([]))
+    sections = [
+        Section(order=1, heading="第三条 病假", text="员工请病假无需提交任何证明材料。"),
+        Section(order=2, heading="第七条 病假证明", text="员工请病假须提供二级以上医院证明。"),
+    ]
+    await analyze_sections(deps, sections=sections, evidence=[])
+    for call in llm.calls:
+        assert "第三条 病假" in call["user"]
+        assert "第七条 病假证明" in call["user"]
+        assert "须提供二级以上医院证明" in call["user"]
+
+
+async def test_analyst_dedupes_same_finding_reported_by_multiple_sections():
+    # 全文概览会让同一矛盾在多个章节各报一次，去重后不应重复计分与重复核验。
+    llm = ScriptedLlm(
+        {
+            "AnalystOut": {
+                "findings": [
+                    {
+                        "dimension": "consistency",
+                        "severity": "high",
+                        "quote": "员工请病假无需提交任何证明材料",
+                        "reason": "条款矛盾",
+                        "confidence": 90,
+                    }
+                ]
+            }
+        }
+    )
+    deps = SimpleNamespace(llm=llm, kb=FakeKb([]))
+    sections = [
+        Section(order=1, heading="第三条 病假", text="员工请病假无需提交任何证明材料。"),
+        Section(order=2, heading="第七条 病假证明", text="员工请病假须提供二级以上医院证明。"),
+    ]
+    records = await analyze_sections(deps, sections=sections, evidence=[])
+    assert len(records) == 1
+    assert records[0].section_order == 1
 
 
 async def test_verifier_flags_hallucinated_quote_as_conflict():
@@ -341,3 +384,26 @@ async def test_summarizer_rejects_empty_summary():
             baseline_checks=[],
             doc_class="考勤管理",
         )
+
+
+async def test_summarizer_facts_mark_needs_review():
+    llm = ScriptedLlm(
+        {
+            "SummaryOut": {
+                "summary": "存在需人工复核的事项，复核通过后方可入库。",
+                "dimension_scores": {},
+                "review_hint": "复核后再决定",
+            }
+        }
+    )
+    await summarize(
+        llm,
+        doc_name="a.md",
+        verdict="allowed",
+        risk_score=40,
+        findings=[],
+        baseline_checks=[],
+        doc_class="请假管理",
+        needs_review=True,
+    )
+    assert '"needs_review": true' in llm.calls[0]["user"]

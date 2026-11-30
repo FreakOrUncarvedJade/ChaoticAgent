@@ -18,12 +18,14 @@ async def summarize(
     findings: list[FindingRecord],
     baseline_checks: list[BaselineCheck],
     doc_class: str,
+    needs_review: bool = False,
 ) -> SummaryOut:
     facts = {
         "doc_name": doc_name,
         "verdict": verdict,
         "risk_score": risk_score,
         "doc_class": doc_class,
+        "needs_review": needs_review,
         "findings": [
             {
                 "dimension": item.dimension,

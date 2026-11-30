@@ -58,7 +58,16 @@ def decide(
         and item.severity in ("high", "medium")
         and item.dimension in _UNCERTAIN_DIMENSIONS
     ]
-    reason = "存在无法确认的风险项，需人工复核" if uncertain else None
+    # 已确认的条款矛盾/版本冲突虽不构成拒绝，但必须先人工判断，不能自动入库。
+    confirmed_consistency = [
+        item for item in confirmed if item.dimension == "consistency" and item.severity in ("high", "medium")
+    ]
+    if uncertain:
+        reason = "存在无法确认的风险项，需人工复核"
+    elif confirmed_consistency:
+        reason = "存在已确认的条款矛盾或版本冲突，需人工复核"
+    else:
+        reason = None
     return Decision(
         verdict=verdict,
         risk_score=_risk_score(confirmed, uncertain=uncertain, unrelated=verdict == "unrelated"),
