@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from typing import Annotated
 
+from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import func, select
@@ -427,8 +428,12 @@ async def execute_tool(name: str, arguments: dict, ctx: ToolContext) -> ToolResu
         else:
             arguments = TeamArg.model_validate(arguments).model_dump()
             await _require_team(ctx.session, ctx.identity, arguments["team_id"])
+        return await handler(ctx, arguments)
     except PermissionError:
         return _fail("not_found", "团队不存在或无权限")
     except PydanticValidationError as exc:
         return _fail("invalid_arguments", f"参数无效：{exc}")
-    return await handler(ctx, arguments)
+    except HTTPException as exc:
+        # 工具内部复用的接口（如 gaps 覆盖率）会把脏班次时间转成 HTTPException；
+        # 这里降级为工具错误，避免整轮助手请求 500。
+        return _fail("invalid_data", f"数据异常：{exc.detail}")

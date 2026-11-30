@@ -85,6 +85,28 @@ async def test_publication_diff_counts_before_truncating(session):
     assert "60" in result.summary
 
 
+async def test_open_gaps_invalid_shift_time_becomes_tool_error(session):
+    session.add(Team(id="t1", name="A店"))
+    session.add(TeamManager(team_id="t1", user_id="u1"))
+    session.add(
+        Employee(id="e1", user_id="u9", team_id="t1", employee_no="E1", display_name="张三")
+    )
+    session.add(
+        Publication(id="p1", team_id="t1", session_id="s1", version=1,
+                    period_start=date(2026, 11, 23), days=7, payload={}, result_hash="h")
+    )
+    session.add(
+        Assignment(id="a_bad", publication_id="p1", employee_id="e1",
+                   date=date(2026, 11, 24), shift_id="morning",
+                   start_time="25:00", end_time="09:00")
+    )
+    await session.commit()
+    ctx = ToolContext(session=session, identity=Identity("u1", "E1", False), kb=None)
+    result = await execute_tool("open_gaps", {"team_id": "t1"}, ctx)
+    assert result.ok is False
+    assert result.error == "invalid_data"
+
+
 async def test_publication_diff_without_publications_says_none_published(session):
     session.add(Team(id="t1", name="A店"))
     session.add(TeamManager(team_id="t1", user_id="u1"))

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.errors import ConflictError, ValidationError
 from common.ids import new_id
+from constraints.dsl.models import parse_hhmm
 from workforce import analytics, revisions
 from workforce.audit import record_audit
 from workforce.auth import Identity, get_identity, require_team_manager
@@ -61,6 +62,16 @@ def _payload(row: Publication) -> dict:
     }
 
 
+def _is_hhmm(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        parse_hhmm(value)
+    except ValueError:
+        return False
+    return True
+
+
 def _validate_payload(
     body: PublishIn,
 ) -> tuple[dict[str, tuple[str, str]], list[dict], list[dict]]:
@@ -80,10 +91,10 @@ def _validate_payload(
         end = shift.get("end")
         if not shift_id:
             errors.append({"field": f"problem.shifts[{index}].id", "message": "required"})
-        if not isinstance(start, str) or len(start) > 5:
+        if not _is_hhmm(start):
             errors.append({"field": f"problem.shifts[{index}].start", "message": "invalid_time"})
             continue
-        if not isinstance(end, str) or len(end) > 5:
+        if not _is_hhmm(end):
             errors.append({"field": f"problem.shifts[{index}].end", "message": "invalid_time"})
             continue
         if shift_id:

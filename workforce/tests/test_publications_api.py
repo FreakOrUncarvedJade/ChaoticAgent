@@ -255,6 +255,22 @@ async def test_publish_rejects_empty_assignment_list(client, session):
 
 
 @pytest.mark.parametrize(
+    "times",
+    [("25:00", "09:00"), ("08:00", "08:75"), ("8点", "17:00")],
+    ids=["hour-out-of-range", "minute-out-of-range", "not-hhmm"],
+)
+async def test_publish_rejects_invalid_shift_times(client, session, times):
+    await _seed(session)
+    body = _body("ses_1")
+    body["problem"]["shifts"][0]["start"], body["problem"]["shifts"][0]["end"] = times
+    resp = await client.post("/internal/publications", json=body, headers=TOKEN)
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "validation_error"
+    assert "invalid_time" in resp.text
+    assert (await session.scalars(select(Publication))).all() == []
+
+
+@pytest.mark.parametrize(
     ("existing_status", "expected_status"),
     [(None, 409), ("published", 200), ("superseded", 409)],
     ids=["no-winner", "winner-published", "winner-superseded"],
