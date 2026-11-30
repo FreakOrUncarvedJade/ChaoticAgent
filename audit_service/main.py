@@ -55,7 +55,7 @@ def _require_token(token: str) -> None:
     expected = get_settings().service_token
     if not expected:
         raise ServiceTokenNotConfigured("审计服务令牌未配置")
-    if not hmac.compare_digest(token, expected):
+    if not hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8")):
         raise ServiceTokenInvalid("服务令牌无效")
 
 
@@ -70,5 +70,5 @@ async def healthz(
         "status": "ok",
         "service": "audit",
         "pending": waiting,
-        "worker": "running" if WORKER_STATE["alive"] else "stopped",
+        "worker": "running" if WORKER_STATE.get("alive", False) else "stopped",
     }

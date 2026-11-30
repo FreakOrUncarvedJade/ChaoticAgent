@@ -29,7 +29,10 @@ class KbClient:
             raise KbUpstreamError("知识库暂时不可用", details={"cause": type(exc).__name__}) from exc
         if resp.status_code >= 400:
             raise KbUpstreamError("知识库暂时不可用", details={"status": resp.status_code})
-        return resp.json()
+        try:
+            return resp.json()
+        except ValueError as exc:
+            raise KbUpstreamError("知识库暂时不可用", details={"cause": "invalid_json"}) from exc
 
     async def _search_once(self, queries: list[str], *, scope: str, top_k: int) -> list[dict]:
         body = {"queries": queries, "original_query": queries[0], "top_k": top_k}
@@ -48,6 +51,8 @@ class KbClient:
         """employee 同时查管理端与员工库，管理端结果作为权威依据。"""
         if not queries:
             return []
+        # kb_service SearchIn 限制最多 3 条检索式，客户端先兜底截断。
+        queries = queries[:3]
         hits = await self._search_once(queries, scope="admin", top_k=top_k)
         if scope != "admin":
             hits += await self._search_once(queries, scope=scope, top_k=top_k)
