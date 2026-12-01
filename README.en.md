@@ -212,6 +212,43 @@ Notes:
 
 This release is accepted in the Docker Compose form (`docker compose up -d --build`, 10 containers, including 8005, 8006, and 55433). For local debugging, start services individually with uvicorn as shown in Quick start step 5 and "On-call assistant".
 
+## Remote access (sharing with others)
+
+Only forward the frontend port (8080). **Never** expose 8000-8007, 55432, 55433 or other
+service / database ports to the public internet.
+
+### Same LAN
+
+Allow the firewall rule, then others can open `http://<your-LAN-IP>:8080`:
+
+```powershell
+netsh advfirewall firewall add rule name="ChoticAgent 8080" dir=in action=allow protocol=TCP localport=8080
+```
+
+### From anywhere: Tailscale
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\public_access.ps1 -Mode tailscale
+```
+
+It prints `https://<machine>.<tailnet>.ts.net/`, reachable only by devices in the same tailnet.
+Requires a signed-in Tailscale client and HTTPS (MagicDNS) enabled on the tailnet. Stop with:
+`tailscale serve reset`.
+
+### Temporary public link: Cloudflare Quick Tunnel
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\public_access.ps1 -Mode cloudflare
+```
+
+The script downloads `cloudflared` automatically (using `HTTPS_PROXY`) and prints a temporary
+`https://xxx.trycloudflare.com` link; press `Ctrl+C` to stop and the link expires immediately.
+Use `-Mode both` to start both at once.
+
+Before a public demo, change the default admin password (`SSA_ADMIN_PASSWORD`), set a real
+`SSA_SETTINGS_KEY`, make sure `SSA_SERVICE_TOKEN` is non-empty, and set `SSA_COOKIE_SECURE=1`
+when using HTTPS.
+
 ## Security notes
 
 Credentials such as model keys and database passwords must only be injected via environment variables (e.g. `DASHSCOPE_API_KEY`) and must never be written into code, the repository, images, logs, error responses, or frontend artifacts; `.env` is ignored by version control.

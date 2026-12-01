@@ -212,6 +212,41 @@ docker compose down -v
 
 本期验收形态为 Docker Compose（`docker compose up -d --build`，10 个容器，含 8005、8006 与 55433）；如需本地调试，可参照「快速开始」第 5 步与「值班助手」一节，用 uvicorn 手动逐个启动服务。
 
+## 远程访问（他人访问）
+
+只转发前端端口（8080），**不要**把 8000-8007、55432、55433 等服务或数据库
+端口暴露到公网。
+
+### 同一局域网
+
+放行防火墙后，他人访问 `http://<你的局域网IP>:8080`：
+
+```powershell
+netsh advfirewall firewall add rule name="ChoticAgent 8080" dir=in action=allow protocol=TCP localport=8080
+```
+
+### 任意地点：Tailscale
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\public_access.ps1 -Mode tailscale
+```
+
+输出 `https://<机器名>.<tailnet>.ts.net/`，仅同一 tailnet 内的设备可访问。需已登录
+Tailscale，且 tailnet 启用了 HTTPS（MagicDNS）。停止：`tailscale serve reset`。
+
+### 临时公网链接：Cloudflare Quick Tunnel
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\public_access.ps1 -Mode cloudflare
+```
+
+脚本会自动下载 `cloudflared`（走 `HTTPS_PROXY`）并打印形如
+`https://xxx.trycloudflare.com` 的临时链接；按 `Ctrl+C` 结束，链接立即失效。
+两种方式一起开：`-Mode both`。
+
+公网演示前建议：改掉默认管理员口令（`SSA_ADMIN_PASSWORD`）、设置真实的
+`SSA_SETTINGS_KEY`、确认 `SSA_SERVICE_TOKEN` 非空；HTTPS 下设 `SSA_COOKIE_SECURE=1`。
+
 ## 安全提示
 
 模型 Key、数据库口令等凭据只允许通过环境变量注入（如 `DASHSCOPE_API_KEY`），禁止写入代码、仓库、镜像、日志、错误响应或前端产物；`.env` 已被版本控制忽略。
