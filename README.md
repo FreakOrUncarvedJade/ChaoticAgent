@@ -4,11 +4,11 @@
 
 ## 架构一句话
 
-6 个后端服务通过 HTTP 协作，Vue 3 前端只与编排服务（`/api/`）和员工服务（`/workforce-api/`）交互，排班与审计数据落主库，团队 / 员工 / 发布班表落独立的 workforce 库。
+7 个后端服务通过 HTTP 协作，Vue 3 前端只与编排服务（`/api/`）和员工服务（`/workforce-api/`）交互，排班与审计数据落主库，团队 / 员工 / 发布班表落独立的 workforce 库。
 
 ## 进程与端口
 
-本期共 8 个进程：6 个后端服务（8000–8005）+ 知识库服务 kb_service（8006）+ 1 个前端开发服务（8080）。
+本期共 9 个进程：7 个后端服务（8000–8005、8007）+ 知识库服务 kb_service（8006）+ 1 个前端开发服务（8080）。
 
 | 服务 | 端口 | 职责 |
 |---|---|---|
@@ -19,7 +19,8 @@
 | 评测服务 evalsvc | 8004 | 场景生成、三基线、指标与报告 |
 | 员工服务 workforce | 8005 | 团队、员工档案、可用性、发布 / 确认、员工端 `/me`、值班助手 |
 | 知识库 kb_service | 8006 | SOP 分块与索引、向量 + BM25 混合检索、重排 |
-| 前端 frontend | 8080 | 排班表、甘特图、团队排班、我的班表、约束 / 对比 / 审计面板 |
+| 文档审计 audit_service | 8007 | 文档切片、四维风险分析、基线校验、三类判定、人工复核与入库 |
+| 前端 frontend | 8080 | 排班表、甘特图、团队排班、我的班表、约束 / 对比 / 审计 / 文档审计面板 |
 
 数据库为两个独立 PostgreSQL 实例：主库宿主端口 `55432`（库 / 用户 `ssa`），workforce 库宿主端口 `55433`（库 / 用户 `workforce`）。
 
@@ -36,9 +37,10 @@ evalsvc/         场景生成、基线、指标、报告     + tests/
 orchestrator/    会话、审核 gate、流水线、审计  + tests/
 workforce/       团队、员工、可用性、发布确认  + tests/
 kb_service/      SOP 分块、索引、混合检索、重排  + tests/
+audit_service/   文档切片、风险分析、基线判定、复核 + tests/
 frontend/        Vue 3 + Vite
-scripts/         启动 / 冒烟 / 评测脚本
-docs/            Spec 与实现计划
+scripts/         冒烟 / 评测脚本
+docs/            审计样例语料（audit_samples）与 SOP 语料目录
 pytest.ini       测试入口（pythonpath = .）
 conftest.py      共享 DB fixture
 ```
@@ -53,15 +55,22 @@ conftest.py      共享 DB fixture
    .venv\Scripts\python -m pip install -e ".[dev]"
    Set-Location frontend; npm install; Set-Location ..
    ```
-4. **一键启动**（5 个后端 + 前端）：
+4. **启动后端与前端**（未提供一键脚本，逐个在新终端启动；或直接使用 Docker Compose）：
    ```powershell
-   powershell -ExecutionPolicy Bypass -File scripts\start_local.ps1
+   .venv\Scripts\python -m uvicorn orchestrator.service:app --port 8000
+   .venv\Scripts\python -m uvicorn constraints.service:app --port 8001
+   .venv\Scripts\python -m uvicorn solver.service:app --port 8002
+   .venv\Scripts\python -m uvicorn data_service.service:app --port 8003
+   .venv\Scripts\python -m uvicorn evalsvc.service:app --port 8004
+   Set-Location frontend; npm run dev; Set-Location ..
    ```
-   常用参数：`-NoFrontend` 只起后端；`-Stop` 停止全部进程。日志写入 `%TEMP%\ssa-local-logs`。
-5. **单独启动员工服务**（脚本暂未纳入 workforce）：
+5. **单独启动员工、知识库与文档审计服务**：
    ```powershell
-   .venv\Scripts\python -m uvicorn workforce.main:app --host 0.0.0.0 --port 8005
+   .venv\Scripts\python -m uvicorn workforce.main:app --port 8005
+   .venv\Scripts\python -m uvicorn kb_service.main:app --port 8006
+   .venv\Scripts\python -m uvicorn audit_service.main:app --port 8007
    ```
+   kb_service 需按「值班助手」一节准备本地模型目录。
 
 ## 验收脚本
 
@@ -166,7 +175,7 @@ Set-Location frontend; npm run test:unit; npm run build; npx vue-tsc --noEmit; S
 
 ## Docker Compose（容器化运行）
 
-10 个容器：主库 PostgreSQL（`ssa-postgres`，宿主端口 `55432`）+ workforce 库 PostgreSQL（`ssa-workforce-db`，宿主端口 `55433`）+ 6 个后端 + 知识库 `kb`（`ssa-kb`，宿主端口 `8006`）+ 前端 nginx（`8080`，`/api/` 反代编排服务、`/workforce-api/` 反代员工服务）。两种运行形态等价，可按需选择。
+11 个容器：主库 PostgreSQL（`ssa-postgres`，宿主端口 `55432`）+ workforce 库 PostgreSQL（`ssa-workforce-db`，宿主端口 `55433`）+ 7 个后端 + 知识库 `kb`（`ssa-kb`，宿主端口 `8006`）+ 前端 nginx（`8080`，`/api/` 反代编排服务、`/workforce-api/` 反代员工服务）。两种运行形态等价，可按需选择。
 
 ```powershell
 # 0) 前置：把两个模型目录放到仓库根（体积大、不入库，需自行准备）
@@ -179,7 +188,7 @@ Copy-Item .env.docker.example .env   # 若已有本地 .env 可跳过；默认 S
 # 2) 构建并启动
 docker compose up -d --build
 
-# 3) 查看状态 / 健康（期望 10 个容器 healthy；ssa-kb 要求 SSA_SERVICE_TOKEN 非空）
+# 3) 查看状态 / 健康（期望 11 个容器 healthy；ssa-kb 要求 SSA_SERVICE_TOKEN 非空）
 docker compose ps
 curl http://localhost:8000/healthz
 curl http://localhost:8005/healthz
@@ -191,7 +200,7 @@ docker compose down -v
 
 说明：
 
-- 后端镜像只有一个（`ssa-backend:local`），6 个服务通过 `command` 指定入口（workforce 入口为 `workforce.main:app`）；知识库使用独立镜像 `ssa-kb:local`（内置 `[rag]` 依赖，模型目录只读挂载）；前端为 `node:20-alpine` 构建 + `nginx:alpine` 托管。
+- 后端镜像只有一个（`ssa-backend:local`），7 个服务通过 `command` 指定入口（workforce 入口为 `workforce.main:app`，文档审计入口为 `audit_service.main:app`）；知识库使用独立镜像 `ssa-kb:local`（内置 `[rag]` 依赖，模型目录只读挂载）；前端为 `node:20-alpine` 构建 + `nginx:alpine` 托管。
 - 服务间用容器名互连（`SSA_*_URL=http://<service>:<port>`），主库 DSN 指向 `postgres:5432`，workforce 库 DSN 指向 `workforce-db:5432`。
 - workforce 容器显式设置 `SSA_WORKFORCE_DATABASE_URL`，并通过 `SSA_SERVICE_TOKEN` 与 orchestrator 互调；两库各自持久化到独立数据卷（`ssa_pgdata` / `ssa_workforce_pgdata`）。
 - **kb 需要两个模型目录**：`BAAI--bge-small-zh-v1.5/` 与 `bge-reranker-v2-m3/` 作为只读 bind mount 挂到容器内，且 `SSA_KB_REQUIRE_MODELS=1`。新克隆的仓库里这两个目录不存在，空目录会被 Docker 自动创建——`is_dir()` 检查能通过，但随后 `SentenceTransformer` / `CrossEncoder` 加载失败，`ssa-kb` 在 `restart: unless-stopped` 下反复重启并刷出难懂的模型加载错误。请先把两个模型目录复制到仓库根再 `docker compose up -d --build`。
@@ -206,9 +215,19 @@ docker compose down -v
 - 保存需要配置 `SSA_SETTINGS_KEY`（Fernet 密钥）；API Key 加密存库，接口只返回脱敏值（如 `sk-1****cdef`），不会回显明文。
 - HTTPS 部署时将 `SSA_COOKIE_SECURE=1`，会话 Cookie 只在加密连接下发送。
 
+## 文档审计入库
+
+制度 / SOP 文档入库前先经审计流水线（`audit_service`），前端在知识库设置页内嵌文档审计面板。
+
+1. 上传 Markdown：`POST /api/v1/kb/documents` 返回 `audit_id` 并异步受理，任务由 `audit_service` 消费。
+2. 流水线：章节切片 → 逐节事实抽取 + 制度库检索 → 四维风险分析（relevance / malicious / sensitive / consistency）→ 交叉核验 → 基线校验（必备要素、黑名单、敏感规则）→ 确定性判定。
+3. 判定结果：`allowed`（属于制度类且必备要素齐全）、`unrelated`（非制度类）、`rejected`（高危恶意、敏感信息或违禁主题）；存在无法确认的高危项或已确认的条款矛盾时转人工复核（`needs_review`），不允许自动入库。
+4. 复核动作：`allow / reject / archive`（`POST /api/v1/audit/tasks/{id}/review`），通过后写入知识库；报告可下载 Markdown 或 JSON。
+5. 审计基线与 token 预算可经 `/api/v1/audit/baseline`、`/api/v1/audit/budget` 调整；单篇或每日预算超限会终止任务并标记 `budget_exceeded`。
+
 ## 部署说明
 
-本期验收形态有两种，均纳入验收：① 本地多进程（`scripts/start_local.ps1`，后端 8000–8004 + 前端 8080；workforce 需按「快速开始」第 5 步单独启动，端口 8005；值班助手的 kb_service 见「值班助手」一节，端口 8006）；② Docker Compose（`docker compose up -d --build`，10 个容器，含 8005、8006 与 55433）。
+本期验收形态有两种，均纳入验收：① 本地多进程（7 个后端 8000–8005、8007 + 知识库 8006 + 前端 8080，按「快速开始」第 4、5 步逐项启动）；② Docker Compose（`docker compose up -d --build`，11 个容器，含两个 PostgreSQL、前端与 audit_service）。
 
 ## 安全提示
 

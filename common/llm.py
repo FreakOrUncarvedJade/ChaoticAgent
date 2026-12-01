@@ -12,6 +12,22 @@ from common.errors import LlmError, LlmParseError
 T = TypeVar("T", bound=BaseModel)
 
 
+def cached_prompt_tokens(usage: dict[str, Any] | None) -> int:
+    """解析各家前缀缓存命中 token：DeepSeek 用 prompt_cache_hit_tokens，
+    OpenAI 兼容端点用 prompt_tokens_details.cached_tokens。"""
+    if not isinstance(usage, dict):
+        return 0
+    hit = usage.get("prompt_cache_hit_tokens")
+    if isinstance(hit, int) and hit > 0:
+        return hit
+    details = usage.get("prompt_tokens_details")
+    if isinstance(details, dict):
+        cached = details.get("cached_tokens")
+        if isinstance(cached, int) and cached > 0:
+            return cached
+    return 0
+
+
 class LlmClient(Protocol):
     async def complete_json(
         self, *, system: str, user: str, schema: type[T], temperature: float = 0

@@ -4,6 +4,11 @@ from typing import Literal
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from common.errors import ConfigurationError
+
+DEFAULT_ADMIN_PASSWORD = "ssa-admin-dev"
+PRODUCTION_ENVS = {"prod", "production"}
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_prefix="SSA_", extra="ignore")
@@ -32,7 +37,7 @@ class Settings(BaseSettings):
     llm_timeout_s: float = 30.0
 
     admin_username: str = "admin"
-    admin_password: str = "ssa-admin-dev"
+    admin_password: str = DEFAULT_ADMIN_PASSWORD
     settings_key: str = ""
     cookie_secure: bool = False
 
@@ -58,3 +63,22 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def validate_runtime_settings(settings: Settings | None = None) -> None:
+    """生产环境拒绝默认凭据启动，避免把演示配置直接带上线。"""
+    cfg = settings or get_settings()
+    if cfg.env.strip().lower() not in PRODUCTION_ENVS:
+        return
+    problems: list[str] = []
+    if cfg.admin_password == DEFAULT_ADMIN_PASSWORD:
+        problems.append("SSA_ADMIN_PASSWORD")
+    if not cfg.service_token:
+        problems.append("SSA_SERVICE_TOKEN")
+    if cfg.llm_provider != "mock" and not cfg.llm_api_key:
+        problems.append("SSA_LLM_API_KEY")
+    if problems:
+        raise ConfigurationError(
+            "生产环境禁止使用默认或缺失的敏感配置",
+            details={"env": cfg.env, "missing_or_default": problems},
+        )

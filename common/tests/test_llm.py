@@ -5,7 +5,7 @@ import pytest
 from pydantic import BaseModel
 
 from common.errors import LlmError, LlmParseError
-from common.llm import MockLlm, OpenAiLlm
+from common.llm import MockLlm, OpenAiLlm, cached_prompt_tokens
 
 
 class Draft(BaseModel):
@@ -14,6 +14,17 @@ class Draft(BaseModel):
 
 def _client(handler) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+def test_cached_prompt_tokens_reads_provider_fields():
+    # DeepSeek 用顶层 prompt_cache_hit_tokens，OpenAI 用 prompt_tokens_details.cached_tokens。
+    assert cached_prompt_tokens({"prompt_cache_hit_tokens": 128}) == 128
+    assert cached_prompt_tokens({"prompt_tokens_details": {"cached_tokens": 64}}) == 64
+    # 缺失字段、非法值与未命中（0）统一按 0 处理。
+    assert cached_prompt_tokens(None) == 0
+    assert cached_prompt_tokens({}) == 0
+    assert cached_prompt_tokens({"prompt_cache_hit_tokens": 0}) == 0
+    assert cached_prompt_tokens({"prompt_tokens_details": {"cached_tokens": "60"}}) == 0
 
 
 async def test_mock_llm_returns_scripted_schema():

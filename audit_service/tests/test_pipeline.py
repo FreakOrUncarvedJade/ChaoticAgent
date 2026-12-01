@@ -188,15 +188,37 @@ async def test_report_json_matches_spec_contract(session, monkeypatch, tmp_path)
         "evidence",
         "review_hint",
         "tokens",
+        "tokens_cached",
         "stages",
+        "llm_model",
+        "prompt_version",
     ):
         assert key in report, key
+    assert report["llm_model"] == "mock"
+    assert report["prompt_version"]
+    # mock 模型没有 usage，前缀缓存命中数应为 0，但字段必须存在以支撑观测。
+    assert report["tokens_cached"] == 0
     assert report["doc_class"] == "请假管理"
     assert report["verdict"] == "allowed"
     assert isinstance(report["tokens"], int) and report["tokens"] > 0
     stages = [item["stage"] for item in report["stages"]]
     assert stages == ["reading", "retrieving", "analyzing", "verifying", "baseline", "summarizing"]
     assert all(item["started_at"] and item["finished_at"] for item in report["stages"])
+
+
+async def test_sensitive_numbers_are_masked_before_llm(session, monkeypatch, tmp_path):
+    monkeypatch.setattr(get_settings(), "audit_isolated_dir", str(tmp_path))
+    text = ALLOWED_TEXT + "\n\n## 联系人\n\n电话 13800138000，身份证 110101199003071234。"
+    await _new_audit(session, text)
+
+    llm = ScriptedLlm(_responses())
+    await run_once(session, _deps(llm, FakeKb([])))
+
+    joined = "\n".join(system + user for system, user in llm.calls)
+    # 入模前脱敏：原文号码不得出现在任何一次模型调用中。
+    assert "13800138000" not in joined
+    assert "110101199003071234" not in joined
+    assert len(llm.calls) > 0
 
 
 async def test_unexpected_error_during_finalize_marks_failed(session, monkeypatch, tmp_path):

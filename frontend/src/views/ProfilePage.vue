@@ -86,7 +86,7 @@ async function onLogout(): Promise<void> {
 </template>
 
 <style scoped>
-.profile { display: grid; gap: 16px; max-width: 720px; }
+.profile { display: grid; gap: 16px; max-width: 720px; margin: 0 auto; }
 h2 { margin: 0 0 12px; font-size: 18px; }
 dl { display: grid; grid-template-columns: 96px 1fr; gap: 8px; margin: 0 0 16px; font-size: 14px; }
 dt { color: var(--muted); }

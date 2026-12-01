@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import NotificationBell from "../components/NotificationBell.vue";
 import { useAuthStore } from "../stores/auth";
@@ -11,6 +12,10 @@ const auth = useAuthStore();
 const theme = useThemeStore();
 const wf = useWorkforceStore();
 
+// 员工端不展示「智能排班」入口，品牌链接直达我的班表。
+const brandTo = computed(() => (wf.role === "employee" ? "/me" : "/"));
+const brandLabel = computed(() => (wf.role === "employee" ? "员工中心" : "智能排班"));
+
 async function onLogout(): Promise<void> {
   await auth.logout();
   await router.replace({ name: "login" });
@@ -20,7 +25,7 @@ async function onLogout(): Promise<void> {
 <template>
   <div class="shell">
     <header class="topbar">
-      <router-link class="brand" to="/">智能排班</router-link>
+      <router-link class="brand" :to="brandTo">{{ brandLabel }}</router-link>
       <nav class="nav">
         <router-link
           v-if="auth.user?.is_admin"

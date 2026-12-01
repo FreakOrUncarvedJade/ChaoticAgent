@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from audit_service.deps import build_deps
 from audit_service.worker import JOB_KIND, WORKER_STATE, worker_loop
-from common.config import get_settings
+from common.config import get_settings, validate_runtime_settings
 from common.db import get_session
 from common.errors import SsaError
 from common.jobs import pending_job_ids
@@ -32,6 +32,7 @@ setup_logging()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    validate_runtime_settings()
     deps = build_deps()
     app.state.deps = deps
     task = asyncio.create_task(worker_loop(deps))

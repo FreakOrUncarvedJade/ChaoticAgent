@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from common.config import get_settings
+from common.config import get_settings, validate_runtime_settings
 from common.db import get_session
 from common.errors import ConflictError, NotFoundError, SsaError, UpstreamError, ValidationError
 from common.ids import new_id
@@ -103,6 +103,7 @@ def build_deps() -> Deps:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    validate_runtime_settings()
     async for db in get_session():
         await auth.ensure_admin(db)
     deps = build_deps()

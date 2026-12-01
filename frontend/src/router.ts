@@ -85,7 +85,7 @@ router.beforeEach(async (to) => {
   if (!auth.user) return { name: "login" };
   if (wf.loaded) {
     const isEmployee = wf.role === "employee";
-    // 员工端与管理端互斥：员工只能看「我的班表」与个人中心。
+    // 员工端与管理端互斥：员工只能看「我的班表」「制度问答」与个人中心。
     if (to.meta.employee && !isEmployee) return { name: "workforce" };
     if (to.meta.staff && isEmployee) return { name: "me" };
   }

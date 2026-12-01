@@ -129,7 +129,7 @@ async function onTest(): Promise<void> {
 </template>
 
 <style scoped>
-.settings { display: flex; flex-direction: column; gap: 14px; max-width: 640px; }
+.settings { display: flex; flex-direction: column; gap: 14px; max-width: 640px; margin: 0 auto; }
 .settings h2 { margin: 0 0 4px; font-size: 18px; }
 .actions { display: flex; gap: 8px; }
 </style>

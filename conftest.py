@@ -3,6 +3,16 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
 from common.db import init_db
+from common.ratelimit import reset_rate_limits
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limits():
+    reset_rate_limits()
+    # RAG 结果缓存是进程级状态，测试间必须清空，避免相互串味。
+    from orchestrator.rag.service import clear_answer_cache
+
+    clear_answer_cache()
 
 
 @pytest.fixture

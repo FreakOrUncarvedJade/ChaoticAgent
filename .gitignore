@@ -22,3 +22,7 @@ BAAI--bge-small-zh-v1.5/
 bge-reranker-v2-m3/
 # 知识库索引
 kb_index/
+kb_index_employee/
+# 本地施工/协作进程产物（计划、临时脚本、会话凭据等）
+.superpowers/
+.trae/

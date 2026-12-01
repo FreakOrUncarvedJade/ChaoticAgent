@@ -25,6 +25,7 @@ from common.errors import (
 from common.ids import new_id
 from common.jobs import create_job
 from common.models import DocAudit, User, utcnow
+from common.ratelimit import kb_upload_limiter
 from orchestrator.auth import require_admin
 
 router = APIRouter(prefix="/v1/kb", tags=["kb"])
@@ -112,6 +113,7 @@ async def kb_upload(
     scope: Scope = "admin",
 ) -> dict:
     """上传文档改为提交审计任务：校验通过后落审计行与 Job，由 audit_service 消费。"""
+    kb_upload_limiter.check(_admin.username)
     name = _validate_name(body.name)
     if "\x00" in body.content:
         raise ValidationError("文档内容包含非法字符")

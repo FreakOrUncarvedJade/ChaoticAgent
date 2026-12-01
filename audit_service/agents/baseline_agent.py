@@ -9,27 +9,16 @@ from audit_service.schemas import BaselineCheck, BaselineOut, FindingRecord, Sec
 from common.audit_settings import AuditBaseline
 from common.errors import LlmError
 from common.llm import LlmClient
+from common.redaction import mask_value, redact_text
 
 logger = logging.getLogger(__name__)
 
-
-def mask_value(value: str) -> str:
-    """敏感值只保留首 2 位与末 4 位，其余星号。"""
-    if len(value) <= 8:
-        return "*" * len(value)
-    return f"{value[:2]}{'*' * (len(value) - 6)}{value[-4:]}"
-
-
-# 与词边界无关的数字兜底：中文等非分隔字符紧邻时 \b 不命中，这里按形态长度直接脱敏。
-_DIGIT_FALLBACK = re.compile(r"(?<!\d)(?:\d{17}[Xx]|\d{11,19})(?!\d)")
+__all__ = ["deterministic_checks", "mask_value", "run_baseline"]
 
 
 def _mask_sensitive_text(text: str, baseline: AuditBaseline) -> str:
     """把文本中命中基线敏感正则的值替换为脱敏形式，模型产出的敏感摘录也不得原文入库。"""
-    masked = text
-    for pattern in baseline.sensitive_patterns:
-        masked = re.sub(pattern.regex, lambda match: mask_value(match.group(0)), masked)
-    return _DIGIT_FALLBACK.sub(lambda match: mask_value(match.group(0)), masked)
+    return redact_text(text, [pattern.regex for pattern in baseline.sensitive_patterns])
 
 
 def deterministic_checks(text: str, baseline: AuditBaseline) -> tuple[list[BaselineCheck], list[FindingRecord]]:
@@ -102,7 +91,9 @@ async def run_baseline(
     llm: LlmClient, *, text: str, sections: list[Section], baseline: AuditBaseline
 ) -> tuple[str, list[BaselineCheck], list[FindingRecord]]:
     checks, findings = deterministic_checks(text, baseline)
-    user = f"可选分类：{'、'.join(baseline.doc_classes)}\n\n文档节选：\n{text[:1500]}"
+    # 入模前脱敏：确定性规则仍用原文，模型只能看到脱敏后的节选。
+    excerpt = _mask_sensitive_text(text, baseline)[:1500]
+    user = f"可选分类：{'、'.join(baseline.doc_classes)}\n\n文档节选：\n{excerpt}"
     try:
         out = await run_json(llm, system=SYSTEM_PREFIX + BASELINE_PROMPT, user=user, schema=BaselineOut)
     except LlmError:

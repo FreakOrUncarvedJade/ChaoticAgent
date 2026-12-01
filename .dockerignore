@@ -1,20 +1,48 @@
+# 版本库与本地环境（不进入构建上下文）
 .git
+.gitignore
 .venv
+.idea
+.vscode
+.trae
+.superpowers
+
+# 本地运行产物与索引（模型、索引、临时数据库、日志）
+artifacts
+data
+docs
+scripts
+AGENTS.md
+README.md
+kb_index
+kb_index_employee
+*.log
+**/*.log
+**/*.sqlite
+**/*.sqlite3
+**/*.db
+
+# 本地模型权重：kb 容器运行时只读挂载，不打进镜像
+BAAI--bge-small-zh-v1.5
+bge-reranker-v2-m3
+
+# 测试、缓存与打包产物
 **/__pycache__
 **/*.pyc
 **/*.pyo
+**/tests
 .pytest_cache
+**/.pytest_cache
 .ruff_cache
+**/.ruff_cache
 *.egg-info
 build
 dist
+.coverage
+htmlcov
+
+# 环境变量文件（保留 .env.docker.example）与独立构建的前端
 .env
 .env.local
 .env.docker
-data
-artifacts
-docs
 frontend
-*.log
-*.sqlite
-*.sqlite3

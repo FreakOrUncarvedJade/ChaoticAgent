@@ -132,7 +132,7 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.qa { display: grid; gap: 16px; max-width: 900px; }
+.qa { display: grid; gap: 16px; max-width: 900px; margin: 0 auto; }
 h2 { margin: 0; font-size: 18px; }
 .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .quota { font-size: 13px; color: var(--muted); }

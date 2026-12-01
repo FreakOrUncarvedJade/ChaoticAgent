@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from audit_service.agents.analyst import analyze_sections
+from audit_service.agents.analyst import OUTLINE_MAX_CHARS, _outline_block, analyze_sections
 from audit_service.agents.base import run_json
 from audit_service.agents.baseline_agent import deterministic_checks, mask_value, run_baseline
 from audit_service.agents.reader import read_document
@@ -16,6 +16,39 @@ from audit_service.split import split_sections
 from audit_service.tests.fakes import FakeKb, ScriptedLlm
 from common.audit_settings import DEFAULT_BASELINE, AuditBaseline
 from common.errors import LlmError
+
+
+class InvalidThenValidLlm:
+    """首次返回不合规结构，用于验证字段级修复提示。"""
+
+    def __init__(self):
+        self.calls: list[str] = []
+
+    async def complete_json(self, *, system: str, user: str, schema, temperature: float = 0):
+        self.calls.append(user)
+        if len(self.calls) == 1:
+            return schema.model_validate(
+                {"facts": [{"name": 1, "value": "x", "unexpected": "y"}]}
+            )
+        return schema.model_validate({"facts": []})
+
+
+async def test_run_json_hint_includes_schema_name_and_field_path():
+    llm = InvalidThenValidLlm()
+    out = await run_json(llm, system="系统", user="抽取事实", schema=ReaderFactsOut)
+    assert out.facts == []
+    assert "schema=ReaderFactsOut" in llm.calls[1]
+    assert "facts.0" in llm.calls[1]
+
+
+def test_outline_block_caps_total_length():
+    sections = [
+        Section(order=index, heading=f"第{index}条", text="制度内容" * 40)
+        for index in range(1, 60)
+    ]
+    outline = _outline_block(sections)
+    assert len(outline) <= OUTLINE_MAX_CHARS + 30
+    assert "后文概览已省略" in outline
 
 
 def test_split_markdown_headings():

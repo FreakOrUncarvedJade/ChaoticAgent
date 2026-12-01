@@ -299,7 +299,7 @@ onMounted(loadAll);
 </template>
 
 <style scoped>
-.page { display: grid; gap: 16px; max-width: 980px; }
+.page { display: grid; gap: 16px; max-width: 980px; margin: 0 auto; }
 h2 { margin: 0; font-size: 18px; }
 .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .settings-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px; margin-top: 12px; }

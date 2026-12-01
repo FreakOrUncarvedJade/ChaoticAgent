@@ -14,13 +14,16 @@ from audit_service.agents.retriever import retrieve
 from audit_service.agents.summarizer import summarize
 from audit_service.agents.verifier import verify_findings
 from audit_service.decision import decide
+from audit_service.prompts import PROMPT_VERSION
 from audit_service.schemas import BaselineCheck, FindingRecord, SummaryOut
 from common.audit_settings import AuditBaseline, AuditBudget, get_budget
 from common.audit_status import progress_for
 from common.errors import SsaError
 from common.ids import new_id
 from common.jobs import set_progress
+from common.llm import cached_prompt_tokens
 from common.models import DocAudit, DocAuditFinding, utcnow
+from common.redaction import redact_text
 
 
 class BudgetExceeded(SsaError):
@@ -41,6 +44,8 @@ class _TokenMeter:
 
     llm: object
     stage_tokens: int = 0
+    # 本轮命中的前缀缓存 token，用于观测 Prompt Cache 效果（不抵扣预算）。
+    cached_tokens: int = 0
     # 模型客户端的 last_usage 是共享状态，并发调用会互相覆盖用量；
     # 因此在锁内串行完成「调用 + 读用量 + 记账」，保证 token 统计与预算判定准确。
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
@@ -51,6 +56,7 @@ class _TokenMeter:
                 system=system, user=user, schema=schema, temperature=temperature
             )
             self.stage_tokens += self._usage(user)
+            self.cached_tokens += cached_prompt_tokens(getattr(self.llm, "last_usage", None))
             return out
 
     def _usage(self, prompt: str) -> int:
@@ -64,6 +70,10 @@ class _TokenMeter:
     def take(self) -> int:
         tokens, self.stage_tokens = self.stage_tokens, 0
         return tokens
+
+    @property
+    def model_name(self) -> str:
+        return str(getattr(self.llm, "model", "") or "mock")
 
 
 @dataclass
@@ -118,9 +128,14 @@ def _build_report(
     queries: list[str],
     facts,
     stages: list[dict],
+    llm_model: str,
+    cached_tokens: int = 0,
 ) -> dict:
     return {
         "audit_id": audit.id,
+        # 报告可追溯：记录本次使用的模型与提示词版本，便于复现与回归对比。
+        "llm_model": llm_model,
+        "prompt_version": PROMPT_VERSION,
         "doc_name": audit.name,
         "scope": audit.scope,
         "verdict": verdict,
@@ -148,6 +163,7 @@ def _build_report(
         "facts": [item.model_dump() for item in facts],
         "review_hint": summary.review_hint,
         "tokens": audit.token_usage,
+        "tokens_cached": cached_tokens,
         "stages": stages,
         "review_log": [],
     }
@@ -184,7 +200,8 @@ async def run_audit(
     job_id: str,
     baseline: AuditBaseline,
 ) -> AuditOutcome:
-    text = audit.content
+    # 入模前脱敏：所有 Agent 只看脱敏文本；确定性敏感检测仍在基线 Agent 用原文完成。
+    text = redact_text(audit.content, [item.regex for item in baseline.sensitive_patterns])
     budget = await get_budget(session)
     meter = _TokenMeter(deps.llm)
     # 所有 Agent 都经由计数代理调用模型，多章节并发调用的用量同样被计入。
@@ -216,7 +233,7 @@ async def run_audit(
 
     await _enter(session, audit, job_id, clock, "baseline")
     doc_class, checks, baseline_findings = await run_baseline(
-        deps.llm, text=text, sections=sections, baseline=baseline
+        deps.llm, text=audit.content, sections=sections, baseline=baseline
     )
     all_findings = [*verified, *baseline_findings]
     await _charge(session, audit, meter, budget)
@@ -251,6 +268,8 @@ async def run_audit(
         queries=queries,
         facts=facts,
         stages=clock.as_list(),
+        llm_model=meter.model_name,
+        cached_tokens=meter.cached_tokens,
     )
     await _persist_findings(session, audit, all_findings)
 
