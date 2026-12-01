@@ -1,4 +1,4 @@
-# ChaoicAgent（智能排班 Agent）
+# ChaoticAgent（智能排班 Agent）
 
 [中文](README.md) | [English](README.en.md)
 
@@ -222,7 +222,7 @@ docker compose down -v
 放行防火墙后，他人访问 `http://<你的局域网IP>:8080`：
 
 ```powershell
-netsh advfirewall firewall add rule name="ChaoicAgent 8080" dir=in action=allow protocol=TCP localport=8080
+netsh advfirewall firewall add rule name="ChaoticAgent 8080" dir=in action=allow protocol=TCP localport=8080
 ```
 
 ### 任意地点：Tailscale
