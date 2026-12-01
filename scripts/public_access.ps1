@@ -1,5 +1,5 @@
 ﻿# ============================================================
-# ChoticAgent 远程访问入口
+# ChaoicAgent 远程访问入口
 #   tailscale  : 任意地点访问（仅同一 tailnet 的设备，推荐）
 #   cloudflare : 临时公网链接（Cloudflare Quick Tunnel，链接随进程结束失效）
 #   both       : 先开 Tailscale，再开临时公网链接

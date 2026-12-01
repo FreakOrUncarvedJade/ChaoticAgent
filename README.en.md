@@ -1,4 +1,4 @@
-# ChoticAgent (Intelligent Scheduling Agent)
+# ChaoicAgent (Intelligent Scheduling Agent)
 
 [English](README.en.md) | [中文](README.md)
 
@@ -222,7 +222,7 @@ service / database ports to the public internet.
 Allow the firewall rule, then others can open `http://<your-LAN-IP>:8080`:
 
 ```powershell
-netsh advfirewall firewall add rule name="ChoticAgent 8080" dir=in action=allow protocol=TCP localport=8080
+netsh advfirewall firewall add rule name="ChaoicAgent 8080" dir=in action=allow protocol=TCP localport=8080
 ```
 
 ### From anywhere: Tailscale
