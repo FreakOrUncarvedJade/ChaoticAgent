@@ -1,4 +1,4 @@
-# AGENTS.md — SmartSchedulingAgent · 项目宪法（v1）
+# AGENTS.md — ChoticAgent · 项目宪法（v1）
 
 _适用对象：本项目内运行的全部 Agent（编排 / 约束 / 求解 / 数据 / 评测服务中的 LLM 节点），以及参与本项目施工的编程 Agent。_
 _首次定稿：2026-08-25。本文件是项目运行与施工的最高规则源；与实现细节或 prompt 冲突时，以本文件为准。_
