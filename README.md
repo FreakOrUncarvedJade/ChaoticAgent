@@ -247,6 +247,25 @@ powershell -ExecutionPolicy Bypass -File scripts\public_access.ps1 -Mode cloudfl
 公网演示前建议：改掉默认管理员口令（`SSA_ADMIN_PASSWORD`）、设置真实的
 `SSA_SETTINGS_KEY`、确认 `SSA_SERVICE_TOKEN` 非空；HTTPS 下设 `SSA_COOKIE_SECURE=1`。
 
+## 调用链追踪（Trace）
+
+参照 AllFusion 的 trace 设计，各服务把 HTTP 请求、编排节点与 LLM 调用记录为 span，统一写入
+`ssa-postgres` 的 `trace_spans` 表，按 `trace_id` 串成一次完整链路。默认关闭，Docker Compose 已设
+`SSA_TRACE_ENABLED=1` 开启；本地直接跑服务时默认不记录，避免测试与开发环境写入无关数据。
+
+- 入口中间件为每个请求生成 `trace_id`，并在响应头返回 `X-Trace-Id`；orchestrator 调用
+  constraints / solver / data 等下游服务时透传该头，因此一条排班请求会跨服务归到同一 `trace_id`。
+- 编排节点（`node.*`）、LLM 调用（`llm.complete_json`）自动生成子 span，包含耗时、模型与 token 用量。
+- 默认**不落** prompt / 回答正文，只记录长度；需要完整正文时设 `SSA_TRACE_STORE_PAYLOAD=1`。
+- 采样比例由 `SSA_TRACE_SAMPLE` 控制（0~1，默认 1.0）；写入走有界队列与后台批量插入，队列满丢弃最旧数据，不阻塞业务。
+
+查询接口：
+
+```bash
+curl http://localhost:8000/v1/traces/<trace_id>                 # 单条链路的全部 span
+curl "http://localhost:8000/v1/sessions/<session_id>/traces"    # 某会话最近的调用链列表
+```
+
 ## 安全提示
 
 模型 Key、数据库口令等凭据只允许通过环境变量注入（如 `DASHSCOPE_API_KEY`），禁止写入代码、仓库、镜像、日志、错误响应或前端产物；`.env` 已被版本控制忽略。

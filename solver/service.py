@@ -15,6 +15,7 @@ from common.errors import SsaError
 from common.ids import idempotency_key as make_key
 from common.jobs import cancel_requested, create_job, get_job, request_cancel
 from common.logging import setup_logging
+from common.trace import TraceMiddleware
 from constraints.dsl.models import ScheduleProblem
 from solver.model import Assignment
 from solver.objective import ObjectiveWeights
@@ -47,6 +48,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="SSA Solver Service", version="0.1.0", lifespan=lifespan)
+app.add_middleware(TraceMiddleware, service="solver")
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 

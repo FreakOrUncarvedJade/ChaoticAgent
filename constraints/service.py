@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from common.config import get_settings
 from common.errors import JobTimeoutError, NotFoundError, SsaError
 from common.logging import setup_logging
+from common.trace import TraceMiddleware
 from constraints.conflict import localize
 from constraints.dsl.models import ScheduleProblem
 from constraints.dsl.templates import TEMPLATE_NAMES, load_template
@@ -20,6 +21,7 @@ from constraints.validators.semantics import validate_problem
 
 setup_logging()
 app = FastAPI(title="SSA Constraint Service", version="0.1.0")
+app.add_middleware(TraceMiddleware, service="constraints")
 
 
 CONFLICT_TOTAL_BUDGET_S = 90.0

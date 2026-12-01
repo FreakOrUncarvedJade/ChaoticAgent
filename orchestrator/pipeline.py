@@ -15,6 +15,7 @@ with warnings.catch_warnings():
 
 from common.errors import CancelledError as JobCancelledError
 from common.errors import InfeasibleError, JobTimeoutError, ReviewRoundsExceeded, ValidationError
+from common.trace import trace_span
 from constraints.dsl.models import ScheduleProblem
 from orchestrator.parse import parse_requirement
 from orchestrator.state import ScheduleState
@@ -247,19 +248,41 @@ class _InterruptAwareGraph:
         return values
 
 
+def _traced_node(name: str, action: Any) -> Any:
+    """为编排节点统一生成 trace span；节点内部的异常与人工中断照常向上抛出。"""
+
+    async def run(state: ScheduleState, **kwargs: Any) -> Any:
+        async with trace_span(f"node.{name}", kind="node", attrs={"stage": state.get("stage", "")}) as span:
+            result = await action(state, **kwargs)
+            if isinstance(result, dict) and result.get("stage"):
+                span.set_attrs({"out_stage": result.get("stage")})
+            return result
+
+    return run
+
+
 def build_graph(deps: Deps) -> _InterruptAwareGraph:
     graph = StateGraph(ScheduleState)
-    graph.add_node("intake", partial(intake_node, deps=deps))
-    graph.add_node("parse", partial(parse_node, deps=deps))
-    graph.add_node("validate", partial(validate_node, deps=deps))
-    graph.add_node("validation_failed", partial(validation_failed_node, deps=deps))
-    graph.add_node("gate_constraints", partial(gate_constraints_node, deps=deps))
-    graph.add_node("rounds_exceeded", partial(rounds_exceeded_node, deps=deps))
-    graph.add_node("confirmed_rejection", partial(confirmed_rejection_node, deps=deps))
-    graph.add_node("solve", partial(solve_node, deps=deps))
-    graph.add_node("explain", partial(explain_node, deps=deps))
-    graph.add_node("gate_result", partial(gate_result_node, deps=deps))
-    graph.add_node("publish", partial(publish_node, deps=deps))
+    graph.add_node("intake", _traced_node("intake", partial(intake_node, deps=deps)))
+    graph.add_node("parse", _traced_node("parse", partial(parse_node, deps=deps)))
+    graph.add_node("validate", _traced_node("validate", partial(validate_node, deps=deps)))
+    graph.add_node(
+        "validation_failed", _traced_node("validation_failed", partial(validation_failed_node, deps=deps))
+    )
+    graph.add_node(
+        "gate_constraints", _traced_node("gate_constraints", partial(gate_constraints_node, deps=deps))
+    )
+    graph.add_node(
+        "rounds_exceeded", _traced_node("rounds_exceeded", partial(rounds_exceeded_node, deps=deps))
+    )
+    graph.add_node(
+        "confirmed_rejection",
+        _traced_node("confirmed_rejection", partial(confirmed_rejection_node, deps=deps)),
+    )
+    graph.add_node("solve", _traced_node("solve", partial(solve_node, deps=deps)))
+    graph.add_node("explain", _traced_node("explain", partial(explain_node, deps=deps)))
+    graph.add_node("gate_result", _traced_node("gate_result", partial(gate_result_node, deps=deps)))
+    graph.add_node("publish", _traced_node("publish", partial(publish_node, deps=deps)))
 
     graph.set_entry_point("intake")
     graph.add_conditional_edges(

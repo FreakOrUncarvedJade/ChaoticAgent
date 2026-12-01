@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from common.db import get_session
 from common.errors import NotFoundError, SsaError, ValidationError
 from common.logging import setup_logging
+from common.trace import TraceMiddleware
 from constraints.dsl.models import ScheduleProblem
 from constraints.dsl.templates import TEMPLATE_NAMES, load_template
 from data_service.demand import import_arrivals_csv, required_agents
@@ -21,6 +22,7 @@ from data_service.repository import get_scenario, list_scenarios, save_scenario,
 
 setup_logging()
 app = FastAPI(title="SSA Data Service", version="0.1.0")
+app.add_middleware(TraceMiddleware, service="data")
 
 
 @app.exception_handler(SsaError)

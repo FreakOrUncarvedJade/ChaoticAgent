@@ -5,6 +5,7 @@ from typing import Protocol
 import httpx
 
 from common.errors import InfeasibleError, JobTimeoutError, SsaError
+from common.trace import trace_headers
 from constraints.dsl.models import ScheduleProblem
 from solver.model import Assignment
 from solver.solve import solve
@@ -98,6 +99,7 @@ class HttpConstraintClient:
             resp = await client.post(
                 f"{self.base_url}/v1/validate",
                 json={"problem": problem.model_dump(mode="json")},
+                headers=trace_headers(),
             )
             resp.raise_for_status()
             return resp.json()
@@ -107,6 +109,7 @@ class HttpConstraintClient:
             resp = await client.post(
                 f"{self.base_url}/v1/conflict",
                 json={"problem": problem.model_dump(mode="json")},
+                headers=trace_headers(),
             )
             resp.raise_for_status()
             return resp.json()
@@ -134,12 +137,14 @@ class HttpSolverClient:
             "time_limit_s": time_limit_s,
         }
         async with httpx.AsyncClient(timeout=30) as client:
-            resp = await client.post(f"{self.base_url}/v1/solve-jobs", json=payload)
+            resp = await client.post(f"{self.base_url}/v1/solve-jobs", json=payload, headers=trace_headers())
             resp.raise_for_status()
             job_id = resp.json()["job_id"]
             deadline = asyncio.get_running_loop().time() + float(time_limit_s) + self.deadline_grace_s
             while True:
-                status_resp = await client.get(f"{self.base_url}/v1/solve-jobs/{job_id}")
+                status_resp = await client.get(
+                    f"{self.base_url}/v1/solve-jobs/{job_id}", headers=trace_headers()
+                )
                 status_resp.raise_for_status()
                 body = status_resp.json()
                 status = body["status"]

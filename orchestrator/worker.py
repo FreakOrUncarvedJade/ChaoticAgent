@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +19,7 @@ from common.jobs import (
     requeue_job,
 )
 from common.models import ScheduleSession
+from common.trace import trace_context, trace_span
 from orchestrator.audit import AuditRepo
 from orchestrator.pipeline import Deps, build_graph
 from orchestrator.session_events import record_session_event
@@ -54,6 +56,24 @@ async def _cancel_if_requested(session: AsyncSession, job_id: str, session_id: s
     return False
 
 
+async def _invoke_graph(
+    graph: Any,
+    payload: Any,
+    config: dict,
+    *,
+    session_id: str,
+    job_id: str,
+    gate: str | None,
+    resumed: bool,
+) -> dict:
+    """把一次编排调用包进 trace 上下文，节点与 LLM span 共享同一 trace_id。"""
+    with trace_context(service="orchestrator", session_id=session_id, thread_id=session_id, request_id=job_id):
+        async with trace_span(
+            "job.orchestrate", kind="job", attrs={"gate": gate or "", "resumed": resumed}
+        ):
+            return await graph.ainvoke(payload, config)
+
+
 async def run_orchestration_job(session: AsyncSession, job_id: str, deps: Deps) -> None:
     job = await claim_job(session, job_id)
     if job is None:
@@ -82,9 +102,25 @@ async def run_orchestration_job(session: AsyncSession, job_id: str, deps: Deps) 
         if resume is not None:
             from langgraph.types import Command
 
-            result = await graph.ainvoke(Command(resume=resume), config)
+            result = await _invoke_graph(
+                graph,
+                Command(resume=resume),
+                config,
+                session_id=session_id,
+                job_id=job_id,
+                gate=gate,
+                resumed=True,
+            )
         else:
-            result = await graph.ainvoke(initial_state, config)
+            result = await _invoke_graph(
+                graph,
+                initial_state,
+                config,
+                session_id=session_id,
+                job_id=job_id,
+                gate=gate,
+                resumed=False,
+            )
     except asyncio.CancelledError:
         # 服务关停：已落终态则不动；用户已请求取消则记为取消；否则退回队列等待重启。
         current = await get_job(session, job_id)

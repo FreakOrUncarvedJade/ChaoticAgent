@@ -22,6 +22,7 @@ from common.ids import new_id
 from common.jobs import TERMINAL, create_job, get_job, request_cancel
 from common.logging import setup_logging
 from common.models import SchedulePeriod, ScheduleSession, ScheduleTemplate, User
+from common.trace import TraceMiddleware, trace_headers
 from constraints.dsl.models import Constraint, DemandInterval, ScheduleProblem
 from constraints.dsl.templates import load_template
 from orchestrator import (
@@ -36,6 +37,7 @@ from orchestrator import (
     reviews,
     settings_api,
     template_api,
+    trace_api,
 )
 from orchestrator.audit import AuditAdapter, AuditRepo
 from orchestrator.autoschedule import autoschedule_loop
@@ -128,6 +130,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="SSA Orchestrator", version="0.1.0", lifespan=lifespan)
+app.add_middleware(TraceMiddleware, service="orchestrator")
 app.include_router(auth.router)
 app.include_router(internal_api.router)
 app.include_router(llm_gateway.api.router)
@@ -139,6 +142,7 @@ app.include_router(assistant_api.router)
 app.include_router(assistant_api.session_router)
 app.include_router(template_api.router)
 app.include_router(rag_api.router)
+app.include_router(trace_api.router)
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
@@ -187,7 +191,9 @@ async def _fetch_demand_intervals(arrival_scale: float) -> list[dict]:
     settings = get_settings()
     async with httpx.AsyncClient(timeout=10.0) as client:
         resp = await client.get(
-            f"{settings.data_url}/v1/demand/intervals", params={"arrival_scale": arrival_scale}
+            f"{settings.data_url}/v1/demand/intervals",
+            params={"arrival_scale": arrival_scale},
+            headers=trace_headers(),
         )
     if resp.status_code >= 400:
         raise UpstreamError(
@@ -246,7 +252,9 @@ async def _load_problem(
     else:
         settings = get_settings()
         async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(f"{settings.data_url}/v1/scenarios/{scenario_id}")
+            resp = await client.get(
+                f"{settings.data_url}/v1/scenarios/{scenario_id}", headers=trace_headers()
+            )
         if resp.status_code == 404:
             raise NotFoundError("场景不存在", details={"scenario_id": scenario_id})
         if resp.status_code >= 400:

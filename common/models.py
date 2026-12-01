@@ -239,6 +239,40 @@ class EmployeeRagQuota(Base):
     )
 
 
+class TraceSpan(Base):
+    """调用链 span：HTTP 请求、编排节点、LLM 调用统一落表，按 trace_id 串成一条链路。
+
+    参照 AllFusion 的 trace_span 设计：只追加、不更新；attrs 存结构化摘要，
+    prompt/回答等正文默认只保留长度，避免敏感内容落库。
+    """
+
+    __tablename__ = "trace_spans"
+    __table_args__ = (
+        Index("ix_trace_spans_trace_id_id", "trace_id", "id"),
+        Index("ix_trace_spans_session_id_id", "session_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    trace_id: Mapped[str] = mapped_column(String(32))
+    span_id: Mapped[str] = mapped_column(String(16))
+    parent_span_id: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    service: Mapped[str] = mapped_column(String(32), default="")
+    node: Mapped[str] = mapped_column(String(80), default="")
+    kind: Mapped[str] = mapped_column(String(16), default="node")
+    status: Mapped[str] = mapped_column(String(16), default="ok")
+    error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    session_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    thread_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    attrs: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 class RagUsageLog(Base):
     """员工制度问答记录：按日累计 token 消耗，同时提供个人问答历史。"""
 

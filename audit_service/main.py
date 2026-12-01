@@ -17,6 +17,7 @@ from common.db import get_session
 from common.errors import SsaError
 from common.jobs import pending_job_ids
 from common.logging import setup_logging
+from common.trace import TraceMiddleware
 
 
 class ServiceTokenNotConfigured(SsaError):
@@ -45,6 +46,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="SSA Audit Service", version="0.1.0", lifespan=lifespan)
+app.add_middleware(TraceMiddleware, service="audit")
 
 
 @app.exception_handler(SsaError)

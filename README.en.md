@@ -249,6 +249,30 @@ Before a public demo, change the default admin password (`SSA_ADMIN_PASSWORD`), 
 `SSA_SETTINGS_KEY`, make sure `SSA_SERVICE_TOKEN` is non-empty, and set `SSA_COOKIE_SECURE=1`
 when using HTTPS.
 
+## Call-chain tracing (Trace)
+
+Following AllFusion's trace design, every service records HTTP requests, orchestration nodes, and LLM
+calls as spans into the `trace_spans` table in `ssa-postgres`, correlated by `trace_id`. Tracing is off
+by default; Docker Compose enables it with `SSA_TRACE_ENABLED=1`, while local runs stay clean for tests
+and development.
+
+- The middleware assigns a `trace_id` per request and returns `X-Trace-Id`; the orchestrator forwards
+  the header to constraints / solver / data, so one scheduling request is grouped under a single
+  `trace_id` across services.
+- Orchestration nodes (`node.*`) and LLM calls (`llm.complete_json`) emit child spans with duration,
+  model, and token usage.
+- Prompt / answer bodies are **not** stored by default — only their lengths. Set
+  `SSA_TRACE_STORE_PAYLOAD=1` to keep full payloads.
+- Sampling is controlled by `SSA_TRACE_SAMPLE` (0–1, default 1.0). Writes use a bounded queue and a
+  background batch insert; when the queue is full the oldest rows are dropped without blocking requests.
+
+Query endpoints:
+
+```bash
+curl http://localhost:8000/v1/traces/<trace_id>                 # all spans of one trace
+curl "http://localhost:8000/v1/sessions/<session_id>/traces"    # recent traces of a session
+```
+
 ## Security notes
 
 Credentials such as model keys and database passwords must only be injected via environment variables (e.g. `DASHSCOPE_API_KEY`) and must never be written into code, the repository, images, logs, error responses, or frontend artifacts; `.env` is ignored by version control.

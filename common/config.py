@@ -51,6 +51,15 @@ class Settings(BaseSettings):
     max_review_rounds: int = 3
     artifacts_dir: str = "artifacts"
 
+    # 调用链追踪（trace）：默认关闭，测试与本地开发保持干净；compose 通过 SSA_TRACE_ENABLED=1 开启。
+    trace_enabled: bool = False
+    trace_sample: float = 1.0
+    # 是否把 prompt/回答等正文写入 attrs；默认只存长度，避免敏感内容落库。
+    trace_store_payload: bool = False
+    trace_max_attrs_chars: int = 4000
+    trace_queue_max: int = 2000
+    trace_batch_size: int = 100
+
     # 文档审计服务
     audit_port: int = 8007
     audit_isolated_dir: str = "artifacts/audit_isolated"

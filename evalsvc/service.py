@@ -14,6 +14,7 @@ from common.db import get_session
 from common.errors import NotFoundError, SsaError
 from common.jobs import create_job, get_job
 from common.logging import setup_logging
+from common.trace import TraceMiddleware
 from evalsvc.worker import EvalRequest, worker_loop
 
 setup_logging()
@@ -34,6 +35,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="SSA Eval", version="0.1.0", lifespan=lifespan)
+app.add_middleware(TraceMiddleware, service="eval")
 
 
 @app.exception_handler(SsaError)
