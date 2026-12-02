@@ -2,6 +2,7 @@
 import { reactive, ref } from "vue";
 import * as api from "../../api/workforce";
 import { toEmployeePayload, validateEmployeeForm } from "./employeeForm";
+import { askConfirm } from "../../services/dialog";
 
 const props = defineProps<{ teamId: string; employees: api.Employee[] }>();
 const emit = defineEmits<{ changed: [] }>();
@@ -79,7 +80,7 @@ async function invite(id: string): Promise<void> {
 }
 
 async function resetCalendar(id: string): Promise<void> {
-  if (!window.confirm("重置后旧日历链接立即失效，确认重置？")) return;
+  if (!(await askConfirm("重置后旧日历链接立即失效，确认重置？", { danger: true, title: "重置日历链接" }))) return;
   error.value = "";
   inviteResult.value = "";
   resettingId.value = id;

@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import type { KbDocument, KbStatus } from "../api/client";
 import { deleteKbDocument, listKbDocuments, reindexKb, uploadKbDocument } from "../api/client";
 import DocAuditPanel from "../components/DocAuditPanel.vue";
+import { askConfirm } from "../services/dialog";
 import { useToastStore } from "../stores/toast";
 
 const toast = useToastStore();
@@ -82,7 +83,7 @@ async function onUpload(): Promise<void> {
 }
 
 async function onDelete(name: string): Promise<void> {
-  if (!window.confirm(`确认删除 ${name}？删除后会立即重建索引。`)) return;
+  if (!(await askConfirm(`确认删除 ${name}？删除后会立即重建索引。`, { danger: true, title: "删除文档" }))) return;
   busy.value = true;
   error.value = "";
   try {

@@ -1,11 +1,17 @@
-﻿﻿// @vitest-environment jsdom
+﻿﻿﻿﻿// @vitest-environment jsdom
 import { flushPromises, mount } from "@vue/test-utils";
 import type { DOMWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as client from "../api/client";
+import { askConfirm, askPrompt } from "../services/dialog";
 import { useToastStore } from "../stores/toast";
 import DocAuditPanel from "./DocAuditPanel.vue";
+
+vi.mock("../services/dialog", () => ({
+  askConfirm: vi.fn(),
+  askPrompt: vi.fn(),
+}));
 
 vi.mock("../api/client", () => ({
   listAuditTasks: vi.fn(),
@@ -83,6 +89,8 @@ function buttonIn(wrapper: { findAll: (selector: string) => DOMWrapper<Element>[
 describe("DocAuditPanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(askConfirm).mockResolvedValue(true);
+    vi.mocked(askPrompt).mockResolvedValue("");
     vi.mocked(client.listAuditTasks).mockResolvedValue({ items: [], total: 0 });
     vi.mocked(client.getAuditBudget).mockResolvedValue({
       used_today: 0,
@@ -98,8 +106,8 @@ describe("DocAuditPanel", () => {
 
   it("does not review when the comment prompt is cancelled", async () => {
     vi.mocked(client.listAuditTasks).mockResolvedValue({ items: [makeTask()], total: 1 });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    vi.spyOn(window, "prompt").mockReturnValue(null);
+    vi.mocked(askConfirm).mockResolvedValue(true);
+    vi.mocked(askPrompt).mockResolvedValue(null);
     const wrapper = mountPanel();
     await flushPromises();
 
@@ -123,8 +131,8 @@ describe("DocAuditPanel", () => {
     vi.mocked(client.reviewAuditTask).mockResolvedValue(
       makeTask({ audit_id: "aud_9", status: "rejected_final" }),
     );
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    vi.spyOn(window, "prompt").mockReturnValue("含无关内容");
+    vi.mocked(askConfirm).mockResolvedValue(true);
+    vi.mocked(askPrompt).mockResolvedValue("含无关内容");
     const wrapper = mountPanel();
     await flushPromises();
 
@@ -158,8 +166,8 @@ describe("DocAuditPanel", () => {
     vi.mocked(client.reviewAuditTask).mockResolvedValue(
       makeTask({ audit_id: "aud_3", status: "archived" }),
     );
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    vi.spyOn(window, "prompt").mockReturnValue("暂时归档");
+    vi.mocked(askConfirm).mockResolvedValue(true);
+    vi.mocked(askPrompt).mockResolvedValue("暂时归档");
     const wrapper = mountPanel();
     await flushPromises();
 

@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import { useSupervisorAssistantStore } from "../../stores/supervisorAssistant";
 import { localDateToday } from "./assistantLogic";
+import { askConfirm } from "../../services/dialog";
 
 const props = defineProps<{ teamId: string; requireTeam: () => boolean }>();
 const store = useSupervisorAssistantStore();
@@ -35,7 +36,7 @@ async function onGenerate(): Promise<void> {
 
 async function onSave(): Promise<void> {
   if (!store.brief || !generatedDay.value || !generatedTeamId.value) return;
-  if (!window.confirm("保存后将以最终版记入团队笔记，确认保存简报？")) return;
+  if (!(await askConfirm("保存后将以最终版记入团队笔记，确认保存简报？", { title: "保存简报" }))) return;
   store.error = "";
   try {
     await store.saveNote({

@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import * as api from "../api/workforce";
 import { useWorkforceStore } from "../stores/workforce";
+import { askConfirm, askPrompt } from "../services/dialog";
 import { leaveImpactText, leaveStatusText, validateLeaveForm } from "./workforce/leaveLogic";
 import {
   canCancel,
@@ -270,7 +271,7 @@ async function acceptSwap(item: api.SwapRequestItem): Promise<void> {
 
 async function rejectSwap(item: api.SwapRequestItem): Promise<void> {
   if (swapActingId.value) return;
-  const note = window.prompt("拒绝说明（可选）", "");
+  const note = await askPrompt("拒绝说明（可选）", "", { title: "拒绝换班", placeholder: "可留空" });
   if (note === null) return;
   swapActingId.value = item.id;
   swapListError.value = "";
@@ -287,7 +288,7 @@ async function rejectSwap(item: api.SwapRequestItem): Promise<void> {
 
 async function cancelSwap(item: api.SwapRequestItem): Promise<void> {
   if (swapActingId.value) return;
-  if (!window.confirm("撤回这条换班申请？")) return;
+  if (!(await askConfirm("撤回这条换班申请？", { title: "撤回申请" }))) return;
   swapActingId.value = item.id;
   swapListError.value = "";
   try {

@@ -3,7 +3,13 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as client from "../api/client";
+import { askConfirm, askPrompt } from "../services/dialog";
 import KbPage from "./KbPage.vue";
+
+vi.mock("../services/dialog", () => ({
+  askConfirm: vi.fn(),
+  askPrompt: vi.fn(),
+}));
 
 vi.mock("../api/client", () => ({
   listKbDocuments: vi.fn(),
@@ -54,6 +60,8 @@ function mountPage() {
 describe("KbPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(askConfirm).mockResolvedValue(true);
+    vi.mocked(askPrompt).mockResolvedValue("");
     vi.mocked(client.listKbDocuments).mockResolvedValue(listing);
     vi.mocked(client.listAuditTasks).mockResolvedValue({ items: [], total: 0 });
     vi.mocked(client.getAuditBudget).mockResolvedValue({
@@ -120,8 +128,8 @@ describe("KbPage", () => {
       ],
       total: 1,
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    vi.spyOn(window, "prompt").mockReturnValue("确认可用");
+    vi.mocked(askConfirm).mockResolvedValue(true);
+    vi.mocked(askPrompt).mockResolvedValue("确认可用");
     vi.mocked(client.reviewAuditTask).mockResolvedValue({
       ...(await client.listAuditTasks()).items[0],
       status: "ingested",
@@ -169,7 +177,7 @@ describe("KbPage", () => {
   });
 
   it("deletes a document after confirmation", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+    vi.mocked(askConfirm).mockResolvedValue(true);
     vi.mocked(client.deleteKbDocument).mockResolvedValue(rebuilt);
     const wrapper = mountPage();
     await flushPromises();

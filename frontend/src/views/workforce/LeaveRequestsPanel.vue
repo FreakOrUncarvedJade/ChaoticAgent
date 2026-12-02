@@ -2,6 +2,7 @@
 import { ref, watch } from "vue";
 import * as api from "../../api/workforce";
 import { canDecide, leaveImpactText, leaveStatusText } from "./leaveLogic";
+import { askConfirm, askPrompt } from "../../services/dialog";
 
 const props = defineProps<{ teamId: string }>();
 
@@ -36,7 +37,7 @@ async function load(): Promise<void> {
 
 async function approve(request: api.LeaveRequestItem): Promise<void> {
   if (decidingId.value) return;
-  if (!window.confirm(`批准 ${request.employee_name} ${request.start_date} 至 ${request.end_date} 的请假？`)) {
+  if (!(await askConfirm(`批准 ${request.employee_name} ${request.start_date} 至 ${request.end_date} 的请假？`, { title: "批准请假" }))) {
     return;
   }
   error.value = "";
@@ -57,7 +58,7 @@ async function approve(request: api.LeaveRequestItem): Promise<void> {
 
 async function reject(request: api.LeaveRequestItem): Promise<void> {
   if (decidingId.value) return;
-  const note = window.prompt("拒绝理由（至少 2 个字）", "");
+  const note = await askPrompt("拒绝理由（至少 2 个字）", "", { title: "拒绝请假", placeholder: "填写拒绝理由" });
   if (note === null) return;
   if (note.trim().length < 2) {
     error.value = "拒绝理由至少 2 个字";

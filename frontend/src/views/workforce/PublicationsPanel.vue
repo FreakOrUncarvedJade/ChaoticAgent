@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import * as api from "../../api/workforce";
 import { buildPrintGrid } from "./publicationGrid";
 import { canRemind } from "./operationsLogic";
+import { askConfirm } from "../../services/dialog";
 import CostCoveragePanel from "./CostCoveragePanel.vue";
 import GapPanel from "./GapPanel.vue";
 
@@ -60,7 +61,7 @@ async function remind(): Promise<void> {
   if (!current || !remindable.value || reminding.value) {
     return;
   }
-  if (!window.confirm(`给 ${counts.value.pending} 位未确认员工发送站内提醒？`)) return;
+  if (!(await askConfirm(`给 ${counts.value.pending} 位未确认员工发送站内提醒？`, { title: "批量催办" }))) return;
   const token = detailToken;
   reminding.value = true;
   error.value = "";

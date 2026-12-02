@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { publishSession } from "../api/client";
+import { askConfirm } from "../services/dialog";
 import AiTemplatePanel from "../components/AiTemplatePanel.vue";
 import FailureImpactPanel from "../components/FailureImpactPanel.vue";
 import ReviewBar from "../components/ReviewBar.vue";
@@ -98,7 +99,7 @@ async function onSubmit(payload: { decision: "approve" | "reject"; comment?: str
 
 async function onPublish(): Promise<void> {
   if (!store.sessionId || publishing.value) return;
-  if (!window.confirm("发布后将通知员工，确认发布？")) return;
+  if (!(await askConfirm("发布后将通知员工，确认发布？", { title: "发布班表" }))) return;
   publishing.value = true;
   try {
     await publishSession(store.sessionId);

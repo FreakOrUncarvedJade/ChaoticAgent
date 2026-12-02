@@ -14,6 +14,7 @@ import {
   saveAuditBudget,
 } from "../api/client";
 import { useToastStore } from "../stores/toast";
+import { askConfirm, askPrompt } from "../services/dialog";
 
 const props = withDefaults(defineProps<{ scope?: "admin" | "employee" }>(), { scope: "admin" });
 const emit = defineEmits<{ (e: "ingested"): void }>();
@@ -216,8 +217,8 @@ async function saveBudget(): Promise<void> {
 
 async function act(task: AuditTask, action: AuditAction): Promise<void> {
   const label = action === "allow" ? "放行" : action === "reject" ? "驳回" : "归档";
-  if (!window.confirm(`确认${label}「${task.name}」？`)) return;
-  const comment = window.prompt("复核备注（可留空）", "");
+  if (!(await askConfirm(`确认${label}「${task.name}」？`, { title: `复核${label}` }))) return;
+  const comment = await askPrompt("复核备注（可留空）", "", { title: "复核备注", placeholder: "可留空" });
   // 用户取消备注时中止，不执行复核。
   if (comment === null) return;
   busy.value = true;

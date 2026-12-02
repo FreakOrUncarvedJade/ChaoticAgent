@@ -4,6 +4,7 @@ import KeyValueEditor from "../components/KeyValueEditor.vue";
 import { useDraftHandoffStore } from "../stores/draftHandoff";
 import { useTemplatesStore } from "../stores/templates";
 import { useToastStore } from "../stores/toast";
+import { askConfirm } from "../services/dialog";
 import type {
   ConstraintSetting,
   Employee,
@@ -472,7 +473,7 @@ async function onSave(): Promise<void> {
 }
 
 async function onDelete(item: TemplateItem): Promise<void> {
-  if (!window.confirm(`确认删除模板「${templateLabel(item)}」？此操作不可恢复。`)) return;
+  if (!(await askConfirm(`确认删除模板「${templateLabel(item)}」？此操作不可恢复。`, { danger: true, title: "删除模板" }))) return;
   try {
     await store.remove(item.id);
     toast.push("success", "模板已删除");

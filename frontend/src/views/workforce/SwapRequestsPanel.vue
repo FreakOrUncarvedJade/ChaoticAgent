@@ -2,6 +2,7 @@
 import { ref, watch } from "vue";
 import * as api from "../../api/workforce";
 import { swapKindText, swapStatusText, swapViolationText } from "./swapLogic";
+import { askConfirm, askPrompt } from "../../services/dialog";
 
 const props = defineProps<{ teamId: string }>();
 
@@ -41,7 +42,7 @@ async function load(): Promise<void> {
 async function approve(item: api.SwapRequestItem): Promise<void> {
   if (decidingId.value) return;
   const summary = `${item.requester.employee_name || item.requester.employee_no} 的 ${item.date} ${item.shift_id} 班次`;
-  if (!window.confirm(`批准该换班？\n${summary}`)) return;
+  if (!(await askConfirm(`批准该换班？\n${summary}`, { title: "批准换班" }))) return;
   error.value = "";
   decidingId.value = item.id;
   try {
@@ -57,7 +58,7 @@ async function approve(item: api.SwapRequestItem): Promise<void> {
 
 async function reject(item: api.SwapRequestItem): Promise<void> {
   if (decidingId.value) return;
-  const note = window.prompt("拒绝理由（至少 2 个字）", "");
+  const note = await askPrompt("拒绝理由（至少 2 个字）", "", { title: "拒绝换班", placeholder: "填写拒绝理由" });
   if (note === null) return;
   if (note.trim().length < 2) {
     error.value = "拒绝理由至少 2 个字";

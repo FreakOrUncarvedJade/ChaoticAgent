@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import * as api from "../../api/workforce";
 import { formatCost } from "./costCoverageLogic";
 import { candidateLabel, gapEmptyText, gapRows } from "./gapLogic";
+import { askConfirm } from "../../services/dialog";
 
 const props = defineProps<{ publicationId: string }>();
 const emit = defineEmits<{
@@ -80,7 +81,7 @@ function closeCandidates(): void {
 async function fill(candidate: api.GapCandidate): Promise<void> {
   if (!active.value || filingId.value) return;
   const target = active.value;
-  if (!window.confirm(`让 ${candidateLabel(candidate)} 补上 ${target.date} 的 ${target.shift_id} 班次？`)) {
+  if (!(await askConfirm(`让 ${candidateLabel(candidate)} 补上 ${target.date} 的 ${target.shift_id} 班次？`, { title: "补班确认" }))) {
     return;
   }
   filingId.value = candidate.employee_id;
