@@ -149,24 +149,73 @@ async function onLogout(): Promise<void> {
   z-index: 10;
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 10px 24px;
+  gap: 20px;
+  padding: 12px 28px;
   border-bottom: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--topbar-bg);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
 }
-.brand { font-weight: 700; color: var(--text); text-decoration: none; }
-.nav { display: flex; gap: 4px; flex: 1; }
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 750;
+  font-size: 16px;
+  letter-spacing: 0.2px;
+  color: var(--text);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.brand::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #2fd6d1, #0fa3a0);
+  box-shadow: 0 0 0 4px var(--primary-weak);
+}
+.nav {
+  display: flex;
+  gap: 4px;
+  flex: 1;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.nav::-webkit-scrollbar {
+  display: none;
+}
 .nav-item {
-  padding: 6px 12px;
-  border-radius: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
   color: var(--muted);
   text-decoration: none;
-  font-size: 14px;
+  font-size: 13.5px;
+  white-space: nowrap;
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
 }
-.nav-item.active { background: var(--primary-weak); color: var(--primary); }
-.tools { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.user { color: var(--muted); }
-.content { max-width: 1200px; margin: 0 auto; padding: 20px 24px 40px; }
+.nav-item:hover {
+  background: var(--surface-alt);
+  color: var(--text);
+}
+.nav-item.active {
+  background: var(--primary-weak);
+  color: var(--primary-hover);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px rgba(19, 181, 177, 0.16);
+}
+html[data-theme="dark"] .nav-item.active {
+  color: var(--primary);
+}
+.tools { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.user {
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.content { max-width: 1240px; margin: 0 auto; padding: 28px 28px 48px; }
 @media (max-width: 720px) {
   .topbar { flex-wrap: wrap; padding: 10px 16px; }
   .nav { order: 3; width: 100%; overflow-x: auto; }

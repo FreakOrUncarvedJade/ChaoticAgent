@@ -1,31 +1,53 @@
 :root {
-  --bg: #f8fafc;
+  --bg: #f4f9f8;
   --surface: #ffffff;
-  --surface-alt: #f1f5f9;
-  --text: #0f172a;
-  --muted: #64748b;
-  --border: #e2e8f0;
-  --primary: #2563eb;
+  --surface-alt: #eef6f5;
+  --text: #1f2a33;
+  --muted: #6b7c85;
+  --border: #e3eceb;
+  --border-strong: #d3e2e0;
+  --primary: #13b5b1;
+  --primary-hover: #0fa3a0;
   --primary-contrast: #ffffff;
-  --primary-weak: #eff6ff;
-  --danger: #b91c1c;
-  --success: #15803d;
-  --shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+  --primary-weak: #e6f7f6;
+  --danger: #e0584f;
+  --success: #2bb673;
+  --warning: #f5a623;
+
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 16px;
+
+  --shadow-sm: 0 1px 2px rgba(31, 42, 51, 0.05);
+  --shadow: 0 10px 30px rgba(31, 42, 51, 0.08);
+  --shadow-lg: 0 18px 44px rgba(31, 42, 51, 0.12);
+
+  --ring: rgba(19, 181, 177, 0.18);
+  --topbar-bg: rgba(255, 255, 255, 0.82);
 }
 
 html[data-theme="dark"] {
-  --bg: #0b1220;
-  --surface: #151e2e;
-  --surface-alt: #1c2739;
-  --text: #e2e8f0;
-  --muted: #94a3b8;
-  --border: #2b3a4f;
-  --primary: #60a5fa;
-  --primary-contrast: #0b1220;
-  --primary-weak: #1e3a5f;
-  --danger: #f87171;
+  --bg: #0f1618;
+  --surface: #172023;
+  --surface-alt: #1e2a2d;
+  --text: #e6eeed;
+  --muted: #93a3a5;
+  --border: #2a3739;
+  --border-strong: #37484a;
+  --primary: #2ec9c4;
+  --primary-hover: #48d6d1;
+  --primary-contrast: #08201f;
+  --primary-weak: rgba(46, 201, 196, 0.16);
+  --danger: #f07167;
   --success: #4ade80;
-  --shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  --warning: #fbbf24;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 18px 44px rgba(0, 0, 0, 0.5);
+
+  --ring: rgba(46, 201, 196, 0.22);
+  --topbar-bg: rgba(23, 32, 35, 0.82);
 }
 
 * {
@@ -34,26 +56,58 @@ html[data-theme="dark"] {
 
 body {
   margin: 0;
-  background: var(--bg);
+  min-height: 100vh;
+  background:
+    radial-gradient(1100px 560px at 100% -10%, rgba(19, 181, 177, 0.09), transparent 62%),
+    radial-gradient(900px 520px at -10% 0%, rgba(19, 181, 177, 0.05), transparent 58%),
+    var(--bg);
+  background-attachment: fixed;
   color: var(--text);
   font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 14px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--primary-weak);
+  color: var(--primary-hover);
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .card {
-  padding: 20px;
+  padding: 20px 22px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
+  box-shadow: var(--shadow-sm);
 }
 
 .btn {
   padding: 8px 16px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
   font: inherit;
   cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease,
+    box-shadow 0.18s ease, transform 0.18s ease;
+}
+
+.btn:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--primary-weak);
+  color: var(--primary-hover);
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
 }
 
 .btn:disabled {
@@ -62,8 +116,21 @@ body {
 }
 
 .btn-primary {
-  border-color: var(--primary);
-  background: var(--primary);
+  border-color: transparent;
+  background: linear-gradient(180deg, #19c3bf, #12b0ac);
+  color: var(--primary-contrast);
+  box-shadow: 0 6px 16px rgba(19, 181, 177, 0.24);
+}
+
+.btn-primary:hover:not(:disabled) {
+  border-color: transparent;
+  background: linear-gradient(180deg, #1fd0cb, #13b5b1);
+  color: var(--primary-contrast);
+  box-shadow: 0 8px 20px rgba(19, 181, 177, 0.3);
+}
+
+html[data-theme="dark"] .btn-primary {
+  background: linear-gradient(180deg, #35d3ce, var(--primary));
   color: var(--primary-contrast);
 }
 
@@ -77,12 +144,23 @@ body {
 
 .input {
   width: 100%;
-  padding: 8px 10px;
+  padding: 9px 12px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
   font: inherit;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.input:hover {
+  border-color: var(--border-strong);
+}
+
+.input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--ring);
 }
 
 .form-error {
@@ -94,4 +172,60 @@ body {
 .hint {
   color: var(--muted);
   font-size: 12px;
+}
+
+/* 卡片内的数据表统一成更轻的表头与行分隔 */
+.card table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.card th {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--muted);
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.card td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.card tr:last-child td {
+  border-bottom: none;
+}
+
+.card tbody tr {
+  transition: background 0.16s ease;
+}
+
+.card tbody tr:hover {
+  background: var(--surface-alt);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: var(--border-strong);
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
 }
