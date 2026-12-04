@@ -1,16 +1,25 @@
-# ChaoticAgent（智能排班 Agent）
+# ChaoticAgent
 
 [中文](README.md) | [English](README.en.md)
 
-把自然语言排班需求转成可校验的约束 DSL，经人工审核后由 OR-Tools CP-SAT 求解，再经结果审核、发布与审计留痕；同时提供离线评测与贪心 / CP-SAT / LLM 三基线对比。面向企业生产场景，强调幂等、失败语义、审计与可复现。
+ChaoticAgent 是面向企业运营场景的多 Agent 工作台，以「排班 + 员工服务」为主线，并已扩展出知识问答、文档审计与全链路可观测能力。
+
+- **智能排班**：自然语言需求 → 可校验的约束 DSL → 人工审核 → OR-Tools CP-SAT 求解 → 结果审核 → 发布与审计留痕。
+- **排班运营**：团队与员工档案、可用性、请假 / 换班审批、批量提醒、成本与覆盖看板、CSV 导出 / 打印 / 日历订阅。
+- **知识问答**：主管「值班助手」与员工「我的问答」共用知识库，向量 + BM25 混合检索后重排，回答带引用并按权限隔离。
+- **文档审计**：对制度 / 合同类文档做分块、事实抽取、检索比对与结论核验，输出可追溯的审核结果（内网服务）。
+- **可观测**：HTTP 请求、编排节点与 LLM 调用统一记为 span，按 `trace_id` 跨服务串联。
+- **评测与配置**：贪心 / CP-SAT / LLM 三基线离线评测，模型供应商与路由、知识库、提示词版本化管理。
+
+面向企业生产场景，强调幂等、失败语义、审计与可复现。
 
 ## 架构一句话
 
-6 个后端服务通过 HTTP 协作，Vue 3 前端只与编排服务（`/api/`）和员工服务（`/workforce-api/`）交互，排班与审计数据落主库，团队 / 员工 / 发布班表落独立的 workforce 库。
+8 个后端服务通过 HTTP 协作，Vue 3 前端只与编排服务（`/api/`）和员工服务（`/workforce-api/`）交互；排班与审计数据落主库，团队 / 员工 / 发布班表落独立的 workforce 库，调用链写入主库 `trace_spans`。
 
 ## 进程与端口
 
-本期共 8 个进程：6 个后端服务（8000–8005）+ 知识库服务 kb_service（8006）+ 1 个前端开发服务（8080）。
+本期共 9 个进程：8 个后端服务（8000–8007）+ 1 个前端服务（8080）。
 
 | 服务 | 端口 | 职责 |
 |---|---|---|
@@ -21,7 +30,8 @@
 | 评测服务 evalsvc | 8004 | 场景生成、三基线、指标与报告 |
 | 员工服务 workforce | 8005 | 团队、员工档案、可用性、发布 / 确认、员工端 `/me`、值班助手 |
 | 知识库 kb_service | 8006 | SOP 分块与索引、向量 + BM25 混合检索、重排 |
-| 前端 frontend | 8080 | 排班表、甘特图、团队排班、我的班表、约束 / 对比 / 审计面板 |
+| 文档审计 audit_service | 8007 | 文档分块、事实抽取、检索比对、结论核验（仅内网） |
+| 前端 frontend | 8080 | 排班表、甘特图、团队排班、我的班表、知识库、问答、审计看板 |
 
 数据库为两个独立 PostgreSQL 实例：主库宿主端口 `55432`（库 / 用户 `ssa`），workforce 库宿主端口 `55433`（库 / 用户 `workforce`）。
 
@@ -38,6 +48,7 @@ evalsvc/         场景生成、基线、指标、报告     + tests/
 orchestrator/    会话、审核 gate、流水线、审计  + tests/
 workforce/       团队、员工、可用性、发布确认  + tests/
 kb_service/      SOP 分块、索引、混合检索、重排  + tests/
+audit_service/   文档审计流水线、作业队列、结论核验 + tests/
 frontend/        Vue 3 + Vite
 scripts/         冒烟 / 评测脚本
 docs/            Spec 与实现计划
@@ -55,7 +66,7 @@ conftest.py      共享 DB fixture
    .venv\Scripts\python -m pip install -e ".[dev]"
    Set-Location frontend; npm install; Set-Location ..
    ```
-4. **启动全部服务**（推荐 Docker Compose，10 个容器）：
+4. **启动全部服务**（推荐 Docker Compose，11 个容器）：
    ```powershell
    docker compose up -d --build
    ```
@@ -168,7 +179,7 @@ Set-Location frontend; npm run test:unit; npm run build; npx vue-tsc --noEmit; S
 
 ## Docker Compose（容器化运行）
 
-10 个容器：主库 PostgreSQL（`ssa-postgres`，宿主端口 `55432`）+ workforce 库 PostgreSQL（`ssa-workforce-db`，宿主端口 `55433`）+ 6 个后端 + 知识库 `kb`（`ssa-kb`，宿主端口 `8006`）+ 前端 nginx（`8080`，`/api/` 反代编排服务、`/workforce-api/` 反代员工服务）。两种运行形态等价，可按需选择。
+11 个容器：主库 PostgreSQL（`ssa-postgres`，宿主端口 `55432`）+ workforce 库 PostgreSQL（`ssa-workforce-db`，宿主端口 `55433`）+ 7 个后端 + 知识库 `kb`（`ssa-kb`，宿主端口 `8006`）+ 文档审计 `audit`（`ssa-audit`，宿主端口 `8007`）+ 前端 nginx（`8080`，`/api/` 反代编排服务、`/workforce-api/` 反代员工服务）。两种运行形态等价，可按需选择。
 
 ```powershell
 # 0) 前置：把两个模型目录放到仓库根（体积大、不入库，需自行准备）
@@ -181,7 +192,7 @@ Copy-Item .env.docker.example .env   # 若已有本地 .env 可跳过；默认 S
 # 2) 构建并启动
 docker compose up -d --build
 
-# 3) 查看状态 / 健康（期望 10 个容器 healthy；ssa-kb 要求 SSA_SERVICE_TOKEN 非空）
+# 3) 查看状态 / 健康（期望 11 个容器 healthy；ssa-kb 要求 SSA_SERVICE_TOKEN 非空）
 docker compose ps
 curl http://localhost:8000/healthz
 curl http://localhost:8005/healthz
@@ -193,7 +204,7 @@ docker compose down -v
 
 说明：
 
-- 后端镜像只有一个（`ssa-backend:local`），6 个服务通过 `command` 指定入口（workforce 入口为 `workforce.main:app`）；知识库使用独立镜像 `ssa-kb:local`（内置 `[rag]` 依赖，模型目录只读挂载）；前端为 `node:20-alpine` 构建 + `nginx:alpine` 托管。
+- 后端镜像只有一个（`ssa-backend:local`），7 个服务通过 `command` 指定入口（workforce 入口为 `workforce.main:app`，audit 入口为 `audit_service.main:app`）；知识库使用独立镜像 `ssa-kb:local`（内置 `[rag]` 依赖，模型目录只读挂载）；前端为 `node:20-alpine` 构建 + `nginx:alpine` 托管。
 - 服务间用容器名互连（`SSA_*_URL=http://<service>:<port>`），主库 DSN 指向 `postgres:5432`，workforce 库 DSN 指向 `workforce-db:5432`。
 - workforce 容器显式设置 `SSA_WORKFORCE_DATABASE_URL`，并通过 `SSA_SERVICE_TOKEN` 与 orchestrator 互调；两库各自持久化到独立数据卷（`ssa_pgdata` / `ssa_workforce_pgdata`）。
 - **kb 需要两个模型目录**：`BAAI--bge-small-zh-v1.5/` 与 `bge-reranker-v2-m3/` 作为只读 bind mount 挂到容器内，且 `SSA_KB_REQUIRE_MODELS=1`。新克隆的仓库里这两个目录不存在，空目录会被 Docker 自动创建——`is_dir()` 检查能通过，但随后 `SentenceTransformer` / `CrossEncoder` 加载失败，`ssa-kb` 在 `restart: unless-stopped` 下反复重启并刷出难懂的模型加载错误。请先把两个模型目录复制到仓库根再 `docker compose up -d --build`。
@@ -210,7 +221,7 @@ docker compose down -v
 
 ## 部署说明
 
-本期验收形态为 Docker Compose（`docker compose up -d --build`，10 个容器，含 8005、8006 与 55433）；如需本地调试，可参照「快速开始」第 5 步与「值班助手」一节，用 uvicorn 手动逐个启动服务。
+本期验收形态为 Docker Compose（`docker compose up -d --build`，11 个容器，含 8005、8006、8007 与 55433）；如需本地调试，可参照「快速开始」第 5 步与「值班助手」一节，用 uvicorn 手动逐个启动服务。
 
 ## 远程访问（他人访问）
 
