@@ -1,16 +1,25 @@
-# ChaoticAgent (Intelligent Scheduling Agent)
+# ChaoticAgent
 
 [English](README.en.md) | [中文](README.md)
 
-Converts natural-language scheduling requests into a verifiable constraint DSL. After human review, the plan is solved with OR-Tools CP-SAT, then goes through result review, publication, and audit logging. It also provides offline evaluation and a three-baseline comparison (greedy / CP-SAT / LLM). Designed for enterprise production, with an emphasis on idempotency, failure semantics, auditing, and reproducibility.
+ChaoticAgent is a multi-agent workspace for enterprise operations. Its core is scheduling and employee services, and it has grown to cover knowledge Q&A, document auditing, and end-to-end observability.
+
+- **Intelligent scheduling**: natural-language requests → verifiable constraint DSL → human review → OR-Tools CP-SAT solving → result review → publication with audit trail.
+- **Scheduling operations**: teams and employee profiles, availability, leave / shift-swap approvals, batch reminders, cost and coverage dashboards, CSV export / printing / calendar subscription.
+- **Knowledge Q&A**: the supervisor's on-call assistant and the employee Q&A page share one knowledge base, using hybrid vector + BM25 retrieval with reranking, cited answers, and permission isolation.
+- **Document auditing**: chunking, fact extraction, retrieval-based comparison, and conclusion verification for policy / contract documents, producing traceable audit results (internal service).
+- **Observability**: HTTP requests, orchestration nodes, and LLM calls are recorded as spans and correlated by `trace_id` across services.
+- **Evaluation and configuration**: offline evaluation against greedy / CP-SAT / LLM baselines, plus management of model providers, routes, the knowledge base, and versioned prompts.
+
+Designed for enterprise production, with an emphasis on idempotency, failure semantics, auditing, and reproducibility.
 
 ## Architecture at a glance
 
-Six backend services cooperate over HTTP. The Vue 3 frontend interacts only with the orchestrator (`/api/`) and the workforce service (`/workforce-api/`). Scheduling and audit data are stored in the main database, while teams, employees, and published schedules are stored in a separate workforce database.
+Eight backend services cooperate over HTTP. The Vue 3 frontend interacts only with the orchestrator (`/api/`) and the workforce service (`/workforce-api/`). Scheduling and audit data are stored in the main database, teams, employees, and published schedules live in a separate workforce database, and call chains are written to the `trace_spans` table in the main database.
 
 ## Processes and ports
 
-This release runs 8 processes: 6 backend services (8000–8005) + the knowledge-base service kb_service (8006) + 1 frontend dev server (8080).
+This release runs 9 processes: 8 backend services (8000–8007) + 1 frontend service (8080).
 
 | Service | Port | Responsibility |
 |---|---|---|
@@ -21,7 +30,8 @@ This release runs 8 processes: 6 backend services (8000–8005) + the knowledge-
 | evalsvc | 8004 | Scenario generation, three baselines, metrics and reports |
 | workforce | 8005 | Teams, employee profiles, availability, publish/confirm, employee-side `/me`, on-call assistant |
 | kb_service | 8006 | SOP chunking and indexing, hybrid vector + BM25 retrieval, reranking |
-| frontend | 8080 | Schedule table, Gantt chart, team scheduling, my schedule, constraint / comparison / audit panels |
+| audit_service | 8007 | Document chunking, fact extraction, retrieval-based comparison, conclusion verification (internal only) |
+| frontend | 8080 | Schedule table, Gantt chart, team scheduling, my schedule, knowledge base, Q&A, audit dashboard |
 
 The databases are two independent PostgreSQL instances: the main DB is exposed on host port `55432` (database/user `ssa`), and the workforce DB on host port `55433` (database/user `workforce`).
 
@@ -38,6 +48,7 @@ evalsvc/         Scenario generation, baselines, metrics, reports + tests/
 orchestrator/    Sessions, review gate, pipeline, auditing + tests/
 workforce/       Teams, employees, availability, publish/confirm + tests/
 kb_service/      SOP chunking, indexing, hybrid retrieval, reranking + tests/
+audit_service/   Document audit pipeline, job queue, conclusion verification + tests/
 frontend/        Vue 3 + Vite
 scripts/         Smoke / evaluation scripts
 docs/            Specs and implementation plans
@@ -55,7 +66,7 @@ conftest.py      Shared DB fixtures
    .venv\Scripts\python -m pip install -e ".[dev]"
    Set-Location frontend; npm install; Set-Location ..
    ```
-4. **Start all services** (Docker Compose recommended, 10 containers):
+4. **Start all services** (Docker Compose recommended, 11 containers):
    ```powershell
    docker compose up -d --build
    ```
@@ -168,7 +179,7 @@ Supervisors / admins use chat, the daily brief, handover drafts, and confirmatio
 
 ## Docker Compose (containerized)
 
-10 containers: main PostgreSQL (`ssa-postgres`, host port `55432`) + workforce DB PostgreSQL (`ssa-workforce-db`, host port `55433`) + 6 backends + knowledge base `kb` (`ssa-kb`, host port `8006`) + frontend nginx (`8080`, `/api/` reverse-proxies the orchestrator, `/workforce-api/` reverse-proxies the workforce service). The two modes are equivalent; choose as needed.
+11 containers: main PostgreSQL (`ssa-postgres`, host port `55432`) + workforce DB PostgreSQL (`ssa-workforce-db`, host port `55433`) + 7 backends + knowledge base `kb` (`ssa-kb`, host port `8006`) + document audit `audit` (`ssa-audit`, host port `8007`) + frontend nginx (`8080`, `/api/` reverse-proxies the orchestrator, `/workforce-api/` reverse-proxies the workforce service). The two modes are equivalent; choose as needed.
 
 ```powershell
 # 0) Prerequisite: place the two model directories at the repo root (large, not committed, supply them yourself)
@@ -193,7 +204,7 @@ docker compose down -v
 
 Notes:
 
-- There is a single backend image (`ssa-backend:local`); the 6 services select their entry point via `command` (workforce uses `workforce.main:app`). The knowledge base uses its own image `ssa-kb:local` (bundles `[rag]` dependencies; model directories mounted read-only). The frontend is built with `node:20-alpine` and served by `nginx:alpine`.
+- There is a single backend image (`ssa-backend:local`); the 7 services select their entry point via `command` (workforce uses `workforce.main:app`, audit uses `audit_service.main:app`). The knowledge base uses its own image `ssa-kb:local` (bundles `[rag]` dependencies; model directories mounted read-only). The frontend is built with `node:20-alpine` and served by `nginx:alpine`.
 - Services connect to each other by container name (`SSA_*_URL=http://<service>:<port>`); the main DB DSN points to `postgres:5432`, the workforce DB DSN to `workforce-db:5432`.
 - The workforce container sets `SSA_WORKFORCE_DATABASE_URL` explicitly and calls the orchestrator via `SSA_SERVICE_TOKEN`; each database persists to its own volume (`ssa_pgdata` / `ssa_workforce_pgdata`).
 - **kb needs the two model directories**: `BAAI--bge-small-zh-v1.5/` and `bge-reranker-v2-m3/` are mounted read-only into the container, with `SSA_KB_REQUIRE_MODELS=1`. A fresh clone lacks these directories, and Docker auto-creates empty ones — the `is_dir()` check passes, but `SentenceTransformer` / `CrossEncoder` then fail to load, and `ssa-kb` keeps restarting under `restart: unless-stopped`, spamming obscure model-loading errors. Copy both model directories to the repo root before `docker compose up -d --build`.
@@ -210,7 +221,7 @@ Notes:
 
 ## Deployment
 
-This release is accepted in the Docker Compose form (`docker compose up -d --build`, 10 containers, including 8005, 8006, and 55433). For local debugging, start services individually with uvicorn as shown in Quick start step 5 and "On-call assistant".
+This release is accepted in the Docker Compose form (`docker compose up -d --build`, 11 containers, including 8005, 8006, 8007, and 55433). For local debugging, start services individually with uvicorn as shown in Quick start step 5 and "On-call assistant".
 
 ## Remote access (sharing with others)
 
